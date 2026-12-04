@@ -136,7 +136,7 @@ export const PositionSchema = z
     entry_price: num,
     mark_price: nnum,
     leverage: num,
-    collateral_usd: num,
+    collateral_usd: nnum.openapi({ description: 'null when numbers are hidden (hide_pnl = all)' }),
     notional_usd: nnum,
     unrealized_pnl_usd: nnum,
     unrealized_pnl_pct: nnum.openapi({ description: 'Unrealized P&L as percent of collateral' }),
@@ -154,6 +154,10 @@ export const PositionSchema = z
     closed_at: z.string().nullable(),
     close_price: nnum,
     close_reason: z.enum(['user', 'liquidation']).nullable(),
+    hidden: z.boolean().openapi({
+      description:
+        'true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call.',
+    }),
   })
   .openapi('Position');
 export type PositionDto = z.infer<typeof PositionSchema>;
@@ -203,6 +207,65 @@ export const ConfirmResponseSchema = z
   })
   .openapi('ConfirmResponse');
 
+const ReframedPositionSchema = z
+  .object({
+    position_id: z.string(),
+    market: z.string(),
+    side: z.enum(['long', 'short']),
+    group: z.enum(['active', 'long_term']),
+    hidden: z.boolean(),
+    horizon: z
+      .object({
+        class: z.enum(['short', 'medium', 'long']).nullable(),
+        ends_at: z.string().nullable(),
+        elapsed_days: nnum,
+        total_days: nnum,
+        elapsed_pct: nnum,
+        reached: z.boolean(),
+      })
+      .nullable()
+      .openapi({ description: 'From the thesis; null when no horizon was recorded' }),
+    pnl_over_horizon: z.object({ usd: nnum, pct_of_collateral: nnum, sentence: z.string().nullable() }),
+    move: z.object({
+      since_entry_pct: nnum,
+      daily_stdev_pct: nnum,
+      in_daily_stdevs: nnum.openapi({ description: 'Move since entry in typical moves for the holding period (stdev x sqrt(days))' }),
+      within_typical_range: z.boolean().nullable(),
+      sentence: z.string().nullable(),
+    }),
+    liquidation: z.object({
+      price: nnum,
+      distance_pct: nnum,
+      distance_in_daily_stdevs: nnum,
+      level: z.enum(['ok', 'warn', 'critical', 'unknown']),
+      sentence: z.string(),
+    }),
+  })
+  .openapi('ReframedPosition');
+
+export const ReframedSchema = z
+  .object({
+    portfolio: z.object({
+      equity_usd: nnum,
+      total_pnl_usd: nnum,
+      total_pnl_pct: nnum,
+      open_pnl_usd: nnum,
+      open_pnl_pct_of_margin: nnum,
+      hidden: z.boolean(),
+      sentence: z.string(),
+    }),
+    positions: z.array(ReframedPositionSchema),
+    long_term: z.object({ count: z.number(), open_pnl_usd: nnum, open_pnl_pct_of_margin: nnum, hidden: z.boolean(), note: z.string() }),
+    risk: z
+      .object({
+        never_hidden: z.literal(true),
+        positions_near_liquidation: z.array(z.object({ position_id: z.string(), market: z.string(), distance_pct: nnum, level: z.enum(['warn', 'critical']) })),
+        high_severity_alerts: z.array(z.object({ message_id: z.string(), kind: z.string(), position_id: z.string().nullable(), created_at: z.string(), body: z.string() })),
+      })
+      .openapi({ description: 'Shown whatever hide_pnl says' }),
+  })
+  .openapi('ReframedPortfolio');
+
 export const PortfolioSchema = z
   .object({
     adapter: z.string(),
@@ -210,9 +273,9 @@ export const PortfolioSchema = z
     as_of: z.string(),
     account: z.object({
       starting_balance_usd: nnum,
-      cash_balance_usd: num.openapi({ description: 'Free collateral not locked in positions' }),
-      equity_usd: num.openapi({ description: 'Cash plus position collateral, unrealized P&L and funding' }),
-      margin_used_usd: num,
+      cash_balance_usd: nnum.openapi({ description: 'Free collateral not locked in positions. null when hidden (hide_pnl = all)' }),
+      equity_usd: nnum.openapi({ description: 'Cash plus position collateral, unrealized P&L and funding. null when hidden' }),
+      margin_used_usd: nnum,
       unrealized_pnl_usd: nnum,
       realized_pnl_usd: nnum,
       fees_paid_usd: nnum,
@@ -224,6 +287,10 @@ export const PortfolioSchema = z
     }),
     open_positions: z.number(),
     positions: z.array(PositionSchema),
+    hide_pnl: z.enum(['show', 'positions', 'all']).openapi({ description: 'The setting in force' }),
+    hidden: z.boolean().openapi({ description: 'true when any money field in this response is hidden' }),
+    revealed: z.boolean().openapi({ description: 'true when ?reveal=true was passed' }),
+    reframed: ReframedSchema,
   })
   .openapi('Portfolio');
 
@@ -279,6 +346,7 @@ export function positionDto(
     closed_at: pp.closedAt ?? null,
     close_price: pp.closePrice ?? null,
     close_reason: pp.closeReason ?? null,
+    hidden: false,
   };
 }
 

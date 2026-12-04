@@ -7,6 +7,7 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import type { FiredTrigger, TriggerKind } from '../agent/index.js';
 import type { Notifier } from '../agent/engine.js';
+import type { Llm } from '../agent/llm.js';
 import type { SettingsUpdate } from '../agent/settings.js';
 import type { ThesisInput } from '../agent/thesis.js';
 import { createApp, type App } from '../api/app.js';
@@ -179,7 +180,7 @@ export class Harness {
     this.feed = new ScriptedFeed(this.clock.now);
   }
 
-  async init(markets: Record<string, Partial<FeedState> & { price: number }>) {
+  async init(markets: Record<string, Partial<FeedState> & { price: number }>, opts: { llm?: Llm; checkinBudgetMs?: number } = {}) {
     for (const [sym, s] of Object.entries(markets)) {
       this.feed.init(sym, {
         dailyStdevPct: null,
@@ -192,7 +193,7 @@ export class Harness {
     }
     this.services = await buildServices(
       { ...config, offline: true, pgliteDir: 'memory', perpAdapter: 'paper' },
-      { feed: this.feed, now: this.clock.now, notifier: this.notifier },
+      { feed: this.feed, now: this.clock.now, notifier: this.notifier, llm: opts.llm, checkinBudgetMs: opts.checkinBudgetMs },
     );
     this.services.engine.onFired((t) => this.fired.push(t));
     this.app = createApp(this.services);
@@ -239,6 +240,7 @@ export class Harness {
   async tick() {
     await this.services.engine.tick();
     await this.services.engine.drain();
+    await this.services.messenger.drain();
   }
 
   async shutdown() {

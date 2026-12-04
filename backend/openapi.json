@@ -118,6 +118,55 @@
               "text",
               "url"
             ]
+          },
+          "llm": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "live",
+                  "fixture"
+                ]
+              },
+              "models": {
+                "type": "object",
+                "properties": {
+                  "fast": {
+                    "type": "string"
+                  },
+                  "strong": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fast",
+                  "strong"
+                ]
+              },
+              "requests": {
+                "type": "number"
+              },
+              "input_tokens": {
+                "type": "number"
+              },
+              "output_tokens": {
+                "type": "number"
+              },
+              "cost_usd": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "mode",
+              "models",
+              "requests",
+              "input_tokens",
+              "output_tokens",
+              "cost_usd"
+            ],
+            "description": "Claude API use by this process. off: every agent message comes from templates."
           }
         },
         "required": [
@@ -127,7 +176,8 @@
           "mode",
           "database",
           "coingecko",
-          "attribution"
+          "attribution",
+          "llm"
         ]
       },
       "MarketList": {
@@ -1523,7 +1573,9 @@
             "type": "number"
           },
           "collateral_usd": {
-            "type": "number"
+            "type": "number",
+            "nullable": true,
+            "description": "null when numbers are hidden (hide_pnl = all)"
           },
           "notional_usd": {
             "type": "number",
@@ -1606,6 +1658,10 @@
               "liquidation",
               null
             ]
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call."
           }
         },
         "required": [
@@ -1636,7 +1692,8 @@
           "opened_at",
           "closed_at",
           "close_price",
-          "close_reason"
+          "close_reason",
+          "hidden"
         ]
       },
       "CloseRequest": {
@@ -1811,14 +1868,17 @@
               },
               "cash_balance_usd": {
                 "type": "number",
-                "description": "Free collateral not locked in positions"
+                "nullable": true,
+                "description": "Free collateral not locked in positions. null when hidden (hide_pnl = all)"
               },
               "equity_usd": {
                 "type": "number",
-                "description": "Cash plus position collateral, unrealized P&L and funding"
+                "nullable": true,
+                "description": "Cash plus position collateral, unrealized P&L and funding. null when hidden"
               },
               "margin_used_usd": {
-                "type": "number"
+                "type": "number",
+                "nullable": true
               },
               "unrealized_pnl_usd": {
                 "type": "number",
@@ -1876,6 +1936,26 @@
             "items": {
               "$ref": "#/components/schemas/Position"
             }
+          },
+          "hide_pnl": {
+            "type": "string",
+            "enum": [
+              "show",
+              "positions",
+              "all"
+            ],
+            "description": "The setting in force"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "true when any money field in this response is hidden"
+          },
+          "revealed": {
+            "type": "boolean",
+            "description": "true when ?reveal=true was passed"
+          },
+          "reframed": {
+            "$ref": "#/components/schemas/ReframedPortfolio"
           }
         },
         "required": [
@@ -1884,7 +1964,350 @@
           "as_of",
           "account",
           "open_positions",
-          "positions"
+          "positions",
+          "hide_pnl",
+          "hidden",
+          "revealed",
+          "reframed"
+        ]
+      },
+      "ReframedPortfolio": {
+        "type": "object",
+        "properties": {
+          "portfolio": {
+            "type": "object",
+            "properties": {
+              "equity_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "total_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "total_pnl_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "open_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "open_pnl_pct_of_margin": {
+                "type": "number",
+                "nullable": true
+              },
+              "hidden": {
+                "type": "boolean"
+              },
+              "sentence": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "equity_usd",
+              "total_pnl_usd",
+              "total_pnl_pct",
+              "open_pnl_usd",
+              "open_pnl_pct_of_margin",
+              "hidden",
+              "sentence"
+            ]
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReframedPosition"
+            }
+          },
+          "long_term": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "number"
+              },
+              "open_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "open_pnl_pct_of_margin": {
+                "type": "number",
+                "nullable": true
+              },
+              "hidden": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "open_pnl_usd",
+              "open_pnl_pct_of_margin",
+              "hidden",
+              "note"
+            ]
+          },
+          "risk": {
+            "type": "object",
+            "properties": {
+              "never_hidden": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "positions_near_liquidation": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "position_id": {
+                      "type": "string"
+                    },
+                    "market": {
+                      "type": "string"
+                    },
+                    "distance_pct": {
+                      "type": "number",
+                      "nullable": true
+                    },
+                    "level": {
+                      "type": "string",
+                      "enum": [
+                        "warn",
+                        "critical"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "position_id",
+                    "market",
+                    "distance_pct",
+                    "level"
+                  ]
+                }
+              },
+              "high_severity_alerts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "message_id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "position_id": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "created_at": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message_id",
+                    "kind",
+                    "position_id",
+                    "created_at",
+                    "body"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "never_hidden",
+              "positions_near_liquidation",
+              "high_severity_alerts"
+            ],
+            "description": "Shown whatever hide_pnl says"
+          }
+        },
+        "required": [
+          "portfolio",
+          "positions",
+          "long_term",
+          "risk"
+        ]
+      },
+      "ReframedPosition": {
+        "type": "object",
+        "properties": {
+          "position_id": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "active",
+              "long_term"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "horizon": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "class": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "short",
+                  "medium",
+                  "long",
+                  null
+                ]
+              },
+              "ends_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "elapsed_days": {
+                "type": "number",
+                "nullable": true
+              },
+              "total_days": {
+                "type": "number",
+                "nullable": true
+              },
+              "elapsed_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "reached": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "class",
+              "ends_at",
+              "elapsed_days",
+              "total_days",
+              "elapsed_pct",
+              "reached"
+            ],
+            "description": "From the thesis; null when no horizon was recorded"
+          },
+          "pnl_over_horizon": {
+            "type": "object",
+            "properties": {
+              "usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "pct_of_collateral": {
+                "type": "number",
+                "nullable": true
+              },
+              "sentence": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "usd",
+              "pct_of_collateral",
+              "sentence"
+            ]
+          },
+          "move": {
+            "type": "object",
+            "properties": {
+              "since_entry_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "daily_stdev_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "in_daily_stdevs": {
+                "type": "number",
+                "nullable": true,
+                "description": "Move since entry in typical moves for the holding period (stdev x sqrt(days))"
+              },
+              "within_typical_range": {
+                "type": "boolean",
+                "nullable": true
+              },
+              "sentence": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "since_entry_pct",
+              "daily_stdev_pct",
+              "in_daily_stdevs",
+              "within_typical_range",
+              "sentence"
+            ]
+          },
+          "liquidation": {
+            "type": "object",
+            "properties": {
+              "price": {
+                "type": "number",
+                "nullable": true
+              },
+              "distance_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "distance_in_daily_stdevs": {
+                "type": "number",
+                "nullable": true
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "warn",
+                  "critical",
+                  "unknown"
+                ]
+              },
+              "sentence": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "price",
+              "distance_pct",
+              "distance_in_daily_stdevs",
+              "level",
+              "sentence"
+            ]
+          }
+        },
+        "required": [
+          "position_id",
+          "market",
+          "side",
+          "group",
+          "hidden",
+          "horizon",
+          "pnl_over_horizon",
+          "move",
+          "liquidation"
         ]
       },
       "Thesis": {
@@ -3063,6 +3486,358 @@
           "fee_payer_is_wallet",
           "explorer_url"
         ]
+      },
+      "AgentFeed": {
+        "type": "object",
+        "properties": {
+          "agent_enabled": {
+            "type": "boolean"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentMessage"
+            }
+          }
+        },
+        "required": [
+          "agent_enabled",
+          "messages"
+        ]
+      },
+      "AgentMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Trigger kind (abnormal_move, liq_distance, invalidation_hit, ...) or close_checkin"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "checkin"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "nullable": true
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "trigger_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "body": {
+            "type": "string",
+            "description": "Two to four sentences. Information, not advice."
+          },
+          "generator": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "template"
+            ],
+            "description": "llm: written by Claude; template: built from stored data (no key, offline, slow or rejected)"
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "notified": {
+            "type": "boolean",
+            "description": "Whether the trigger behind it notified (push). The feed shows every message."
+          },
+          "notify_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "delivered_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "dismissed_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_action": {
+            "type": "string",
+            "nullable": true
+          },
+          "card": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            },
+            "description": "The data the message relied on: trigger snapshot, every tool call and result, model and tokens"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "type",
+          "title",
+          "severity",
+          "position_id",
+          "trigger_id",
+          "body",
+          "generator",
+          "model",
+          "notified",
+          "notify_reason",
+          "created_at",
+          "delivered_at",
+          "dismissed_at",
+          "user_action",
+          "card",
+          "evidence"
+        ]
+      },
+      "CloseCheckin": {
+        "type": "object",
+        "properties": {
+          "position_id": {
+            "type": "string"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "show": {
+            "type": "boolean",
+            "description": "true when the position is in drawdown and no invalidation condition is hit"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "in_drawdown_no_invalidation",
+              "not_in_drawdown",
+              "invalidation_hit",
+              "checkins_off",
+              "position_not_open"
+            ]
+          },
+          "dismissible": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "close_proceeds_regardless": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "message": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgentMessage"
+              },
+              {
+                "nullable": true
+              }
+            ]
+          },
+          "card": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "nullable": true
+            },
+            "description": "thesis (in_your_words, horizon), invalidation (status hit | not_hit | none_set | no_thesis, conditions with distance), move (since entry, in typical daily moves, how often), changes_since_entry (sentences), liquidation, pnl (hidden per hide_pnl)"
+          },
+          "generated_in_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "position_id",
+          "adapter",
+          "show",
+          "reason",
+          "dismissible",
+          "close_proceeds_regardless",
+          "message",
+          "card",
+          "generated_in_ms"
+        ]
+      },
+      "Digest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "period_start": {
+            "type": "string"
+          },
+          "period_end": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "generator": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "template"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Money figures are null because hide_pnl = all (pass ?reveal=true to show)"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            },
+            "description": "period, portfolio (single result for the period), activity, positions with thesis status, attention"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cadence",
+          "period_start",
+          "period_end",
+          "body",
+          "generator",
+          "model",
+          "hidden",
+          "data",
+          "created_at"
+        ]
+      },
+      "DemoScenarioResult": {
+        "type": "object",
+        "properties": {
+          "scenario": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "base_price": {
+            "type": "number"
+          },
+          "price": {
+            "type": "number"
+          },
+          "change_24h_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "replay": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          "fired": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string"
+                },
+                "notify": {
+                  "type": "boolean"
+                },
+                "notify_reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "severity",
+                "notify",
+                "notify_reason"
+              ]
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentMessage"
+            }
+          }
+        },
+        "required": [
+          "scenario",
+          "market",
+          "base_price",
+          "price",
+          "change_24h_pct",
+          "replay",
+          "fired",
+          "messages"
+        ]
+      },
+      "DemoScenarioRequest": {
+        "type": "object",
+        "properties": {
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "dip",
+              "invalidation",
+              "near_liquidation",
+              "recover",
+              "reset"
+            ]
+          },
+          "market": {
+            "type": "string",
+            "default": "SOL"
+          },
+          "position_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "For invalidation and near_liquidation: which position (default: your open position in market)"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
       }
     },
     "parameters": {}
@@ -3779,6 +4554,7 @@
             "bearerAuth": []
           }
         ],
+        "description": "Money fields follow the hide_pnl setting (null with hidden: true); ?reveal=true shows them for this call. Liquidation price, distance and margin health are always shown.",
         "parameters": [
           {
             "schema": {
@@ -3792,6 +4568,22 @@
             },
             "required": false,
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ],
+              "description": "Show hidden numbers for this one call (hide_pnl stays as set)"
+            },
+            "required": false,
+            "description": "Show hidden numbers for this one call (hide_pnl stays as set)",
+            "name": "reveal",
             "in": "query"
           }
         ],
@@ -3853,6 +4645,22 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ],
+              "description": "Show hidden numbers for this one call (hide_pnl stays as set)"
+            },
+            "required": false,
+            "description": "Show hidden numbers for this one call (hide_pnl stays as set)",
+            "name": "reveal",
+            "in": "query"
           }
         ],
         "responses": {
@@ -3894,10 +4702,29 @@
         "tags": [
           "Portfolio"
         ],
-        "summary": "Account balance, equity, P&L and open positions (plain view; the reframed view is milestone 3)",
+        "summary": "Reframed portfolio: P&L over each thesis horizon, portfolio-level result, moves against typical volatility, liquidation distance",
+        "description": "Account and positions as before, plus `reframed`. Money fields follow hide_pnl (show | positions | all): hidden ones are null and `hidden` is true; ?reveal=true shows them for this one call. Long-horizon positions are grouped in reframed.long_term and their per-position P&L stays hidden. Risk is never hidden: liquidation price and distance, margin health and high-severity alerts always come back.",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ],
+              "description": "Show hidden numbers for this one call (hide_pnl stays as set)"
+            },
+            "required": false,
+            "description": "Show hidden numbers for this one call (hide_pnl stays as set)",
+            "name": "reveal",
+            "in": "query"
           }
         ],
         "responses": {
@@ -4529,6 +5356,450 @@
           },
           "502": {
             "description": "Phoenix unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/feed": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Agent messages (alerts and check-ins), newest first, with the evidence each relied on",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false"
+            },
+            "required": false,
+            "name": "include_dismissed",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "position_id",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Feed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFeed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/messages/{id}/dismiss": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Dismiss a message (one tap). Optional body {action: dismissed | read | acted} records the response instead.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "No body needed. To record a different response, send {\"action\": \"read\"} or {\"action\": \"acted\"}.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/close/checkin": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Close check-in card: thesis in your words, invalidation status, how common this move is, what changed since entry",
+        "description": "Separate from close/build: call both in parallel and never wait on this one. Shown (show: true) when the position is at a loss and no invalidation condition is hit. Answers in under about 2 seconds: if the model is slower, the template card comes back and the model text replaces it for later reads. Dismissible; the close proceeds regardless. Works for paper and Phoenix positions (Phoenix positions have no thesis in this build).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseCheckin"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/digests": {
+      "get": {
+        "tags": [
+          "Recap"
+        ],
+        "summary": "Recap digests, newest first",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Digests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "digests": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Digest"
+                      }
+                    }
+                  },
+                  "required": [
+                    "digests"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Recap"
+        ],
+        "summary": "Generate a recap now (on demand), covering the time since the last one",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Digest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Recap needs the paper adapter in this build",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/digests/latest": {
+      "get": {
+        "tags": [
+          "Recap"
+        ],
+        "summary": "The latest recap digest (null when none yet)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Latest digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "digest": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Digest"
+                        },
+                        {
+                          "nullable": true
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "digest"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/demo/scenario": {
+      "post": {
+        "tags": [
+          "Demo"
+        ],
+        "summary": "Dev only, paper adapter only: replay a market scenario so a dip, an alert and a check-in can be shown on demand",
+        "description": "dip replays the largest 24-hour SOL drop in the recorded 90 days (CoinGecko fixture), scaled to the current price. invalidation moves price just through your nearest price-level invalidation; near_liquidation to about 6% from liquidation; recover and reset remove the overlay. Applies a price overlay in this process only, runs the trigger engine for you and waits for the alerts. Not available in production.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoScenarioRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scenario applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoScenarioResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Scenario needs an open position or condition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Paper adapter only",
             "content": {
               "application/json": {
                 "schema": {

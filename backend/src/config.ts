@@ -55,6 +55,28 @@ export const config = {
   triggerIntervalMs: Number(process.env.TRIGGER_INTERVAL_MS ?? 60_000),
   /** Shown in the wallet sign-in message. */
   authDomain: process.env.AUTH_DOMAIN?.trim() || 'sine',
+  /**
+   * Claude API. mode: off (templates only), live, fixture (recorded responses). Default: live when
+   * ANTHROPIC_API_KEY is set and the service is online, off otherwise (offline mode and tests).
+   */
+  llm: {
+    mode: (process.env.LLM_MODE?.trim() ||
+      (process.env.ANTHROPIC_API_KEY?.trim() && !(offlineRequested || !coingeckoApiKey) && process.env.NODE_ENV !== 'test' ? 'live' : 'off')) as
+      | 'off'
+      | 'live'
+      | 'fixture',
+    apiKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined,
+    /** Hard cap on Claude API requests per process (cost guard). */
+    maxRequests: Number(process.env.LLM_MAX_REQUESTS ?? 40),
+    /** Write each live response to fixtures/llm (npm run llm:record). */
+    record: flag(process.env.LLM_RECORD),
+    models: {
+      fast: process.env.LLM_FAST_MODEL?.trim() || 'claude-haiku-5-5',
+      strong: process.env.LLM_STRONG_MODEL?.trim() || 'claude-opus-5-5',
+    },
+  },
+  /** POST /demo/scenario (dev only). Off when NODE_ENV=production unless DEMO_ENABLED=1. */
+  demoEnabled: process.env.DEMO_ENABLED !== undefined ? flag(process.env.DEMO_ENABLED) : (process.env.NODE_ENV ?? 'development') !== 'production',
 };
 
 export type AppConfig = typeof config;

@@ -185,6 +185,8 @@ export async function saveThesis(db: Db, positionId: string, input: ThesisInput,
 // ---------------------------------------------------------------- drafting
 
 export interface DraftContext {
+  /** The signed-in user (for usage logging). */
+  userId?: string;
   text: string;
   market: string;
   side: 'long' | 'short';

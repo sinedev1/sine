@@ -10,6 +10,7 @@ import type { Context } from 'hono';
 import { loadSettings, SettingsSchema, SettingsUpdateSchema, updateSettings } from '../agent/settings.js';
 import { loadThesis, saveThesis, ThesisInputSchema, ThesisSchema, horizonEndsAt, type ThesisDrafter } from '../agent/thesis.js';
 import type { TriggerEngine } from '../agent/engine.js';
+import { effectiveLevel, maskAccount, maskPosition, reframe } from '../agent/portfolio.js';
 import { AuthError, type AuthService, type AuthUser } from '../auth/service.js';
 import type { Db } from '../db/index.js';
 import type { MarketFeed } from '../perps/feed.js';
@@ -58,6 +59,14 @@ export interface UserRouteDeps {
   now: () => Date;
 }
 
+const RevealQuery = z.object({
+  reveal: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .openapi({ param: { name: 'reveal', in: 'query' }, description: 'Show hidden numbers for this one call (hide_pnl stays as set)' }),
+});
+const isReveal = (q: { reveal?: string }) => q.reveal === 'true' || q.reveal === '1';
+
 const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({
   description,
   content: { 'application/json': { schema } },
@@ -96,6 +105,12 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     const ids = isPaper ? positions.map((p) => p.id) : [];
     const [flags, classes] = await Promise.all([thesisFlags(db, ids), horizonClasses(db, ids)]);
     return positions.map((p) => positionDto(p, deps.execution.id, { hasThesis: flags.has(p.id), horizonClass: classes.get(p.id) ?? null }));
+  }
+
+  /** Position DTOs with the user's hide_pnl applied (risk fields are never hidden). */
+  async function maskedDtos(db: Db, userId: string, positions: Array<Position | PaperPosition>, reveal: boolean) {
+    const settings = await loadSettings(db, userId);
+    return (await dtos(db, positions)).map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
   }
 
   async function ownPaperPosition(userId: string, id: string): Promise<PaperPosition> {
@@ -394,14 +409,15 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       tags: ['Portfolio'],
       summary: 'Positions with liquidation price and margin health',
       security,
-      request: { query: z.object({ status: z.enum(['open', 'closed', 'all']).default('open') }) },
+      description: 'Money fields follow the hide_pnl setting (null with hidden: true); ?reveal=true shows them for this call. Liquidation price, distance and margin health are always shown.',
+      request: { query: z.object({ status: z.enum(['open', 'closed', 'all']).default('open') }).merge(RevealQuery) },
       responses: { 200: json(z.object({ adapter: z.string(), positions: z.array(PositionSchema) }), 'Positions'), ...authErrors },
     }),
     async (c) => {
       const { user, db } = await requireUser(c, deps);
-      const { status } = c.req.valid('query');
-      const positions = isPaper ? await deps.paper.listPositions(user.id, status) : status === 'closed' ? [] : await deps.execution.getPositions(user.wallet);
-      return c.json({ adapter: deps.execution.id, positions: await dtos(db, positions) }, 200);
+      const q = c.req.valid('query');
+      const positions = isPaper ? await deps.paper.listPositions(user.id, q.status) : q.status === 'closed' ? [] : await deps.execution.getPositions(user.wallet);
+      return c.json({ adapter: deps.execution.id, positions: await maskedDtos(db, user.id, positions, isReveal(q)) }, 200);
     },
   );
 
@@ -412,19 +428,20 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       tags: ['Portfolio'],
       summary: 'One position',
       security,
-      request: { params: IdParam },
+      request: { params: IdParam, query: RevealQuery },
       responses: { 200: json(PositionSchema, 'Position'), 404: errorResponse('Not found'), ...authErrors },
     }),
     async (c) => {
       const { user, db } = await requireUser(c, deps);
       const { id } = c.req.valid('param');
+      const reveal = isReveal(c.req.valid('query'));
       if (!isPaper) {
         const p = (await deps.execution.getPositions(user.wallet)).find((x) => x.id === id);
         if (!p) throw new OrderRejectedError('not_found', 'Position not found');
-        return c.json((await dtos(db, [p]))[0]!, 200);
+        return c.json((await maskedDtos(db, user.id, [p], reveal))[0]!, 200);
       }
       const p = await ownPaperPosition(user.id, id);
-      return c.json((await dtos(db, [p]))[0]!, 200);
+      return c.json((await maskedDtos(db, user.id, [p], reveal))[0]!, 200);
     },
   );
 
@@ -433,64 +450,72 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       method: 'get',
       path: '/portfolio',
       tags: ['Portfolio'],
-      summary: 'Account balance, equity, P&L and open positions (plain view; the reframed view is milestone 3)',
+      summary: 'Reframed portfolio: P&L over each thesis horizon, portfolio-level result, moves against typical volatility, liquidation distance',
+      description:
+        'Account and positions as before, plus `reframed`. Money fields follow hide_pnl (show | positions | all): hidden ones are null and `hidden` is true; ?reveal=true shows them for this one call. Long-horizon positions are grouped in reframed.long_term and their per-position P&L stays hidden. Risk is never hidden: liquidation price and distance, margin health and high-severity alerts always come back.',
       security,
+      request: { query: RevealQuery },
       responses: { 200: json(PortfolioSchema, 'Portfolio'), ...authErrors },
     }),
     async (c) => {
       const { user, db } = await requireUser(c, deps);
-      const now = deps.now().toISOString();
+      const reveal = isReveal(c.req.valid('query'));
+      const settings = await loadSettings(db, user.id);
+      const now = deps.now();
+      let account: Record<string, unknown> & { equity_usd: number | null; total_pnl_usd: number | null; total_pnl_pct: number | null; unrealized_pnl_usd: number | null; margin_used_usd: number | null };
+      let positions: Array<Position | PaperPosition>;
       if (isPaper) {
         const a = await deps.paper.accountFor(user.id);
-        const positions = await deps.paper.listPositions(user.id, 'open');
+        positions = await deps.paper.listPositions(user.id, 'open');
         const total = a.collateralUsd - a.startingBalanceUsd;
-        return c.json(
-          {
-            adapter: 'paper',
-            simulated: true,
-            as_of: now,
-            account: {
-              starting_balance_usd: a.startingBalanceUsd,
-              cash_balance_usd: a.balanceUsd,
-              equity_usd: a.collateralUsd,
-              margin_used_usd: a.marginUsedUsd,
-              unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
-              realized_pnl_usd: a.realizedPnlUsd,
-              fees_paid_usd: a.feesPaidUsd,
-              funding_paid_usd: a.fundingPaidUsd,
-              total_pnl_usd: total,
-              total_pnl_pct: a.startingBalanceUsd ? (total / a.startingBalanceUsd) * 100 : null,
-              margin_health: a.health,
-              risk_tier: null,
-            },
-            open_positions: positions.length,
-            positions: await dtos(db, positions),
-          },
-          200,
-        );
+        account = {
+          starting_balance_usd: a.startingBalanceUsd,
+          cash_balance_usd: a.balanceUsd,
+          equity_usd: a.collateralUsd,
+          margin_used_usd: a.marginUsedUsd,
+          unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+          realized_pnl_usd: a.realizedPnlUsd,
+          fees_paid_usd: a.feesPaidUsd,
+          funding_paid_usd: a.fundingPaidUsd,
+          total_pnl_usd: total,
+          total_pnl_pct: a.startingBalanceUsd ? (total / a.startingBalanceUsd) * 100 : null,
+          margin_health: a.health,
+          risk_tier: null,
+        };
+      } else {
+        const [a, ps] = await Promise.all([deps.execution.getAccount(user.wallet), deps.execution.getPositions(user.wallet)]);
+        positions = ps;
+        account = {
+          starting_balance_usd: null,
+          cash_balance_usd: a.freeCollateralUsd,
+          equity_usd: a.collateralUsd,
+          margin_used_usd: a.marginUsedUsd,
+          unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+          realized_pnl_usd: null,
+          fees_paid_usd: null,
+          funding_paid_usd: null,
+          total_pnl_usd: null,
+          total_pnl_pct: null,
+          margin_health: a.health,
+          risk_tier: a.riskTier ?? null,
+        };
       }
-      const [a, positions] = await Promise.all([deps.execution.getAccount(user.wallet), deps.execution.getPositions(user.wallet)]);
+      const plain = await dtos(db, positions);
+      const reframed = await reframe({ db, feed: deps.feed, userId: user.id, settings, reveal, now, positions: plain, account, thesesSupported: isPaper });
+      const acctLevel = reveal ? 'show' : settings.hide_pnl;
+      const masked = plain.map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
       return c.json(
         {
           adapter: deps.execution.id,
-          simulated: false,
-          as_of: now,
-          account: {
-            starting_balance_usd: null,
-            cash_balance_usd: a.freeCollateralUsd,
-            equity_usd: a.collateralUsd,
-            margin_used_usd: a.marginUsedUsd,
-            unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
-            realized_pnl_usd: null,
-            fees_paid_usd: null,
-            funding_paid_usd: null,
-            total_pnl_usd: null,
-            total_pnl_pct: null,
-            margin_health: a.health,
-            risk_tier: a.riskTier ?? null,
-          },
+          simulated: isPaper,
+          as_of: now.toISOString(),
+          hide_pnl: settings.hide_pnl,
+          hidden: acctLevel !== 'show' || masked.some((p) => p.hidden),
+          revealed: reveal,
+          account: maskAccount(account, acctLevel) as z.infer<typeof PortfolioSchema>['account'],
           open_positions: positions.length,
-          positions: await dtos(db, positions),
+          positions: masked,
+          reframed,
         },
         200,
       );
@@ -577,6 +602,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       const pos = await ownPaperPosition(user.id, id);
       const point = await deps.feed.point(pos.market).catch(() => null);
       const d = await deps.drafter.draft({
+        userId: user.id,
         text: c.req.valid('json').text,
         market: pos.market,
         side: pos.side,

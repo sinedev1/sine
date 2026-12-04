@@ -5,6 +5,7 @@
  * - trigger-engine brings paper positions up to date (funding, liquidations) and runs the
  *   plain-code trigger rules. It runs on its own timer and never blocks a trade.
  */
+import type { DigestService } from '../agent/digest.js';
 import type { TriggerEngine } from '../agent/engine.js';
 import type { MarketService } from '../market/service.js';
 
@@ -37,6 +38,18 @@ export function triggerEngineJob(engine: TriggerEngine, intervalMs: number, log:
       const fired = await engine.tick();
       await engine.drain();
       if (fired.length) log(`jobs: trigger engine fired ${fired.length} trigger(s)`);
+    },
+  };
+}
+
+/** Recap digests on each user's cadence. Template only: the LLM is never called from a timer. */
+export function digestJob(digests: DigestService, intervalMs: number, log: (m: string) => void): Job {
+  return {
+    name: 'digests',
+    intervalMs,
+    async run() {
+      const n = await digests.runDue();
+      if (n) log(`jobs: wrote ${n} recap digest(s)`);
     },
   };
 }

@@ -1,0 +1,346 @@
+/**
+ * Agent routes (milestone 3): the agent feed and dismiss, the close check-in, recap digests and
+ * the dev-only demo scenario. None of these touch a trade: the check-in is a separate call from
+ * close/build and the close never waits for it.
+ */
+import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
+import type { CheckinService } from '../agent/checkin.js';
+import type { DigestService } from '../agent/digest.js';
+import type { Llm } from '../agent/llm.js';
+import type { AgentMessenger } from '../agent/messages.js';
+import { loadSettings } from '../agent/settings.js';
+import type { MarketService } from '../market/service.js';
+import { findAsset } from '../market/assets.js';
+import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
+import { DEMO_SCENARIOS, recordedDip, type DemoOverlayFeed } from '../sim/demo.js';
+import { authErrors, errorResponse, security } from './schemas.js';
+import { requireUser, type UserRouteDeps } from './user-routes.js';
+
+export interface AgentRouteDeps extends UserRouteDeps {
+  market: MarketService;
+  llm: Llm;
+  messenger: AgentMessenger;
+  checkins: CheckinService;
+  digests: DigestService;
+  demoFeed: DemoOverlayFeed;
+  config: { demoEnabled: boolean };
+}
+
+const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({ description, content: { 'application/json': { schema } } });
+const IdParam = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' } }) });
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+export const AgentMessageSchema = z
+  .object({
+    id: z.string(),
+    kind: z.string().openapi({ description: 'Trigger kind (abnormal_move, liq_distance, invalidation_hit, ...) or close_checkin' }),
+    type: z.enum(['alert', 'checkin']),
+    title: z.string(),
+    severity: z.string().nullable(),
+    position_id: z.string().nullable(),
+    trigger_id: z.string().nullable(),
+    body: z.string().openapi({ description: 'Two to four sentences. Information, not advice.' }),
+    generator: z.enum(['llm', 'template']).openapi({ description: 'llm: written by Claude; template: built from stored data (no key, offline, slow or rejected)' }),
+    model: z.string().nullable(),
+    notified: z.boolean().openapi({ description: 'Whether the trigger behind it notified (push). The feed shows every message.' }),
+    notify_reason: z.string().nullable(),
+    created_at: z.string(),
+    delivered_at: z.string().nullable(),
+    dismissed_at: z.string().nullable(),
+    user_action: z.string().nullable(),
+    card: z.record(z.string(), z.any()).nullable(),
+    evidence: z.record(z.string(), z.any()).openapi({ description: 'The data the message relied on: trigger snapshot, every tool call and result, model and tokens' }),
+  })
+  .openapi('AgentMessage');
+
+const CheckinSchema = z
+  .object({
+    position_id: z.string(),
+    adapter: z.string(),
+    show: z.boolean().openapi({ description: 'true when the position is in drawdown and no invalidation condition is hit' }),
+    reason: z.enum(['in_drawdown_no_invalidation', 'not_in_drawdown', 'invalidation_hit', 'checkins_off', 'position_not_open']),
+    dismissible: z.literal(true),
+    close_proceeds_regardless: z.literal(true),
+    message: AgentMessageSchema.nullable(),
+    card: z
+      .record(z.string(), z.any())
+      .nullable()
+      .openapi({
+        description:
+          'thesis (in_your_words, horizon), invalidation (status hit | not_hit | none_set | no_thesis, conditions with distance), move (since entry, in typical daily moves, how often), changes_since_entry (sentences), liquidation, pnl (hidden per hide_pnl)',
+      }),
+    generated_in_ms: z.number(),
+  })
+  .openapi('CloseCheckin');
+
+const DigestSchema = z
+  .object({
+    id: z.string(),
+    cadence: z.string(),
+    period_start: z.string(),
+    period_end: z.string(),
+    body: z.string(),
+    generator: z.enum(['llm', 'template']),
+    model: z.string().nullable(),
+    hidden: z.boolean().openapi({ description: 'Money figures are null because hide_pnl = all (pass ?reveal=true to show)' }),
+    data: z.record(z.string(), z.any()).openapi({ description: 'period, portfolio (single result for the period), activity, positions with thesis status, attention' }),
+    created_at: z.string(),
+  })
+  .openapi('Digest');
+
+const RevealQuery = z.object({ reveal: z.enum(['true', 'false', '1', '0']).optional() });
+const isReveal = (q: { reveal?: string }) => q.reveal === 'true' || q.reveal === '1';
+
+export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps) {
+  const isPaper = deps.execution.id === 'paper';
+
+  // ---------------------------------------------------------------- feed
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/agent/feed',
+      tags: ['Agent'],
+      summary: 'Agent messages (alerts and check-ins), newest first, with the evidence each relied on',
+      security,
+      request: {
+        query: z.object({
+          limit: z.coerce.number().int().min(1).max(200).default(50),
+          include_dismissed: z.enum(['true', 'false']).default('false'),
+          position_id: z.string().uuid().optional(),
+        }),
+      },
+      responses: { 200: json(z.object({ agent_enabled: z.boolean(), messages: z.array(AgentMessageSchema) }).openapi('AgentFeed'), 'Feed'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const q = c.req.valid('query');
+      const settings = await loadSettings(db, user.id);
+      const messages = await deps.messenger.feed(user.id, { limit: q.limit, includeDismissed: q.include_dismissed === 'true', positionId: q.position_id });
+      return c.json({ agent_enabled: settings.agent_enabled, messages }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/agent/messages/{id}/dismiss',
+      tags: ['Agent'],
+      summary: 'Dismiss a message (one tap). Optional body {action: dismissed | read | acted} records the response instead.',
+      security,
+      description: 'No body needed. To record a different response, send {"action": "read"} or {"action": "acted"}.',
+      request: { params: IdParam },
+      responses: { 200: json(AgentMessageSchema, 'Updated message'), 404: errorResponse('Message not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      let action: 'dismissed' | 'read' | 'acted' = 'dismissed';
+      try {
+        const b = await c.req.json();
+        if (b && ['dismissed', 'read', 'acted'].includes(b.action)) action = b.action;
+      } catch {
+        /* no body: dismiss */
+      }
+      if (!isUuid(id)) throw new OrderRejectedError('not_found', 'Message not found');
+      const m = await deps.messenger.dismiss(user.id, id, action);
+      if (!m) throw new OrderRejectedError('not_found', 'Message not found');
+      return c.json(m, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- close check-in
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/positions/{id}/close/checkin',
+      tags: ['Agent'],
+      summary: 'Close check-in card: thesis in your words, invalidation status, how common this move is, what changed since entry',
+      description:
+        'Separate from close/build: call both in parallel and never wait on this one. Shown (show: true) when the position is at a loss and no invalidation condition is hit. Answers in under about 2 seconds: if the model is slower, the template card comes back and the model text replaces it for later reads. Dismissible; the close proceeds regardless. Works for paper and Phoenix positions (Phoenix positions have no thesis in this build).',
+      security,
+      request: { params: IdParam, query: RevealQuery },
+      responses: { 200: json(CheckinSchema, 'Check-in'), 404: errorResponse('Position not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      const adapter = id.startsWith('phoenix:') ? 'phoenix' : 'paper';
+      if (adapter === 'paper' && !isUuid(id)) throw new OrderRejectedError('not_found', 'Position not found');
+      const r = await deps.checkins.get(user.id, user.wallet, id, adapter, { reveal: isReveal(c.req.valid('query')) });
+      if (!r) throw new OrderRejectedError('not_found', 'Position not found');
+      return c.json(r, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- digests
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/digests',
+      tags: ['Recap'],
+      summary: 'Recap digests, newest first',
+      security,
+      request: { query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }).merge(RevealQuery) },
+      responses: { 200: json(z.object({ digests: z.array(DigestSchema) }), 'Digests'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const q = c.req.valid('query');
+      return c.json({ digests: await deps.digests.list(user.id, q.limit, isReveal(q)) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/digests/latest',
+      tags: ['Recap'],
+      summary: 'The latest recap digest (null when none yet)',
+      security,
+      request: { query: RevealQuery },
+      responses: { 200: json(z.object({ digest: DigestSchema.nullable() }), 'Latest digest'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const [d] = await deps.digests.list(user.id, 1, isReveal(c.req.valid('query')));
+      return c.json({ digest: d ?? null }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/digests',
+      tags: ['Recap'],
+      summary: 'Generate a recap now (on demand), covering the time since the last one',
+      security,
+      responses: { 200: json(DigestSchema, 'New digest'), 501: errorResponse('Recap needs the paper adapter in this build'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'digests', 'Recaps need the paper adapter in this build');
+      return c.json(await deps.digests.generate(user.id, 'on_demand', { useLlm: true }), 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- demo (dev only)
+
+  if (!deps.config.demoEnabled) return;
+
+  const DemoRequest = z
+    .object({
+      scenario: z.enum(DEMO_SCENARIOS),
+      market: z.string().default('SOL'),
+      position_id: z.string().uuid().optional().openapi({ description: 'For invalidation and near_liquidation: which position (default: your open position in market)' }),
+    })
+    .openapi('DemoScenarioRequest');
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/demo/scenario',
+      tags: ['Demo'],
+      summary: 'Dev only, paper adapter only: replay a market scenario so a dip, an alert and a check-in can be shown on demand',
+      description:
+        'dip replays the largest 24-hour SOL drop in the recorded 90 days (CoinGecko fixture), scaled to the current price. invalidation moves price just through your nearest price-level invalidation; near_liquidation to about 6% from liquidation; recover and reset remove the overlay. Applies a price overlay in this process only, runs the trigger engine for you and waits for the alerts. Not available in production.',
+      security,
+      request: { body: { content: { 'application/json': { schema: DemoRequest } }, required: true } },
+      responses: {
+        200: json(
+          z
+            .object({
+              scenario: z.string(),
+              market: z.string(),
+              base_price: z.number(),
+              price: z.number(),
+              change_24h_pct: z.number().nullable(),
+              replay: z.record(z.string(), z.any()).nullable(),
+              fired: z.array(z.object({ id: z.string(), kind: z.string(), severity: z.string(), notify: z.boolean(), notify_reason: z.string() })),
+              messages: z.array(AgentMessageSchema),
+            })
+            .openapi('DemoScenarioResult'),
+          'Scenario applied',
+        ),
+        400: errorResponse('Scenario needs an open position or condition'),
+        501: errorResponse('Paper adapter only'),
+        ...authErrors,
+      },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'demo', 'Demo scenarios run on the paper adapter only');
+      const b = c.req.valid('json');
+      const asset = findAsset(b.market);
+      if (!asset) throw new OrderRejectedError('unknown_market', `Unknown market ${b.market}`);
+      const sym = asset.symbol;
+      const base = await deps.demoFeed.basePrice(sym);
+      let replay: Record<string, unknown> | null = null;
+      let mult = 1;
+      let change: number | null = null;
+
+      const position = async () => {
+        const open = await deps.paper.listPositions(user.id, 'open');
+        const p = b.position_id ? open.find((x) => x.id === b.position_id) : open.find((x) => x.market === sym);
+        if (!p) throw new OrderRejectedError('no_position', `No open ${sym} position to apply this scenario to`);
+        return p;
+      };
+
+      switch (b.scenario) {
+        case 'dip': {
+          const d = recordedDip();
+          mult = d.path[d.path.length - 1]!;
+          change = d.changePct;
+          replay = { source: 'coingecko fixture: SOL hourly prices, largest 24h drop in 90 days', from: d.from, to: d.to, change_pct: Number(d.changePct.toFixed(3)), path_multipliers: d.path };
+          break;
+        }
+        case 'invalidation': {
+          const p = await position();
+          const { loadThesis } = await import('../agent/thesis.js');
+          const t = await loadThesis(deps.db.asUser(user.id), p.id);
+          const lvl = t?.invalidations.find((i) => i.type === 'price_level' && i.status === 'active');
+          if (!lvl) throw new OrderRejectedError('no_condition', 'The position has no active price-level invalidation');
+          const price = Number(lvl.params.price) * (lvl.params.direction === 'above' ? 1.003 : 0.997);
+          mult = price / base;
+          change = (mult - 1) * 100;
+          break;
+        }
+        case 'near_liquidation': {
+          const p = await position();
+          if (!p.liqPrice) throw new OrderRejectedError('no_liquidation_price', 'The position has no liquidation price');
+          const price = p.side === 'long' ? p.liqPrice / (1 - 0.06) : p.liqPrice / (1 + 0.06);
+          mult = price / base;
+          change = (mult - 1) * 100;
+          break;
+        }
+        case 'recover':
+        case 'reset':
+          deps.demoFeed.clear(sym);
+          break;
+      }
+      if (b.scenario !== 'recover' && b.scenario !== 'reset') deps.demoFeed.set(sym, b.scenario, mult, change ?? 0);
+
+      const before = new Date(deps.now().getTime() - 1000).toISOString();
+      await deps.paper.syncUser(user.id);
+      const fired = await deps.engine.evaluateUser(user.id);
+      await deps.engine.drain();
+      await deps.messenger.drain();
+      const messages = (await deps.messenger.feed(user.id, { limit: 20, includeDismissed: true })).filter((m) => m.created_at >= before && m.type === 'alert');
+      return c.json(
+        {
+          scenario: b.scenario,
+          market: sym,
+          base_price: base,
+          price: base * mult,
+          change_24h_pct: change,
+          replay,
+          fired: fired.map((t) => ({ id: t.id, kind: t.kind, severity: t.severity, notify: t.notify, notify_reason: t.notifyReason })),
+          messages,
+        },
+        200,
+      );
+    },
+  );
+}

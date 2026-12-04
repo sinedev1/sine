@@ -7,7 +7,8 @@ import { InvalidSettingsError } from '../agent/settings.js';
 import type { Db } from '../db/index.js';
 import { PhoenixError } from '../perps/phoenix/client.js';
 import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
-import { registerUserRoutes, type UserRouteDeps } from './user-routes.js';
+import { registerUserRoutes } from './user-routes.js';
+import { registerAgentRoutes, type AgentRouteDeps } from './agent-routes.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
 import { FixtureMissingError } from '../market/coingecko/transport.js';
@@ -16,7 +17,7 @@ import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } 
 
 export const API_VERSION = '0.1.0';
 
-export interface AppDeps extends UserRouteDeps {
+export interface AppDeps extends AgentRouteDeps {
   db: Db;
   coingecko: CoinGeckoClient;
   market: MarketService;
@@ -49,6 +50,16 @@ const HealthSchema = z
       requests: z.object({ upstream: z.number(), cache_hits: z.number(), errors: z.number() }),
     }),
     attribution: z.object({ text: z.string(), url: z.string() }),
+    llm: z
+      .object({
+        mode: z.enum(['off', 'live', 'fixture']),
+        models: z.object({ fast: z.string(), strong: z.string() }),
+        requests: z.number(),
+        input_tokens: z.number(),
+        output_tokens: z.number(),
+        cost_usd: z.number(),
+      })
+      .openapi({ description: 'Claude API use by this process. off: every agent message comes from templates.' }),
   })
   .openapi('Health');
 
@@ -198,6 +209,10 @@ export function createApp(deps: AppDeps) {
           requests: { upstream: s.requests.upstream, cache_hits: s.requests.cacheHits, errors: s.requests.errors },
         },
         attribution: { text: ATTRIBUTION, url: ATTRIBUTION_URL },
+        llm: (() => {
+          const l = deps.llm.stats();
+          return { mode: l.mode, models: l.models, requests: l.requests, input_tokens: l.input_tokens, output_tokens: l.output_tokens, cost_usd: Number(l.cost_usd.toFixed(5)) };
+        })(),
       },
       200,
     );
@@ -221,6 +236,7 @@ export function createApp(deps: AppDeps) {
   });
 
   registerUserRoutes(app, deps);
+  registerAgentRoutes(app, deps);
 
   const openApiConfig = {
     openapi: '3.0.0',

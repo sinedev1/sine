@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './api/app.js';
 import { config } from './config.js';
-import { marketSnapshotJob, startScheduler, triggerEngineJob, type Job, type Scheduler } from './jobs/index.js';
+import { digestJob, marketSnapshotJob, startScheduler, triggerEngineJob, type Job, type Scheduler } from './jobs/index.js';
 import { buildServices } from './services.js';
 
 const log = (msg: string) => console.log(`[sine] ${msg}`);
@@ -13,7 +13,7 @@ async function main() {
 
   let scheduler: Scheduler | null = null;
   if (config.jobsEnabled) {
-    const jobs: Job[] = [triggerEngineJob(services.engine, config.triggerIntervalMs, log)];
+    const jobs: Job[] = [triggerEngineJob(services.engine, config.triggerIntervalMs, log), digestJob(services.digests, 15 * 60_000, log)];
     if (!config.offline) jobs.push(marketSnapshotJob(services.market, config.snapshotIntervalMs, log));
     scheduler = startScheduler(jobs, log);
   }

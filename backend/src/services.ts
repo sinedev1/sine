@@ -1,7 +1,13 @@
 import path from 'node:path';
 import { TriggerEngine, type Notifier } from './agent/engine.js';
 import { ensureSettings } from './agent/settings.js';
-import { RuleBasedThesisDrafter, type ThesisDrafter } from './agent/thesis.js';
+import type { ThesisDrafter } from './agent/thesis.js';
+import { CheckinService } from './agent/checkin.js';
+import { DigestService } from './agent/digest.js';
+import { createLlm, type Llm } from './agent/llm.js';
+import { LlmThesisDrafter } from './agent/llm-drafter.js';
+import { AgentMessenger } from './agent/messages.js';
+import { DemoOverlayFeed } from './sim/demo.js';
 import { AuthService } from './auth/service.js';
 import { BACKEND_ROOT, type AppConfig } from './config.js';
 import { openDb, type Db } from './db/index.js';
@@ -20,6 +26,7 @@ import type { PerpAdapter } from './perps/types.js';
 
 export const FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'coingecko');
 export const PHOENIX_FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'phoenix');
+export const LLM_FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'llm');
 
 export interface Services {
   config: AppConfig;
@@ -39,6 +46,14 @@ export interface Services {
   auth: AuthService;
   engine: TriggerEngine;
   drafter: ThesisDrafter;
+  /** Claude API layer (off, live or fixture); every feature falls back to templates. */
+  llm: Llm;
+  /** Writes alerts for fired triggers; the agent feed. */
+  messenger: AgentMessenger;
+  checkins: CheckinService;
+  digests: DigestService;
+  /** Price overlay for POST /demo/scenario (passes through when inactive). */
+  demoFeed: DemoOverlayFeed;
   now: () => Date;
   close(): Promise<void>;
 }
@@ -57,6 +72,10 @@ export interface BuildOptions {
   /** Phoenix fixtures directory for offline mode (tests). */
   phoenixFixturesDir?: string;
   logger?: (msg: string) => void;
+  /** Override the LLM layer (tests and the eval use recorded fixtures). */
+  llm?: Llm;
+  /** How long the check-in waits for the model before answering with the template. */
+  checkinBudgetMs?: number;
 }
 
 /** Wire up the database (migrated), market data, perp adapters, auth and the trigger engine. */
@@ -98,7 +117,8 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     venue: phoenix,
   });
 
-  const feed = opts.feed ?? new LiveMarketFeed(market, phoenix, now);
+  const demoFeed = new DemoOverlayFeed(opts.feed ?? new LiveMarketFeed(market, phoenix, now), now);
+  const feed: MarketFeed = demoFeed;
   const paper = new PaperAdapter(db, feed, { now });
   const execution: PerpAdapter = config.perpAdapter === 'phoenix' ? phoenix : paper;
 
@@ -114,6 +134,28 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
   const engine = new TriggerEngine(db, paper, feed, { now, notifier: opts.notifier, logger: log });
   engine.start();
 
+  const llm =
+    opts.llm ??
+    createLlm(
+      { ...config.llm, fixturesDir: LLM_FIXTURES_DIR },
+      {
+        logger: log,
+        onCall: async (r) => {
+          await db.query(
+            `insert into llm_calls (user_id, purpose, model, source, input_tokens, output_tokens, cache_read_tokens, cost_usd, latency_ms, outcome)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+            [r.userId, r.purpose, r.model, r.source, r.usage.input_tokens, r.usage.output_tokens, r.usage.cache_read_tokens, r.usage.cost_usd, r.latencyMs, r.outcome],
+          );
+        },
+      },
+    );
+  if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, strong ${llm.stats().models.strong}, cap ${config.llm.maxRequests} requests per process)`);
+  const toolDeps = { db, feed, market, paper, now };
+  const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
+  engine.onFired((t) => messenger.onFired(t));
+  const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
+  const digests = new DigestService({ db, paper, feed, llm, now, logger: log });
+
   return {
     config,
     db,
@@ -128,11 +170,18 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     execution,
     auth,
     engine,
-    drafter: new RuleBasedThesisDrafter(),
+    drafter: new LlmThesisDrafter(llm, log),
+    llm,
+    messenger,
+    checkins,
+    digests,
+    demoFeed,
     now,
     close: async () => {
       engine.stop();
       await engine.drain();
+      await messenger.drain();
+      await checkins.drain();
       await db.close();
     },
   };

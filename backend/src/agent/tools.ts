@@ -1,0 +1,230 @@
+/**
+ * The agent's tools. Read-only market and position data plus the user's own memory. There are
+ * no trading tools: the agent cannot quote, build, sign, send or close anything.
+ *
+ * A ToolSession runs tools for one user and records every call and result; that record is
+ * stored as the evidence of the message it produced.
+ */
+import type Anthropic from '@anthropic-ai/sdk';
+import type { Db } from '../db/index.js';
+import { iso } from '../db/index.js';
+import type { MarketService } from '../market/service.js';
+import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
+import type { MarketFeed } from '../perps/feed.js';
+import type { PaperAdapter } from '../perps/paper/adapter.js';
+import { loadThesis } from './thesis.js';
+
+export const TOOL_DEFS: Anthropic.Tool[] = [
+  {
+    name: 'get_price',
+    description: 'Current price and rolling 24h change for a market (SOL, BTC or ETH).',
+    input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
+  },
+  {
+    name: 'get_history_stats',
+    description:
+      "The market's own history: standard deviation of daily moves, typical daily move, how often a move of a given size happens, and 365-day max drawdown. Pass move_pct (negative for a drop) to get its frequency.",
+    input_schema: {
+      type: 'object',
+      properties: { market: { type: 'string' }, move_pct: { type: 'number' } },
+      required: ['market'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_funding_and_oi',
+    description: 'Funding rate (percent per hour, positive means longs pay), its percentile in its own ~30-day history, and open-interest change.',
+    input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
+  },
+  {
+    name: 'get_news',
+    description: 'Recent news for a market.',
+    input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
+  },
+  {
+    name: 'get_position',
+    description: "One of the user's positions: side, size, entry, mark, leverage, P&L, liquidation price and distance.",
+    input_schema: { type: 'object', properties: { position_id: { type: 'string' } }, required: ['position_id'], additionalProperties: false },
+  },
+  {
+    name: 'get_thesis',
+    description: "The user's own thesis for a position: reasoning in their words, horizon, target and invalidation conditions with status.",
+    input_schema: { type: 'object', properties: { position_id: { type: 'string' } }, required: ['position_id'], additionalProperties: false },
+  },
+  {
+    name: 'get_user_memory',
+    description: 'Short durable notes about the user (stated goals, risk comfort, observed patterns).',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'write_user_memory',
+    description: 'Save one short factual note about the user (key under 60 characters, value under 280). Only facts the user stated or patterns seen in their decisions.',
+    input_schema: {
+      type: 'object',
+      properties: { key: { type: 'string' }, value: { type: 'string' } },
+      required: ['key', 'value'],
+      additionalProperties: false,
+    },
+  },
+];
+
+export interface ToolDeps {
+  db: Db;
+  feed: MarketFeed;
+  market: MarketService;
+  paper: PaperAdapter;
+  now: () => Date;
+}
+
+export interface ToolCallRecord {
+  tool: string;
+  input: Record<string, unknown>;
+  output: unknown;
+  at: string;
+}
+
+const r = (x: number | null | undefined, dp = 4) => (x === null || x === undefined || !Number.isFinite(x) ? null : Number(x.toFixed(dp)));
+
+export class ToolSession {
+  readonly calls: ToolCallRecord[] = [];
+  private writes = 0;
+
+  constructor(
+    private readonly deps: ToolDeps,
+    private readonly userId: string,
+  ) {}
+
+  /** Run a tool and record it. Unknown tools and errors come back as {error}. */
+  async run(name: string, input: Record<string, unknown>): Promise<unknown> {
+    let output: unknown;
+    try {
+      output = await this.exec(name, input);
+    } catch (err) {
+      output = { error: (err as Error).message };
+    }
+    this.calls.push({ tool: name, input, output, at: this.deps.now().toISOString() });
+    return output;
+  }
+
+  private async exec(name: string, input: Record<string, unknown>): Promise<unknown> {
+    const market = String(input.market ?? '').toUpperCase();
+    switch (name) {
+      case 'get_price': {
+        const p = await this.deps.feed.point(market);
+        return { market, price_usd: p.price, change_24h_pct: r(p.change24hPct, 3), at: p.at, source: 'coingecko /simple/price' };
+      }
+      case 'get_history_stats':
+        return historyStats(this.deps, market, typeof input.move_pct === 'number' ? input.move_pct : null);
+      case 'get_funding_and_oi': {
+        const p = await this.deps.feed.point(market);
+        return {
+          market,
+          funding_rate_pct_per_hour: r(p.fundingRatePctPerHour, 6),
+          funding_rate_pct_per_8h: p.fundingRatePctPerHour === null ? null : r(p.fundingRatePctPerHour * 8, 5),
+          funding_source: p.fundingSource,
+          funding_percentile_30d: r(p.fundingPercentile, 1),
+          oi_change_1h_pct: r(p.oiChange1hPct, 3),
+          oi_change_24h_pct: r(p.oiChange24hPct, 3),
+        };
+      }
+      case 'get_news':
+        return { market, available: false, items: [], note: 'News is not connected in this build (CoinGecko /news is planned for a later milestone). Do not mention news.' };
+      case 'get_position': {
+        const pos = await this.deps.paper.getPosition(this.userId, String(input.position_id ?? ''));
+        if (!pos) return { error: 'position not found' };
+        return positionFacts(pos);
+      }
+      case 'get_thesis': {
+        const t = await loadThesis(this.deps.db.asUser(this.userId), String(input.position_id ?? ''));
+        if (!t) return { thesis: null, note: 'The user recorded no thesis for this position.' };
+        return {
+          reasoning_in_users_words: t.reasoning,
+          horizon: t.horizon,
+          horizon_ends_at: t.horizon_ends_at,
+          target: t.target,
+          invalidations: t.invalidations.map((i) => ({ type: i.type, params: i.params, status: i.status, hit_at: i.hit_at })),
+        };
+      }
+      case 'get_user_memory': {
+        const { rows } = await this.deps.db
+          .asUser(this.userId)
+          .query<{ key: string; value: string; updated_at: unknown }>(`select key, value, updated_at from user_memory where user_id = $1 order by updated_at desc limit 20`, [this.userId]);
+        return { notes: rows.map((x) => ({ key: x.key, value: x.value, updated_at: iso(x.updated_at) })) };
+      }
+      case 'write_user_memory': {
+        if (++this.writes > 2) return { error: 'at most two memory writes per message' };
+        const key = String(input.key ?? '').trim().slice(0, 60);
+        const value = String(input.value ?? '').trim().slice(0, 280);
+        if (!key || !value) return { error: 'key and value are required' };
+        await this.deps.db
+          .asUser(this.userId)
+          .query(
+            `insert into user_memory (user_id, key, value, updated_at) values ($1, $2, $3, $4)
+             on conflict (user_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+            [this.userId, key, value, this.deps.now().toISOString()],
+          );
+        return { saved: true, key };
+      }
+      default:
+        return { error: `unknown tool ${name}` };
+    }
+  }
+}
+
+export function positionFacts(pos: {
+  id: string;
+  market: string;
+  side: string;
+  size: number;
+  entryPrice: number;
+  markPrice: number | null;
+  leverage: number;
+  collateralUsd: number;
+  unrealizedPnlUsd: number | null;
+  liqPrice: number | null;
+  liqDistancePct?: number | null;
+  openedAt: string | null;
+}) {
+  const move = pos.markPrice !== null ? ((pos.markPrice - pos.entryPrice) / pos.entryPrice) * 100 : null;
+  return {
+    position_id: pos.id,
+    market: pos.market,
+    side: pos.side,
+    size: r(pos.size, 6),
+    entry_price: r(pos.entryPrice, 6),
+    mark_price: r(pos.markPrice, 6),
+    price_move_since_entry_pct: r(move, 3),
+    leverage: r(pos.leverage, 2),
+    collateral_usd: r(pos.collateralUsd, 2),
+    unrealized_pnl_usd: r(pos.unrealizedPnlUsd, 2),
+    pnl_pct_of_collateral: pos.unrealizedPnlUsd !== null && pos.collateralUsd ? r((pos.unrealizedPnlUsd / pos.collateralUsd) * 100, 2) : null,
+    liquidation_price: r(pos.liqPrice, 6),
+    liquidation_distance_pct: r(pos.liqDistancePct ?? null, 3),
+    opened_at: pos.openedAt,
+  };
+}
+
+/** How common a move of this size is for the asset, from its own history. */
+export async function historyStats(deps: Pick<ToolDeps, 'feed' | 'market'>, market: string, movePct: number | null) {
+  const point = await deps.feed.point(market).catch(() => null);
+  const stats = await deps.market.getStats(market).catch(() => null);
+  const y = stats?.windows['365d'];
+  const returns = y?.dailyReturnsPct ?? [];
+  const stdevPct = point?.dailyStdevPct ?? y?.daily.stdev_pct ?? null;
+  let frequency: { sentence: string; once_every_days: number | null; not_seen_in_days: number | null } | null = null;
+  if (movePct !== null && movePct !== 0 && returns.length) {
+    const f = moveFrequency(returns, movePct, 1, movePct < 0 ? 'down' : 'up');
+    frequency = { sentence: describeMoveFrequency(f, market, 'daily'), once_every_days: r(f.once_every_days, 1), not_seen_in_days: r(f.not_seen_in_days, 0) };
+  }
+  return {
+    market,
+    daily_move_stdev_pct: r(stdevPct, 3),
+    typical_daily_move_pct: r(y?.daily.abs_percentiles?.p50 ?? null, 3),
+    move_pct: movePct,
+    move_in_stdevs: movePct !== null && stdevPct ? r(movePct / stdevPct, 2) : null,
+    frequency,
+    max_drawdown_365d_pct: r(y?.drawdown.max_drawdown_pct ?? null, 2),
+    lookback_days: returns.length || null,
+    source: 'CoinGecko market_chart history (sine derived stats)',
+  };
+}
