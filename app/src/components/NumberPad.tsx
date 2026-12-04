@@ -3,11 +3,12 @@
  * system keyboard, so nothing on the screen moves while you type. Holding
  * delete clears the amount. Keeps two decimals at most (cleanAmount).
  */
-import { Pressable, View, type ViewStyle } from "react-native";
+import { View, type ViewStyle } from "react-native";
 import { Icon } from "../brand/Icon";
 import { t as s } from "../strings";
 import { color as C, radius, space } from "../theme/tokens";
 import { cleanAmount } from "../lib/format";
+import { haptic, PressableScale } from "../lib/motion";
 import { ring, T } from "./primitives";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "del"] as const;
@@ -27,10 +28,20 @@ export function NumberPad({ value, onChange, keyHeight = 56 }: { value: string; 
     <View accessibilityLabel={s("order.pad")} style={{ flexDirection: "row", flexWrap: "wrap" }}>
       {KEYS.map((k) => (
         <View key={k} style={{ width: "33.333%", padding: space[1] }}>
-          <Pressable
+          <PressableScale
             testID={`key-${k}`}
+            scaleTo={0.9}
+            // the tick lands on touch down, as a keyboard's does
+            onPressIn={() => haptic.selection()}
             onPress={() => onChange(press(value, k))}
-            onLongPress={k === "del" ? () => onChange("") : undefined}
+            onLongPress={
+              k === "del"
+                ? () => {
+                    haptic.medium();
+                    onChange("");
+                  }
+                : undefined
+            }
             accessibilityRole="button"
             accessibilityLabel={k === "del" ? s("order.deleteKey") : k === "." ? "Point" : k}
             style={(st) => [
@@ -39,9 +50,9 @@ export function NumberPad({ value, onChange, keyHeight = 56 }: { value: string; 
                 borderRadius: radius.md,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: st.pressed || (st as { hovered?: boolean }).hovered ? C.sand : "transparent",
+                backgroundColor: st.pressed || st.hovered ? C.sand : "transparent",
               } as ViewStyle,
-              ring((st as { focused?: boolean }).focused),
+              ring(st.focused),
             ]}
           >
             {k === "del" ? (
@@ -51,7 +62,7 @@ export function NumberPad({ value, onChange, keyHeight = 56 }: { value: string; 
                 {k}
               </T>
             )}
-          </Pressable>
+          </PressableScale>
         </View>
       ))}
     </View>

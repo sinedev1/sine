@@ -6,7 +6,7 @@
 import { View } from "react-native";
 import type { Position } from "../api/types";
 import { Icon } from "../brand/Icon";
-import { MarketGlyph } from "../brand/MarketGlyph";
+import { TokenIcon } from "../brand/TokenIcon";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
 import { pnlText } from "../lib/format";
@@ -20,9 +20,9 @@ export function SideTag({ side, amplitude, step = "small" }: { side: Side; ampli
   const tone = side === "crest" ? C.crest : C.trough;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-      <Icon name={side} size={step === "body" ? 20 : 16} color={tone} />
+      <Icon name={side === "crest" ? "long" : "short"} size={step === "body" ? 20 : 16} color={tone} />
       <T step={step} weight="medium" tone={tone} figures numberOfLines={1}>
-        {side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}, {amplitude}×
+        {side === "crest" ? s("pos.onCrest") : s("pos.inTrough")} {amplitude}×
       </T>
     </View>
   );
@@ -60,15 +60,15 @@ export function EmptyState({ line, action, onAction }: { line: string; action?: 
   );
 }
 
-/** An open position as one row: glyph, wave, side and amplitude, the result. */
+/** An open position as one row: coin logo, market, side and leverage, the result. */
 export function OpenRow({ p, hidePnl, onPress, first }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean }) {
   return (
     <ListRow
       first={first}
       testID="open-row"
       onPress={onPress}
-      accessibilityLabel={`${p.market}, ${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")}, ${p.leverage}×`}
-      lead={<MarketGlyph symbol={p.market} size={40} />}
+      accessibilityLabel={`${p.market}, ${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`}
+      lead={<TokenIcon symbol={p.market} size={40} />}
       title={p.market}
       sub={<SideTag side={toSide(p.side)} amplitude={p.leverage} />}
       right={<Pnl value={p.unrealized_pnl_usd} hidden={hidePnl || p.hidden} />}
@@ -76,7 +76,7 @@ export function OpenRow({ p, hidePnl, onPress, first }: { p: Position; hidePnl: 
   );
 }
 
-/** A closed position as one row: glyph, wave, how it closed, the result. */
+/** A closed position as one row: coin logo, market, how it closed, the result. */
 export function ClosedRow({ p, hidePnl, first }: { p: Position; hidePnl: boolean; first?: boolean }) {
   const liquidated = p.close_reason === "liquidation" || p.status === "liquidated";
   const when = p.closed_at ? new Date(p.closed_at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
@@ -84,7 +84,7 @@ export function ClosedRow({ p, hidePnl, first }: { p: Position; hidePnl: boolean
     <ListRow
       first={first}
       testID="closed-row"
-      lead={<MarketGlyph symbol={p.market} size={40} />}
+      lead={<TokenIcon symbol={p.market} size={40} />}
       title={p.market}
       sub={[liquidated ? s("extra.closedOnItsOwn") : s("extra.closedByYou"), `${p.side === "long" ? s("ticket.sideLong") : s("ticket.sideShort")} ${p.leverage}×`, when].filter(Boolean).join(" · ")}
       right={<Pnl value={p.realized_pnl_usd} hidden={hidePnl || p.hidden} />}

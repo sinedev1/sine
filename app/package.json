@@ -9,22 +9,28 @@
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
     "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
     "expo-secure-store": "~58.0.3",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
+    "lucide-react-native": "^1.87.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
     "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4",
+    "react-native-worklets": "0.13.0",
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "puppeteer-core": "^26.0.0",
     "typescript": "~6.0.3"
   },
@@ -39,7 +45,8 @@
     "shots": "node scripts/shots.mjs",
     "gen:api": "npx openapi-typescript@7 ${OPENAPI:-../backend/openapi.json} -o src/api/schema.d.ts",
     "check:api": "node scripts/check-api.mjs ${OPENAPI:-}",
-    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/*.test.mjs\""
+    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/*.test.mjs\"",
+    "lint": "expo lint"
   },
   "private": true
 }

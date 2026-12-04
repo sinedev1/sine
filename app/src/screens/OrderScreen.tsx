@@ -1,23 +1,24 @@
 /**
- * The order, as its own modal screen: the wave and its price at the top, the
+ * The order, as its own modal screen: the market and its price at the top, the
  * side as a small toggle, one big margin amount typed on an on-screen pad,
- * one line from the live quote, the amplitude behind a pill, and one confirm
+ * one line from the live quote, the leverage behind a pill, and one confirm
  * button. Fee and the other figures sit behind a tap on the quote line.
  *
- * Flow (unchanged): POST /orders/quote (debounced) -> Ride -> POST /orders/build
+ * Flow (unchanged): POST /orders/quote (debounced) -> Open -> POST /orders/build
  * -> the confirm dialog with the backend's exact figures -> the user's tap ->
  * paper: POST /tx/confirm; live: Phantom signs, the app sends, /tx/confirm polls
- * -> optional thesis sheet -> back to the wave.
+ * -> a short success moment -> optional thesis sheet -> back to the market.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, useWindowDimensions, View, type ViewStyle } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { useMarket } from "../api/hooks";
 import type { OrderRequest } from "../api/types";
 import { Icon } from "../brand/Icon";
-import { MarketGlyph } from "../brand/MarketGlyph";
+import { TokenIcon } from "../brand/TokenIcon";
 import { AmplitudeSlider } from "../components/AmplitudeSlider";
 import { goBack, HiddenValue, ScreenHeader } from "../components/controls";
 import { NumberPad } from "../components/NumberPad";
@@ -28,11 +29,12 @@ import { ThesisSheet, type PlanTarget } from "../components/ThesisSheet";
 import { Figure, OpenDialog, type OpenFlow } from "../components/TradeDialogs";
 import { money, parseAmount, priceText, sizeText } from "../lib/format";
 import { waveName } from "../lib/markets";
+import { FadeInView, FlashText, haptic, PressableScale, useBump, useShake } from "../lib/motion";
 import { maxMargin, quote as localQuote, type Side } from "../lib/trading";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, font, num, radius, space, text } from "../theme/tokens";
+import { color as C, duration, font, num, radius, space, text } from "../theme/tokens";
 import { execute, isLive } from "../trading/execute";
 import { codeOf, tradeMessage } from "../trading/messages";
 import { liveSend } from "../trading/useCloseFlow";
@@ -58,7 +60,11 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
   const [sheet, setSheet] = useState<"amplitude" | "details" | null>(null);
   const [openFlow, setOpenFlow] = useState<OpenFlow | null>(null);
   const [plan, setPlan] = useState<PlanTarget | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const reduced = useReducedMotion();
   const flowSeq = useRef(0);
+  const amountShake = useShake();
+  const amountBump = useBump(margin);
 
   const signedIn = session.status === "signedIn";
   const d = detail.data && detail.data.symbol === symbol ? detail.data : null;
@@ -94,6 +100,8 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
     if (price === null) return;
     if (blocked) {
       setShowError(true);
+      haptic.error();
+      amountShake.shake();
       return;
     }
     buildOpen({ market: symbol, side: toOrderSide(side), collateral_usd: amount, leverage: amplitude });
@@ -111,7 +119,13 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
       if (mine !== flowSeq.current) return;
       setOpenFlow(null);
       account.refresh();
-      toast({ text: s("toast.opened", { side, market: waveName(symbol) }), icon: side, tone: side });
+      const line = s("toast.opened", { side: side === "crest" ? "long" : "short", market: waveName(symbol) });
+      // the success moment: a check grows in, then the plan sheet or the market
+      haptic.success();
+      setDone(line);
+      await new Promise((r2) => setTimeout(r2, reduced ? 350 : 1100));
+      setDone(null);
+      toast({ text: line, icon: side === "crest" ? "long" : "short", tone: side });
       const pos = r.position;
       if (pos && pos.status === "open" && !pos.has_thesis && (r.kind === "open" || r.kind === "add")) {
         setPlan({ id: pos.id, market: pos.market, side: pos.side, entry_price: pos.entry_price });
@@ -126,6 +140,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
         return;
       }
       setOpenFlow((x) => (x ? { ...x, stage: null, error: tradeMessage(e), errorCode: code } : x));
+      haptic.error();
       if (code === "still_pending") account.refresh();
     }
   };
@@ -150,8 +165,9 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
     );
   } else if (hasNumbers && price !== null) {
     summary = (
-      <Pressable
+      <PressableScale
         testID="quote-line"
+        haptic="selection"
         onPress={() => setSheet("details")}
         accessibilityRole="button"
         accessibilityHint={s("order.detailsTitle")}
@@ -162,7 +178,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
           {s("order.summary", { size: sizeText(symbol, size), asset: symbol, price: priceText(symbol, liquidation) })}
         </T>
         <Icon name="info" size={16} color={C.inkSoft} />
-      </Pressable>
+      </PressableScale>
     );
   } else if (signedIn) {
     summary = balanceHidden ? (
@@ -186,7 +202,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
         backLabel={s("order.close")}
         title={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-            <MarketGlyph symbol={symbol} size={28} />
+            <TokenIcon symbol={symbol} size={28} />
             <T step="bodyL" weight="medium">
               {waveName(symbol)}
             </T>
@@ -194,9 +210,9 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
         }
         right={
           price !== null ? (
-            <T step="body" weight="medium" figures style={{ paddingRight: space[3] }}>
+            <FlashText value={price} style={[text("body", { weight: "medium" }), num, { paddingRight: space[3] }]}>
               {priceText(symbol, price)}
-            </T>
+            </FlashText>
           ) : null
         }
       />
@@ -217,20 +233,25 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             <T step="small" weight="medium" tone={C.inkSoft}>
               {s("order.marginLabel")}
             </T>
-            <T
-              testID="order-amount"
-              accessibilityLabel={`${s("ticket.margin")}: ${hasNumbers ? money(amount) : "none"}`}
-              numberOfLines={1}
-              style={[text("displayXl", { size: bigSize }), { lineHeight: 76 }, num, { color: margin === "" ? C.stone : C.ink, textAlign: "center" }]}
-            >
-              <T style={{ fontSize: bigSize * 0.5, lineHeight: 76, fontFamily: font.medium, color: margin === "" ? C.stone : C.inkSoft }}>$</T>
-              {digits}
-            </T>
+            <Animated.View style={[amountShake.style, { alignSelf: "stretch" }]}>
+              <Animated.View style={amountBump}>
+                <T
+                  testID="order-amount"
+                  accessibilityLabel={`${s("ticket.margin")}: ${hasNumbers ? money(amount) : "none"}`}
+                  numberOfLines={1}
+                  style={[text("displayXl", { size: bigSize }), { lineHeight: 76 }, num, { color: margin === "" ? C.stone : C.ink, textAlign: "center" }]}
+                >
+                  <T style={{ fontSize: bigSize * 0.5, lineHeight: 76, fontFamily: font.medium, color: margin === "" ? C.stone : C.inkSoft }}>$</T>
+                  {digits}
+                </T>
+              </Animated.View>
+            </Animated.View>
             <View style={{ minHeight: 40, justifyContent: "center", alignItems: "center" }} accessibilityLiveRegion="polite">
               {summary}
             </View>
-            <Pressable
+            <PressableScale
               testID="amplitude-pill"
+              haptic="selection"
               onPress={() => setSheet("amplitude")}
               accessibilityRole="button"
               accessibilityLabel={`${s("extra.amplitudeShort")}: ${amplitude}×`}
@@ -249,11 +270,11 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
                 ring((st as St).focused),
               ]}
             >
-              <Icon name="wave" size={18} color={tone} />
+              <Icon name="leverage" size={18} color={tone} />
               <T step="body" weight="medium" tone={tone} figures>
                 {amplitude}× {s("ticket.amplitude").toLowerCase()}
               </T>
-            </Pressable>
+            </PressableScale>
           </View>
 
           <View style={{ paddingHorizontal: space[4] }}>
@@ -261,8 +282,9 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
               {CHIPS.map((c) => {
                 const can = signedIn && free !== null;
                 return (
-                  <Pressable
+                  <PressableScale
                     key={c}
+                    haptic="selection"
                     disabled={!can}
                     onPress={() => {
                       if (free === null) return;
@@ -287,7 +309,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
                     <T step="small" weight="medium" figures>
                       {c === 1 ? s("order.chipMax") : `${c * 100}%`}
                     </T>
-                  </Pressable>
+                  </PressableScale>
                 );
               })}
             </View>
@@ -304,7 +326,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
                 <Button
                   big
                   tone={side}
-                  icon={side}
+                  icon={side === "crest" ? "long" : "short"}
                   disabled={blocked || busy}
                   label={busy ? s("ticket.preparing") : side === "crest" ? s("btn.openLong") : s("btn.openShort")}
                   accessibilityHint={error ?? undefined}
@@ -329,7 +351,14 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
           {amplitude}×
         </T>
         <View style={{ padding: space[3], borderRadius: radius.lg, backgroundColor: C.sand }}>
-          <AmplitudeSlider value={amplitude} side={side} onChange={setAmplitude} />
+          <AmplitudeSlider
+            value={amplitude}
+            side={side}
+            onChange={(v) => {
+              if (v !== amplitude) haptic.selection();
+              setAmplitude(v);
+            }}
+          />
         </View>
         <T step="body" tone={C.inkSoft} style={{ marginTop: space[3] }}>
           {s("ticket.amplitudeHint", { x: amplitude })}
@@ -356,6 +385,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
         )}
       </Sheet>
 
+      {done && <SuccessMoment line={done} tone={tone} />}
       {openFlow && <OpenDialog flow={openFlow} symbol={symbol} side={side} wallet={session.wallet} onCancel={() => (++flowSeq.current, setOpenFlow(null))} onConfirm={confirmOpen} />}
       {plan && (
         <ThesisSheet
@@ -367,6 +397,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
           }}
           onSaved={() => {
             account.refresh();
+            haptic.success();
             toast({ text: s("thesis.savedToast"), icon: "check", tone: "plain" });
           }}
         />
@@ -375,41 +406,80 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
   );
 }
 
-/** Crest or trough as one small two-part pill. The usual words sit in brackets here, where the side is chosen. */
+const SEG = 112;
+
+/** Long or short as one small two-part pill; the paper pill slides to the chosen side. */
 function SideSwitch({ side, onChange }: { side: Side; onChange: (s: Side) => void }) {
+  const x = useSharedValue(side === "crest" ? 0 : SEG);
+  useEffect(() => {
+    x.value = withTiming(side === "crest" ? 0 : SEG, { duration: duration.base });
+  }, [side, x]);
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={s("pos.side")} style={{ flexDirection: "row", padding: 3, borderRadius: radius.round, backgroundColor: C.sand }}>
-      {(["crest", "trough"] as const).map((x) => {
-        const on = side === x;
-        const tone = x === "crest" ? C.crest : C.trough;
+      <Animated.View pointerEvents="none" style={[{ position: "absolute", top: 3, left: 3, width: SEG, height: 40, borderRadius: radius.round, backgroundColor: C.paper }, pill]} />
+      {(["crest", "trough"] as const).map((x2) => {
+        const on = side === x2;
+        const tone = x2 === "crest" ? C.crest : C.trough;
         return (
           <Pressable
-            key={x}
-            onPress={() => onChange(x)}
+            key={x2}
+            onPress={() => {
+              if (on) return;
+              haptic.selection();
+              onChange(x2);
+            }}
             accessibilityRole="radio"
-            accessibilityLabel={s(x === "crest" ? "app.sideLongFirst" : "app.sideShortFirst")}
+            accessibilityLabel={s(x2 === "crest" ? "app.sideLongFirst" : "app.sideShortFirst")}
             accessibilityState={{ checked: on }}
             hitSlop={{ top: 4, bottom: 4 }}
             style={(st) => [
               {
+                width: SEG,
                 minHeight: 40,
-                paddingHorizontal: space[4],
                 borderRadius: radius.round,
                 flexDirection: "row",
                 alignItems: "center",
+                justifyContent: "center",
                 gap: space[2],
-                backgroundColor: on ? C.paper : "transparent",
               } as ViewStyle,
               ring((st as St).focused),
             ]}
           >
-            <Icon name={x} size={18} color={on ? tone : C.inkSoft} />
+            <Icon name={x2 === "crest" ? "long" : "short"} size={18} color={on ? tone : C.inkSoft} />
             <T step="small" weight="medium" tone={on ? tone : C.inkSoft}>
-              {s(x === "crest" ? "app.sideLongFirst" : "app.sideShortFirst")}
+              {s(x2 === "crest" ? "app.sideLongFirst" : "app.sideShortFirst")}
             </T>
           </Pressable>
         );
       })}
     </View>
+  );
+}
+
+/** The moment an order fills: a disc in the side's colour grows in with a check, a ring spreads and fades. */
+function SuccessMoment({ line, tone }: { line: string; tone: string }) {
+  const spread = useSharedValue(0);
+  useEffect(() => {
+    spread.value = withDelay(120, withTiming(1, { duration: 700 }));
+  }, [spread]);
+  const ringStyle = useAnimatedStyle(() => ({ opacity: 0.5 * (1 - spread.value), transform: [{ scale: 1 + spread.value * 0.9 }] }));
+  return (
+    <FadeInView
+      ms={160}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(242, 236, 225, 0.94)", gap: space[5] }}
+    >
+      <View style={{ width: 112, height: 112, alignItems: "center", justifyContent: "center" }}>
+        <Animated.View style={[{ position: "absolute", width: 112, height: 112, borderRadius: radius.round, borderWidth: 3, borderColor: tone }, ringStyle]} />
+        <FadeInView ms={420} from={0.4} style={{ width: 112, height: 112, borderRadius: radius.round, backgroundColor: tone, alignItems: "center", justifyContent: "center" }}>
+          <Icon name="check" size={56} color={C.paper} strokeWidth={2.5} />
+        </FadeInView>
+      </View>
+      <FadeInView delay={180} ms={300} rise={8} style={{ alignItems: "center", paddingHorizontal: space[6] }}>
+        <T step="subtitle" accessibilityLiveRegion="polite" style={{ textAlign: "center" }}>
+          {line}
+        </T>
+      </FadeInView>
+    </FadeInView>
   );
 }

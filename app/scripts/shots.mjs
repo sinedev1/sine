@@ -53,7 +53,7 @@ const clickText = (text, last = false) =>
 await page.goto(`${url}/trade/SOL`, { waitUntil: "networkidle0" });
 await page.waitForFunction(() => document.body.innerText.includes("SOL wave"), { timeout: 30000 });
 await shot("01-trade-top");
-await scrollToText("Ride the SOL wave", 16);
+await scrollToText("Trade SOL", 16);
 await shot("02-ticket-empty");
 // type a margin
 await page.evaluate(() => {
@@ -62,11 +62,11 @@ await page.evaluate(() => {
 });
 await page.keyboard.type("1000");
 await shot("03-ticket-filled");
-await clickText("Trough (short)") || (await clickText("Trough"));
+await clickText("Short");
 await shot("04-ticket-trough");
-await clickText("Ride the trough");
+await clickText("Open short");
 await shot("05-confirm");
-await clickText("Ride the trough", true);
+await clickText("Open short", true);
 await new Promise((r) => setTimeout(r, 400));
 await shot("06-toast");
 await scrollToText("Your positions", 16);

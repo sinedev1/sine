@@ -3,6 +3,7 @@
  * line, an entry line, a closing line and the tint between entry and price.
  * No axis, no grid, no scrubbing. Geometry from the design's "The chart" section.
  */
+import { memo } from "react";
 import { View } from "react-native";
 import Svg, { ClipPath, Circle, Defs, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Icon } from "../brand/Icon";
@@ -49,7 +50,7 @@ function ChartLabel({ x, y, label, anchor = "start" }: { x: number; y: number; l
   );
 }
 
-export function WaveChart({
+export const WaveChart = memo(function WaveChart({
   width,
   height,
   symbol,
@@ -170,4 +171,4 @@ export function WaveChart({
       )}
     </View>
   );
-}
+});

@@ -8,12 +8,13 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import type { ReframedPosition } from "../../api/types";
 import { Icon } from "../../brand/Icon";
-import { MarketGlyph } from "../../brand/MarketGlyph";
+import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListLabel, ListRow, TabPage, Toggle } from "../../components/controls";
 import { useToast } from "../../components/overlays";
 import { ClosedRow, EmptyState, Pnl, SideTag, toSide } from "../../components/Positions";
 import { IconButton, T } from "../../components/primitives";
-import { ErrorState, Loading } from "../../components/status";
+import { ErrorState } from "../../components/status";
+import { Enter, RowsSkeleton, Skeleton } from "../../lib/motion";
 import { pctFromPct, pnlText } from "../../lib/format";
 import { waveName } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
@@ -28,7 +29,7 @@ function PlanRow({ r, leverage, first }: { r: ReframedPosition; leverage: number
     <ListRow
       first={first}
       onPress={() => router.push({ pathname: "/market/[symbol]", params: { symbol: r.market } })}
-      lead={<MarketGlyph symbol={r.market} size={40} />}
+      lead={<TokenIcon symbol={r.market} size={40} />}
       title={leverage !== null ? <SideTag side={toSide(r.side)} amplitude={leverage} step="body" /> : waveName(r.market)}
       // risk is never hidden
       sub={
@@ -43,7 +44,7 @@ function PlanRow({ r, leverage, first }: { r: ReframedPosition; leverage: number
 
 export default function YouTab() {
   const { userId, hide, updateSettings, setRevealed } = useSession();
-  const { portfolio, open, history } = useAccount();
+  const { portfolio, open, history, refresh } = useAccount();
   const hidden = useHidden();
   const toast = useToast();
   const rf = portfolio.data?.reframed ?? null;
@@ -62,13 +63,17 @@ export default function YouTab() {
   }
 
   return (
-    <TabPage title={s("you.title")} right={gear} testID="you">
+    <TabPage title={s("you.title")} right={gear} testID="you" onRefresh={refresh}>
       {portfolio.loading && !rf ? (
-        <Loading line={s("pf.loading")} />
+        <View accessibilityLabel={s("pf.loading")} style={{ gap: space[4], marginTop: space[3] }}>
+          <Skeleton width="100%" height={150} style={{ borderRadius: radius.lg }} />
+          <RowsSkeleton rows={2} />
+        </View>
       ) : !rf ? (
         <ErrorState failure={portfolio.error} onRetry={portfolio.refresh} />
       ) : (
         <>
+          <Enter>
           <View style={{ marginTop: space[3], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
             <T step="small" tone={C.inkSoft}>
               {s("pf.overall")}
@@ -111,6 +116,7 @@ export default function YouTab() {
               />
             </View>
           </View>
+          </Enter>
 
           {rf.risk.positions_near_liquidation.length > 0 && (
             <View style={{ marginTop: space[4], gap: space[1] }} accessibilityLiveRegion="polite">
@@ -126,7 +132,9 @@ export default function YouTab() {
             <>
               <ListLabel label={s("pf.active")} />
               {positions.map((r, i) => (
-                <PlanRow key={r.position_id} r={r.group === "long_term" ? { ...r, hidden: true } : r} leverage={lev(r.position_id)} first={i === 0} />
+                <Enter key={r.position_id} index={i + 1}>
+                  <PlanRow r={r.group === "long_term" ? { ...r, hidden: true } : r} leverage={lev(r.position_id)} first={i === 0} />
+                </Enter>
               ))}
             </>
           )}
@@ -138,12 +146,12 @@ export default function YouTab() {
             onPress={() => router.push("/recap")}
             lead={
               <View style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }}>
-                <Icon name="wave" size={22} color={C.hero} />
+                <Icon name="history" size={22} color={C.hero} />
               </View>
             }
             title={s("you.recap")}
             sub={s("you.recapLine")}
-            right={<Icon name="arrow-right" size={18} color={C.inkSoft} />}
+            right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
           />
 
           <ListLabel label={s("you.history")} />

@@ -1,18 +1,20 @@
 /**
- * The market chart as candles, in sine's own drawing: crest-coloured candles
- * for a rise, trough-coloured for a fall, thin wicks, small rounded bodies.
+ * The market chart as candles, in sine's own drawing: teal candles
+ * for a rise, red for a fall, thin wicks, small rounded bodies.
  * Three faint guides with prices on the right, a dashed line and a pill for
  * the price now, and a labelled entry line (and the closing line when it is
  * in range) when a position is open. Press and hold to read one candle.
  */
-import { useRef, useState, type ComponentRef } from "react";
-import { PanResponder, Platform, View, type GestureResponderEvent } from "react-native";
+import { memo, useEffect, useRef, useState, type ComponentRef } from "react";
+import { PanResponder, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { G, Line, Rect, Text as SvgText } from "react-native-svg";
 import { CANDLE_INTERVALS, type Candle, type CandleInterval } from "../api/candles";
 import { t as s } from "../strings";
-import { color as C, font, svgTnum } from "../theme/tokens";
+import { color as C, duration, font, radius, svgTnum } from "../theme/tokens";
 import { priceText } from "../lib/format";
-import { Pill } from "./primitives";
+import { haptic } from "../lib/motion";
+import { ring, T } from "./primitives";
 import type { StagePosition } from "./WaveChart";
 
 const PAD = { top: 16, bottom: 16, right: 64 };
@@ -32,7 +34,8 @@ function Halo({ x, y, label, fill, anchor = "start" }: { x: number; y: number; l
   );
 }
 
-export function CandleChart({
+/** Memoized: the market screen re-renders on every poll; the chart redraws only when its own props change. */
+export const CandleChart = memo(function CandleChart({
   width,
   height,
   symbol,
@@ -88,12 +91,19 @@ export function CandleChart({
   scrubRef.current = onScrub;
   const listRef = useRef(candles);
   listRef.current = candles;
+  const heldRef = useRef<number | null>(null);
   const pick = (pageX: number) => {
     const i = indexAt(pageX);
+    if (i === heldRef.current) return;
+    // a light tick as the finger crosses each candle
+    if (heldRef.current === null) haptic.light();
+    else haptic.selection();
+    heldRef.current = i;
     setHeld(i);
     scrubRef.current?.(listRef.current[i] ?? null);
   };
   const release = () => {
+    heldRef.current = null;
     setHeld(null);
     scrubRef.current?.(null);
   };
@@ -171,15 +181,66 @@ export function CandleChart({
       </Svg>
     </View>
   );
-}
+});
 
-/** The six intervals in one row under the chart. */
+/**
+ * The six intervals in one row under the chart. The ink pill behind the chosen
+ * one slides to the next choice.
+ */
 export function IntervalPills({ value, onChange }: { value: CandleInterval; onChange: (i: CandleInterval) => void }) {
+  const [boxes, setBoxes] = useState<Record<string, { x: number; w: number }>>({});
+  const x = useSharedValue(0);
+  const w = useSharedValue(0);
+  const placed = useRef(false);
+  const box = boxes[value];
+  useEffect(() => {
+    if (!box) return;
+    if (!placed.current) {
+      // the first placement does not slide in from the left edge
+      placed.current = true;
+      x.value = box.x;
+      w.value = box.w;
+      return;
+    }
+    x.value = withTiming(box.x, { duration: duration.base });
+    w.value = withTiming(box.w, { duration: duration.base });
+  }, [box, x, w]);
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], width: w.value }));
+  const measure = (id: string) => (e: LayoutChangeEvent) => {
+    const { x: bx, width } = e.nativeEvent.layout;
+    setBoxes((b) => (b[id]?.x === bx && b[id]?.w === width ? b : { ...b, [id]: { x: bx, w: width } }));
+  };
   return (
-    <View style={{ flexDirection: "row", justifyContent: "space-between" }} accessibilityLabel={s("extra.timeframe.label")}>
-      {CANDLE_INTERVALS.map((x) => (
-        <Pill key={x.id} variant="quiet" selected={x.id === value} label={x.label} accessibilityLabel={`${x.spoken} candles`} onPress={() => onChange(x.id)} style={{ paddingHorizontal: 12 }} />
-      ))}
+    <View style={{ flexDirection: "row", justifyContent: "space-between" }} accessibilityRole="radiogroup" accessibilityLabel={s("extra.timeframe.label")}>
+      {box && <Animated.View pointerEvents="none" style={[{ position: "absolute", top: 0, left: 0, height: 40, borderRadius: radius.round, backgroundColor: C.ink }, pill]} />}
+      {CANDLE_INTERVALS.map((it) => {
+        const on = it.id === value;
+        return (
+          <Pressable
+            key={it.id}
+            onLayout={measure(it.id)}
+            onPress={() => {
+              if (on) return;
+              haptic.selection();
+              onChange(it.id);
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: on }}
+            accessibilityLabel={`${it.spoken} candles`}
+            hitSlop={{ top: 2, bottom: 2 }}
+            style={(st) => [
+              { minHeight: 40, paddingHorizontal: 12, borderRadius: radius.round, alignItems: "center", justifyContent: "center" },
+              // before the pill is measured, the chosen one draws its own fill
+              on && !box ? { backgroundColor: C.ink } : !on && (st.pressed || (st as { hovered?: boolean }).hovered) ? { backgroundColor: C.sand } : null,
+              ring((st as { focused?: boolean }).focused),
+            ]}
+          >
+            <T step="small" weight="medium" tone={on ? C.paper : C.inkSoft} numberOfLines={1}>
+              {it.label}
+            </T>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }

@@ -1692,6 +1692,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chat history with the agent: the latest `limit` messages, oldest first */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Chat history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatHistory"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Ask the agent a question; returns the stored question, the reply and up to three follow-ups
+         * @description The reply is one to three short sentences grounded in your positions, plans, recent alerts and live prices. Information only, never advice or predictions. Falls back to a short template reply when the model is off, slow or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ChatRequest"];
+                };
+            };
+            responses: {
+                /** @description Question and reply */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatReply"];
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Daily chat limit reached (code chat_limit) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /** Clear your chat history with the agent */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cleared */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/positions/{id}/close/checkin": {
         parameters: {
             query?: never;
@@ -2980,6 +3113,40 @@ export interface components {
             evidence: {
                 [key: string]: unknown;
             };
+        };
+        ChatHistory: {
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        ChatMessage: {
+            id: string;
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description Assistant replies: one to three short sentences, plain text. Information, not advice. */
+            text: string;
+            created_at: string;
+            /**
+             * @description Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages.
+             * @enum {string|null}
+             */
+            generator: "llm" | "template" | null;
+            position_id: string | null;
+        };
+        ChatReply: {
+            user: components["schemas"]["ChatMessage"];
+            reply: components["schemas"]["ChatMessage"];
+            /** @description Zero to three short follow-up questions (under 40 characters each) */
+            suggestions: string[];
+        };
+        ChatRequest: {
+            /** @example How is my SOL long doing against my plan? */
+            message: string;
+            /**
+             * @description Market the trader is looking at (SOL, BTC, ETH), if any
+             * @example SOL
+             */
+            market?: string;
+            /** @description Position the question is about, if any (ignored when it is not one of yours) */
+            position_id?: string;
         };
         CloseCheckin: {
             position_id: string;

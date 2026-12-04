@@ -22,8 +22,8 @@ export function marketMeta(symbol: string): MarketMeta {
   return META[symbol] ?? { symbol, decimals: 2, sizeDecimals: 2 };
 }
 
-/** "SOL wave" */
-export const waveName = (symbol: string) => `${symbol} wave`;
+/** How a market is named on screen: its symbol, "SOL". */
+export const waveName = (symbol: string) => symbol;
 
 /** The market opened when the app starts: sine is a Solana app. */
 export const DEFAULT_MARKET = "SOL";

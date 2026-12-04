@@ -1,6 +1,6 @@
 // Drives the real paper flow in headless Chrome at 402 by 874 (a current iPhone)
 // and saves screenshots of the tab layout: welcome, practice sign-in, Markets,
-// a market screen and its More sheet, the order modal (number pad, amplitude
+// a market screen and its More sheet, the order modal (number pad, leverage
 // sheet, details sheet), confirm, thesis, the position on the market screen,
 // close with the check-in, Agent, You, recap, settings with hide numbers.
 // Needs the backend with the paper adapter and a web build:
@@ -96,8 +96,8 @@ try {
   await must("Dismiss", { within: "more-sheet" });
   await sleep(400);
 
-  // 3. the order modal: pad, amplitude sheet, details sheet
-  await must("Crest");
+  // 3. the order modal: pad, leverage sheet, details sheet
+  await must("Long");
   await waitId("order");
   await sleep(800);
   await shot("05-order-empty");
@@ -118,16 +118,16 @@ try {
   await sleep(400);
 
   // 4. open: build, then the confirm dialog with the backend's figures
-  await must("Ride the crest");
+  await must("Open long");
   await waitText("Play money on the practice venue");
   await shot("09-confirm-open");
-  await must("Ride the crest", { within: "confirm-dialog" });
+  await must("Open long", { within: "confirm-dialog" });
 
   // 5. thesis at entry
-  await waitText("Why this ride?");
+  await waitText("Why this trade?");
   await shot("10-thesis");
   if (full) {
-    await type('textarea[aria-label="Why you are riding"]', "SOL held 60 three times this month. I think it climbs back to 75 within a week. Wrong if it closes below 60.");
+    await type('textarea[aria-label="Why you are in this trade"]', "SOL held 60 three times this month. I think it climbs back to 75 within a week. Wrong if it closes below 60.");
     await must("1 week");
     await must("Next");
     await sleep(4000);

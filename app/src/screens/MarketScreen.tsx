@@ -1,33 +1,39 @@
 /**
- * One wave, on one phone screen: the big price and its 24 hour move, the wave
- * chart with small timeframe pills, your position here as one card, one line
- * about the pull to centre and a "More" row for everything else. Crest and
- * trough sit in a bar at the bottom; with a position open the bar closes it.
+ * One market, on one phone screen: the big price and its 24 hour move, the
+ * candle chart with small timeframe pills, your position here as one card, one
+ * line about funding and a "More" row for everything else. Long and Short sit
+ * in a bar at the bottom; with a position open the bar closes it.
+ *
+ * Rendering: the polls (price, candles, account) re-render this screen every
+ * few seconds. The charts are memoized and get stable props (the position
+ * object is memoized on its numbers, onScrub is a state setter), so a poll or
+ * a tap in a sheet does not redraw a hundred-odd SVG nodes.
  *
  * Data: GET /markets/:symbol (price, funding, context), /markets/:symbol/history
  * (the line), /portfolio via AccountProvider (the position), and
  * /positions/:id/thesis for the plan's one line.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, ScrollView, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Linking, ScrollView, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { rememberedInterval, rememberInterval, CANDLE_INTERVALS, useCandles, type Candle, type CandleInterval } from "../api/candles";
 import { useHistory, useMarket, useMarkets } from "../api/hooks";
 import { Icon } from "../brand/Icon";
-import { MarketGlyph } from "../brand/MarketGlyph";
+import { TokenIcon } from "../brand/TokenIcon";
 import { ScreenHeader } from "../components/controls";
 import { Sheet, useToast } from "../components/overlays";
 import { Pnl, SideTag, toSide } from "../components/Positions";
 import { Button, LinkButton, ring, T } from "../components/primitives";
-import { ErrorState, Loading, StaleNote } from "../components/status";
+import { ErrorState, StaleNote } from "../components/status";
 import { ThesisSheet } from "../components/ThesisSheet";
 import { Figure } from "../components/TradeDialogs";
 import { CandleChart, IntervalPills } from "../components/CandleChart";
 import { WaveChart, type StagePosition } from "../components/WaveChart";
 import { money, pctFromPct, priceParts, priceText } from "../lib/format";
 import { useNow } from "../lib/hooks";
+import { Enter, FadeInView, FlashText, haptic, PressableScale, Skeleton } from "../lib/motion";
 import { waveName } from "../lib/markets";
 import { historySeries, placeholderSeries } from "../lib/series";
 import { useAccount } from "../session/AccountProvider";
@@ -35,8 +41,6 @@ import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
 import { color as C, font, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
-
-type St = { hovered?: boolean; focused?: boolean; pressed?: boolean };
 
 const compactUsd = (v: number) => (v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : money(v));
 
@@ -56,7 +60,9 @@ export function MarketScreen({ symbol }: { symbol: string }) {
     setIntervalId(i);
   };
   const candles = useCandles(symbol, interval);
-  const candleRows = candles.data && candles.data.interval === interval ? candles.data.candles : null;
+  // while a new timeframe loads, the old candles stay on screen, faded
+  const candleRows = candles.data ? candles.data.candles : null;
+  const switching = !!candles.data && candles.data.interval !== interval;
   const useLine = !!candles.data?.unavailable || (!!candles.error && !candles.data);
   // the wave line from /history is the fallback while the candles endpoint is missing
   const timeframe = CANDLE_INTERVALS.find((x) => x.id === interval)?.history ?? "1h";
@@ -74,6 +80,12 @@ export function MarketScreen({ symbol }: { symbol: string }) {
   const change = d?.price.change_24h_pct ?? summary?.change_24h_pct ?? null;
   const rising = (change ?? 0) >= 0;
   const position = account.open.find((p) => p.market === symbol) ?? null;
+  const posId = position?.id ?? null;
+  const planTarget = useMemo(
+    () => (position ? { id: position.id, market: position.market, side: position.side, entry_price: position.entry_price } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [posId, position?.market, position?.side, position?.entry_price],
+  );
 
   // the plan's one line, when there is one
   const [reasoning, setReasoning] = useState<string | null>(null);
@@ -91,18 +103,31 @@ export function MarketScreen({ symbol }: { symbol: string }) {
     };
   }, [planKey, plan]);
 
-  const stagePosition: StagePosition | null =
-    position && price !== null
-      ? {
-          side: toSide(position.side),
-          amplitude: position.leverage,
-          entry: position.entry_price,
-          liquidation: position.liquidation_price,
-          openedAt: position.opened_at ? Date.parse(position.opened_at) : now,
-          pnl: position.unrealized_pnl_usd,
-          pnlHidden: hidden.pnl || position.hidden,
-        }
-      : null;
+  // memoized on its numbers: a new object on every poll would redraw the chart
+  const hasPrice = price !== null;
+  const pSide = position?.side ?? null;
+  const pLev = position?.leverage ?? 0;
+  const pEntry = position?.entry_price ?? 0;
+  const pLiq = position?.liquidation_price ?? null;
+  const pOpened = position?.opened_at ?? null;
+  const pPnl = position?.unrealized_pnl_usd ?? null;
+  const pHidden = hidden.pnl || !!position?.hidden;
+  const [mountedAt] = useState(() => Date.now());
+  const stagePosition = useMemo<StagePosition | null>(
+    () =>
+      pSide && hasPrice
+        ? {
+            side: toSide(pSide),
+            amplitude: pLev,
+            entry: pEntry,
+            liquidation: pLiq,
+            openedAt: pOpened ? Date.parse(pOpened) : mountedAt,
+            pnl: pPnl,
+            pnlHidden: pHidden,
+          }
+        : null,
+    [pSide, hasPrice, pLev, pEntry, pLiq, pOpened, pPnl, pHidden, mountedAt],
+  );
 
   const real = history.data && history.data.symbol === symbol && history.data.window === timeframe ? history.data : null;
   const series = useMemo(() => {
@@ -129,14 +154,24 @@ export function MarketScreen({ symbol }: { symbol: string }) {
   // the chart takes what is left on a phone: smaller when a position card is shown
   // the chart takes what is left of one phone screen (about 40 to 45 percent), less when a position card is shown
   const chartH = Math.round(Math.min(winH * 0.48, Math.max(200, winH - insets.top - insets.bottom - 400 - (position ? 160 : 0))));
-  const order = (side: "crest" | "trough") => router.push({ pathname: "/order/[symbol]", params: { symbol, side } });
+  const order = (side: "crest" | "trough") => router.push({ pathname: "/order/[symbol]", params: { symbol, side: side === "crest" ? "long" : "short" } });
+  const closeSheet = useCallback(() => setSheet(null), []);
+  const closePlan = useCallback(() => setPlan(null), []);
+  const refreshAccount = account.refresh;
+  const planSaved = useCallback(() => {
+    refreshAccount();
+    haptic.success();
+    toast({ text: s("thesis.savedToast"), icon: "check", tone: "plain" });
+  }, [refreshAccount, toast]);
+  const intervalSpoken = CANDLE_INTERVALS.find((x) => x.id === interval)?.spoken;
+  const candleAria = price !== null ? `${waveName(symbol)}, ${priceText(symbol, price)}, ${intervalSpoken} candles` : "";
 
   return (
     <View testID="market" style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
       <ScreenHeader
         title={
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-            <MarketGlyph symbol={symbol} size={28} />
+            <TokenIcon symbol={symbol} size={28} />
             <T step="bodyL" weight="medium">
               {waveName(symbol)}
             </T>
@@ -148,21 +183,22 @@ export function MarketScreen({ symbol }: { symbol: string }) {
         <ErrorState failure={null} title={s("app.errorUnknownMarket")} onRetry={() => router.replace("/")} />
       ) : price === null || !parts ? (
         detail.loading ? (
-          <Loading line={s("app.loadingMarket", { market: waveName(symbol) })} />
+          <MarketSkeleton chartH={chartH} />
         ) : (
           <ErrorState failure={detail.error} onRetry={detail.refresh} />
         )
       ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] }}>
           {/* price, or the held candle */}
-          <T
+          <FlashText
+            value={scrub ? null : price}
             accessibilityLabel={`${s("market.price")} ${priceText(symbol, scrub ? scrub.c : price)}`}
             numberOfLines={1}
             style={[text("displayXl", { size: 52, line: 1.15 }), { fontVariant: ["tabular-nums"], marginTop: space[1] }]}
           >
             {(scrub ? priceParts(symbol, scrub.c) : parts).whole}
             <T style={{ fontSize: 24, lineHeight: 60, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
-          </T>
+          </FlashText>
           {scrub ? (
             <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ marginTop: space[1] }}>
               {new Date(scrub.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · O {priceText(symbol, scrub.o)} H {priceText(symbol, scrub.h)} L {priceText(symbol, scrub.l)}
@@ -182,16 +218,20 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           {/* chart: candles, or the wave line while candles are not served */}
           <View style={{ marginTop: space[3], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
             {chartW > 0 && !useLine && candleRows && candleRows.length > 1 ? (
-              <CandleChart
-                width={chartW}
-                height={chartH}
-                symbol={symbol}
-                candles={candleRows}
-                price={price}
-                position={stagePosition}
-                onScrub={setScrub}
-                aria={`${waveName(symbol)}, ${priceText(symbol, price)}, ${CANDLE_INTERVALS.find((x) => x.id === interval)?.spoken} candles`}
-              />
+              <FadeInView key={candles.data!.interval} style={{ opacity: switching ? 0.35 : 1 }}>
+                <CandleChart
+                  width={chartW}
+                  height={chartH}
+                  symbol={symbol}
+                  candles={candleRows}
+                  price={price}
+                  position={stagePosition}
+                  onScrub={setScrub}
+                  aria={candleAria}
+                />
+              </FadeInView>
+            ) : chartW > 0 && !useLine && candles.loading ? (
+              <Skeleton width="100%" height={chartH} style={{ borderRadius: radius.lg }} />
             ) : chartW > 0 && useLine && series.length > 1 ? (
               <WaveChart
                 width={chartW}
@@ -211,8 +251,11 @@ export function MarketScreen({ symbol }: { symbol: string }) {
 
           {/* your position here */}
           {position && (
-            <Pressable
+            <Enter>
+            <PressableScale
               testID="position-card"
+              haptic="selection"
+              scaleTo={0.98}
               onPress={() => setSheet("position")}
               accessibilityRole="button"
               accessibilityHint={s("pos.detail")}
@@ -221,10 +264,10 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                   marginTop: space[4],
                   padding: space[4],
                   borderRadius: radius.lg,
-                  backgroundColor: (st as St).pressed ? C.stone : C.sand,
+                  backgroundColor: st.pressed ? C.stone : C.sand,
                   gap: space[2],
                 } as ViewStyle,
-                ring((st as St).focused),
+                ring(st.focused),
               ]}
             >
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[3] }}>
@@ -248,19 +291,20 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                   {s("pos.addPlan")}
                 </T>
               ) : null}
-            </Pressable>
+            </PressableScale>
+            </Enter>
           )}
 
           {/* one line of context, then everything else behind More */}
-          <Pressable
+          <PressableScale
             testID="more-row"
+            haptic="selection"
+            dim
+            scaleTo={0.99}
             onPress={() => setSheet("more")}
             accessibilityRole="button"
             accessibilityLabel={s("market.more")}
-            style={(st) => [
-              { marginTop: space[3], minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[2], opacity: (st as St).pressed ? 0.6 : 1 } as ViewStyle,
-              ring((st as St).focused),
-            ]}
+            style={(st) => [{ marginTop: space[3], minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[2] } as ViewStyle, ring(st.focused)]}
           >
             <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ flex: 1 }}>
               {rate === null ? `${s("app.pull")}: ${s("app.pullUnknown")}` : rate === 0 ? s("market.pullFlat") : s(rate > 0 ? "market.pullCrest" : "market.pullTrough", { rate: pctFromPct(Math.abs(rate), 3) })}
@@ -268,8 +312,8 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             <T step="small" weight="medium">
               {s("market.moreShort")}
             </T>
-            <Icon name="arrow-right" size={16} />
-          </Pressable>
+            <Icon name="chevron-right" size={18} color={C.inkSoft} />
+          </PressableScale>
         </ScrollView>
       )}
 
@@ -291,14 +335,14 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             </>
           ) : (
             <>
-              <Button big tone="crest" icon="crest" label={s("ticket.sideLong")} style={{ flex: 1, flexBasis: 0, minWidth: 0 }} onPress={() => order("crest")} />
-              <Button big tone="trough" icon="trough" label={s("ticket.sideShort")} style={{ flex: 1, flexBasis: 0, minWidth: 0 }} onPress={() => order("trough")} />
+              <Button big tone="crest" icon="long" label={s("ticket.sideLong")} style={{ flex: 1, minWidth: 0 }} onPress={() => order("crest")} />
+              <Button big tone="trough" icon="short" label={s("ticket.sideShort")} style={{ flex: 1, minWidth: 0 }} onPress={() => order("trough")} />
             </>
           )}
         </View>
       )}
 
-      <Sheet visible={sheet === "more"} title={s("market.moreTitle", { market: waveName(symbol) })} onClose={() => setSheet(null)} testID="more-sheet">
+      <Sheet visible={sheet === "more"} title={s("market.moreTitle", { market: waveName(symbol) })} onClose={closeSheet} testID="more-sheet">
         <View style={{ gap: space[2], paddingBottom: space[4] }}>
           <T step="body" weight="medium">
             {s("app.pullFirst")}
@@ -354,7 +398,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
       </Sheet>
 
       {position && (
-        <Sheet visible={sheet === "position"} title={s("pos.detailTitle", { market: waveName(symbol) })} onClose={() => setSheet(null)} testID="position-sheet">
+        <Sheet visible={sheet === "position"} title={s("pos.detailTitle", { market: waveName(symbol) })} onClose={closeSheet} testID="position-sheet">
           <View style={{ paddingBottom: space[4] }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: space[3] }}>
               <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
@@ -383,17 +427,23 @@ export function MarketScreen({ symbol }: { symbol: string }) {
       )}
 
       {close.dialog}
-      {plan && position && (
-        <ThesisSheet
-          target={{ id: position.id, market: position.market, side: position.side, entry_price: position.entry_price }}
-          mode={plan}
-          onClose={() => setPlan(null)}
-          onSaved={() => {
-            account.refresh();
-            toast({ text: s("thesis.savedToast"), icon: "check", tone: "plain" });
-          }}
-        />
-      )}
+      {plan && position && <ThesisSheet target={planTarget} mode={plan} onClose={closePlan} onSaved={planSaved} />}
+    </View>
+  );
+}
+
+/** The market screen's shape while the first answer loads: price, change, chart, pills. */
+function MarketSkeleton({ chartH }: { chartH: number }) {
+  return (
+    <View style={{ paddingHorizontal: space[4], gap: space[3], paddingTop: space[2] }} accessibilityLabel={s("app.loading")}>
+      <Skeleton width={200} height={52} />
+      <Skeleton width={140} height={16} />
+      <Skeleton width="100%" height={chartH} style={{ borderRadius: radius.lg, marginTop: space[2] }} />
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <Skeleton key={i} width={44} height={36} round />
+        ))}
+      </View>
     </View>
   );
 }

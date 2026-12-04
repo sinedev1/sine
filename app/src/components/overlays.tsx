@@ -4,7 +4,7 @@
  * With reduced motion they appear without moving.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../brand/Icon";
 import { t as s } from "../strings";
@@ -14,7 +14,7 @@ import { Button, IconButton, ring, T } from "./primitives";
 
 /* ------------------------------------------------------------------ arrival */
 
-function useArrival(visible: boolean, rise: number, ms: number) {
+function useArrival(visible: boolean, rise: number, ms: number, from = 1) {
   const reduced = useReducedMotion();
   const v = useRef(new Animated.Value(visible ? 1 : 0)).current;
   useEffect(() => {
@@ -27,7 +27,10 @@ function useArrival(visible: boolean, rise: number, ms: number) {
   }, [visible, reduced, ms, v]);
   return {
     opacity: v,
-    transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 0 : rise, 0] }) }],
+    transform: [
+      { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 0 : rise, 0] }) },
+      { scale: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 1 : from, 1] }) },
+    ],
   };
 }
 
@@ -235,7 +238,8 @@ export function ConfirmDialog(p: {
   const tone = p.tone ?? "hero";
   const reduced = useReducedMotion();
   const scrim = useRef(new Animated.Value(0)).current;
-  const panel = useArrival(p.visible, 12, duration.slow);
+  // the dialog grows in a little as it rises: 96 to 100 percent
+  const panel = useArrival(p.visible, 12, duration.base, 0.96);
   useEffect(() => {
     if (!p.visible) return;
     scrim.setValue(0);
@@ -313,6 +317,7 @@ export function ConfirmDialog(p: {
             <Button
               label={p.busyLabel ?? p.confirmLabel ?? s("btn.confirm")}
               tone={tone}
+              haptic="medium"
               disabled={!!p.confirmDisabled || !!p.busyLabel}
               onPress={() => {
                 if (!p.confirmDisabled && !p.busyLabel) p.onConfirm();
@@ -328,23 +333,54 @@ export function ConfirmDialog(p: {
 /* ------------------------------------------------------------------ sheet */
 
 /**
- * A sheet that rises from the bottom edge: paper, ink hairline on top, radius
- * 20 on the top corners, the same scrim and rise as the dialog. Scrolls when tall.
+ * A sheet that slides up from the bottom edge: paper, ink hairline on top,
+ * radius 20 on the top corners, a grabber, the same scrim as the dialog.
+ * It slides back down when closed, and a downward swipe on its top closes it.
+ * Scrolls when tall.
  */
 export function Sheet(p: { visible: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; testID?: string }) {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const scrim = useRef(new Animated.Value(0)).current;
-  const panel = useArrival(p.visible, 24, duration.slow);
+  const { height: winH } = useWindowDimensions();
+  // the Modal stays up while the sheet slides out
+  const [shown, setShown] = useState(p.visible);
+  // 0 open, 1 off screen
+  const off = useRef(new Animated.Value(1)).current;
+  const drag = useRef(new Animated.Value(0)).current;
+  const closeRef = useRef(p.onClose);
+  closeRef.current = p.onClose;
+
   useEffect(() => {
-    if (!p.visible) return;
-    scrim.setValue(0);
-    Animated.timing(scrim, { toValue: 1, duration: reduced ? 1 : duration.base, easing: ease.rise, useNativeDriver: nativeDriver }).start();
-  }, [p.visible, reduced, scrim]);
+    if (p.visible) {
+      setShown(true);
+      drag.setValue(0);
+      Animated.timing(off, { toValue: 0, duration: reduced ? 1 : duration.base + 60, easing: ease.rise, useNativeDriver: nativeDriver }).start();
+    } else {
+      Animated.timing(off, { toValue: 1, duration: reduced ? 1 : duration.quick + 40, easing: ease.fall, useNativeDriver: nativeDriver }).start(({ finished }) => {
+        if (finished) setShown(false);
+      });
+    }
+  }, [p.visible, reduced, off, drag]);
+
+  const swipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderMove: (_e, g) => drag.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_e, g) => {
+        if (g.dy > 90 || g.vy > 0.9) closeRef.current();
+        else Animated.timing(drag, { toValue: 0, duration: duration.quick, easing: ease.swell, useNativeDriver: nativeDriver }).start();
+      },
+      onPanResponderTerminate: () => Animated.timing(drag, { toValue: 0, duration: duration.quick, useNativeDriver: nativeDriver }).start(),
+    }),
+  ).current;
+
+  const translateY = Animated.add(off.interpolate({ inputRange: [0, 1], outputRange: [0, winH] }), drag);
+  const scrimOpacity = off.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+
   return (
-    <Modal visible={p.visible} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
+    <Modal visible={shown} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end" }}>
-        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrim }}>
+        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrimOpacity }}>
           <Pressable style={{ flex: 1 }} onPress={p.onClose} accessible={false} />
         </Animated.View>
         <Animated.View
@@ -365,16 +401,21 @@ export function Sheet(p: { visible: boolean; title: string; onClose: () => void;
               borderTopRightRadius: radius.lg,
               backgroundColor: C.paper,
             },
-            panel,
+            { transform: [{ translateY }] },
           ]}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingTop: space[5], paddingHorizontal: space[5], paddingBottom: space[3] }}>
-            <T step="subtitle" accessibilityRole="header" style={{ flex: 1 }}>
-              {p.title}
-            </T>
-            <IconButton icon="close" label={s("extra.dismiss")} onPress={p.onClose} />
+          <View {...swipe.panHandlers}>
+            <View style={{ alignItems: "center", paddingTop: space[2] }} accessible={false}>
+              <View style={{ width: 36, height: 5, borderRadius: radius.round, backgroundColor: C.stone }} />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingTop: space[3], paddingHorizontal: space[5], paddingBottom: space[3] }}>
+              <T step="subtitle" accessibilityRole="header" style={{ flex: 1 }}>
+                {p.title}
+              </T>
+              <IconButton icon="close" label={s("extra.dismiss")} onPress={p.onClose} />
+            </View>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[5], paddingBottom: space[4] }}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[5], paddingBottom: space[4] + (p.footer ? 0 : insets.bottom) }}>
             {p.children}
           </ScrollView>
           {p.footer && (

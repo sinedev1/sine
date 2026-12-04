@@ -8,7 +8,7 @@
  * until "Save the plan"), then PUT /positions/:id/thesis. A target price saved
  * earlier is kept; it is no longer asked for here.
  */
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../api/client";
 import type { InvalidationInput, InvalidationType, Position, Thesis } from "../api/types";
@@ -38,7 +38,7 @@ const key = () => `c${++seq}`;
 
 export type PlanTarget = Pick<Position, "id" | "market" | "side" | "entry_price">;
 
-export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTarget | null; mode: "new" | "edit"; onClose: () => void; onSaved?: (t: Thesis) => void }) {
+export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTarget | null; mode: "new" | "edit"; onClose: () => void; onSaved?: (t: Thesis) => void }) {
   const [step, setStep] = useState<"why" | "wrong">("why");
   const [loading, setLoading] = useState(false);
   const [reasoning, setReasoning] = useState("");
@@ -217,7 +217,7 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
       )}
     </Sheet>
   );
-}
+});
 
 function CondRow({ c, market, onToggle, onPrice }: { c: Cond; market: string; onToggle: () => void; onPrice: (p: number) => void }) {
   const [text, setText] = useState(c.type === "price_level" ? String(c.params.price ?? "") : "");

@@ -123,7 +123,7 @@ export function alertTemplate(ctx: AlertContext): string {
       const perHour = m.funding_rate_pct_per_hour;
       const pays = s.position_pays_funding;
       return join([
-        `The pull to centre on ${market} is unusually strong${perHour != null ? `, ${Number(perHour).toFixed(4)}% per hour` : ''}.`,
+        `Funding on ${market} is unusually high${perHour != null ? `, ${Number(perHour).toFixed(4)}% per hour` : ''}.`,
         pays === true ? `Your ${side} pays it.` : pays === false ? `Your ${side} receives it.` : null,
       ]);
     }
@@ -150,7 +150,7 @@ export function alertTemplate(ctx: AlertContext): string {
 export const ALERT_TITLES: Record<string, string> = {
   invalidation_hit: 'A line in your plan was reached',
   liq_distance: 'Near the closing line',
-  funding_extreme: 'Strong pull to centre',
+  funding_extreme: 'Funding is unusually high',
   oi_shift: 'Open interest moved fast',
   horizon_reached: 'Your set time is up',
   abnormal_move: 'A bigger move than usual',

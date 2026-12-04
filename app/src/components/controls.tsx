@@ -4,22 +4,34 @@
  * same tokens as the ticket: flat fills, hairlines, round radius, 44pt targets.
  * Also the screen scaffolds: the pushed page, the tab page and the list row.
  */
-import { useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Platform, Pressable, RefreshControl, ScrollView, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t as s } from "../strings";
 import { color as C, duration, font, num, radius, space, text } from "../theme/tokens";
 import { useSession } from "../session/SessionProvider";
+import { haptic, PressableScale } from "../lib/motion";
 import { IconButton, ring, T } from "./primitives";
 
 type St = { hovered?: boolean; focused?: boolean; pressed?: boolean };
 
 /** On and off. A 52 by 32 track: ink when on, stone when off, paper knob. */
 export function Toggle({ value, onChange, label, hint, disabled }: { value: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
+  const on = useSharedValue(value ? 1 : 0);
+  useEffect(() => {
+    on.value = withTiming(value ? 1 : 0, { duration: duration.quick });
+  }, [value, on]);
+  // the knob slides 20pt (52 track, 3 padding, 26 knob)
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: on.value * 20 }] }));
   return (
     <Pressable
-      onPress={() => !disabled && onChange(!value)}
+      onPress={() => {
+        if (disabled) return;
+        haptic.light();
+        onChange(!value);
+      }}
       accessibilityRole="switch"
       accessibilityLabel={label}
       accessibilityHint={hint}
@@ -27,16 +39,7 @@ export function Toggle({ value, onChange, label, hint, disabled }: { value: bool
       hitSlop={6}
       style={(st) => [{ width: 52, height: 32, borderRadius: radius.round, padding: 3, backgroundColor: disabled ? C.sand : value ? C.ink : C.stone, justifyContent: "center" }, ring((st as St).focused)]}
     >
-      <View
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: radius.round,
-          backgroundColor: C.paper,
-          alignSelf: value ? "flex-end" : "flex-start",
-          ...(Platform.OS === "web" ? ({ transitionProperty: "all", transitionDuration: `${duration.quick}ms` } as object) : {}),
-        }}
-      />
+      <Animated.View style={[{ width: 26, height: 26, borderRadius: radius.round, backgroundColor: C.paper }, knob]} />
     </Pressable>
   );
 }
@@ -58,8 +61,9 @@ export function Choice<V extends string | number>({
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable
+          <PressableScale
             key={String(o.value)}
+            haptic="selection"
             onPress={() => onChange(o.value)}
             accessibilityRole="radio"
             accessibilityLabel={o.label}
@@ -82,7 +86,7 @@ export function Choice<V extends string | number>({
             <T step="small" weight="medium" tone={on ? C.paper : C.ink}>
               {o.label}
             </T>
-          </Pressable>
+          </PressableScale>
         );
       })}
     </View>
@@ -263,12 +267,39 @@ export function Page({ title, line, children, testID, right }: { title: string; 
 }
 
 /** A tab's own screen: a large title with an optional control, then scrolling content. The tab bar sits below. */
-export function TabPage({ title, right, children, testID, top }: { title?: string; right?: ReactNode; children: ReactNode; testID?: string; top?: ReactNode }) {
+export function TabPage({
+  title,
+  right,
+  children,
+  testID,
+  top,
+  onRefresh,
+}: {
+  title?: string;
+  right?: ReactNode;
+  children: ReactNode;
+  testID?: string;
+  top?: ReactNode;
+  /** pull to refresh: resolves when the new data is in */
+  onRefresh?: () => Promise<unknown>;
+}) {
   const insets = useSafeAreaInsets();
+  const [refreshing, setRefreshing] = useState(false);
+  const pull = useCallback(() => {
+    if (!onRefresh) return;
+    setRefreshing(true);
+    haptic.light();
+    // at least half a second, so the spinner reads as an answer, not a flicker
+    Promise.all([onRefresh().catch(() => {}), new Promise((r) => setTimeout(r, 500))]).finally(() => setRefreshing(false));
+  }, [onRefresh]);
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
       {top}
-      <ScrollView testID={testID ?? "tab-scroll"} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
+      <ScrollView
+        testID={testID ?? "tab-scroll"}
+        contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}
+        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={C.inkSoft} colors={[C.hero]} progressBackgroundColor={C.shell} /> : undefined}
+      >
         {title !== undefined && (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[4], paddingBottom: space[2] }}>
             <T step="title" accessibilityRole="header">
@@ -304,10 +335,13 @@ export function ListRow({
   testID?: string;
 }) {
   return (
-    <Pressable
+    <PressableScale
       testID={testID}
       onPress={onPress}
       disabled={!onPress}
+      haptic={onPress ? "selection" : undefined}
+      scaleTo={0.98}
+      dim
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={accessibilityLabel}
       style={(st) => [
@@ -319,7 +353,6 @@ export function ListRow({
           paddingVertical: space[3],
           borderTopWidth: first ? 0 : 1,
           borderTopColor: C.sand,
-          opacity: (st as St).pressed ? 0.6 : 1,
         } as ViewStyle,
         ring((st as St).focused),
       ]}
@@ -342,7 +375,7 @@ export function ListRow({
         )}
       </View>
       {right}
-    </Pressable>
+    </PressableScale>
   );
 }
 

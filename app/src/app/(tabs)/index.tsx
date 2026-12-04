@@ -1,24 +1,27 @@
 /**
  * Markets, the home tab: the account value large at the top, your open
- * positions as short rows, then every wave as one row each. A row opens
- * that wave's screen.
+ * positions as short rows, then every market as one row each. A row opens
+ * that market's screen. Rows rise in one after another; prices flash teal or
+ * red when they move; pull down to refresh.
  */
+import { useCallback } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useMarkets } from "../../api/hooks";
 import type { MarketSummary } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { Lockup } from "../../brand/Logo";
-import { MarketGlyph } from "../../brand/MarketGlyph";
+import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListLabel, ListRow, TabPage } from "../../components/controls";
 import { OpenRow } from "../../components/Positions";
 import { Badge, LiveBadge, Pill, T } from "../../components/primitives";
-import { ErrorState, Loading, StaleNote } from "../../components/status";
+import { ErrorState, StaleNote } from "../../components/status";
+import { Enter, FlashText, RowsSkeleton } from "../../lib/motion";
 import { money, pctFromPct, priceParts, priceText } from "../../lib/format";
 import { useAccount } from "../../session/AccountProvider";
 import { useHidden, useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, font, space, text } from "../../theme/tokens";
+import { color as C, font, num, space, text } from "../../theme/tokens";
 
 const openMarket = (symbol: string) => router.push({ pathname: "/market/[symbol]", params: { symbol } });
 
@@ -53,10 +56,10 @@ function Balance() {
             <HiddenValue step="subtitle" />
           </View>
         ) : parts ? (
-          <T testID="balance" accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
+          <FlashText value={equity} testID="balance" accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
             {parts.whole}
-            <T style={{ fontSize: 22, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
-          </T>
+            <T style={{ fontSize: 22, lineHeight: text("title", { size: 40 }).lineHeight, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
+          </FlashText>
         ) : (
           <View style={{ height: 44 }} />
         )}
@@ -75,14 +78,14 @@ function MarketRow({ m, first }: { m: MarketSummary; first?: boolean }) {
       testID={`market-${m.symbol}`}
       onPress={() => openMarket(m.symbol)}
       accessibilityLabel={`${m.symbol}, ${m.price_usd === null ? "price not available" : priceText(m.symbol, m.price_usd)}${chg === null ? "" : `, ${up ? s("extra.rising") : s("extra.falling")} ${pctFromPct(Math.abs(chg))} today`}`}
-      lead={<MarketGlyph symbol={m.symbol} size={40} />}
+      lead={<TokenIcon symbol={m.symbol} size={40} />}
       title={m.symbol}
       sub={m.move_24h_abnormal ? s("home.largeMove") : m.name}
       right={
         <View style={{ alignItems: "flex-end", gap: 2 }}>
-          <T step="body" weight="medium" figures numberOfLines={1}>
+          <FlashText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>
             {m.price_usd === null ? "–" : priceText(m.symbol, m.price_usd)}
-          </T>
+          </FlashText>
           {chg !== null && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               <Icon name={up ? "arrow-up" : "arrow-down"} size={14} color={up ? C.crest : C.trough} />
@@ -103,25 +106,34 @@ export default function MarketsTab() {
   const hidden = useHidden();
   const list = markets.data?.markets ?? [];
   const failed = markets.error && !markets.data;
+  const refreshMarkets = markets.refresh;
+  const refreshAccount = account.refresh;
+  const refresh = useCallback(() => Promise.all([refreshMarkets(), refreshAccount()]), [refreshMarkets, refreshAccount]);
 
   return (
-    <TabPage testID="markets" top={markets.data && markets.error ? <StaleNote /> : null}>
+    <TabPage testID="markets" top={markets.data && markets.error ? <StaleNote /> : null} onRefresh={refresh}>
       <Balance />
       {account.open.length > 0 && (
         <>
           <ListLabel label={s("pos.title")} />
           {account.open.map((p, i) => (
-            <OpenRow key={p.id} p={p} first={i === 0} hidePnl={hidden.pnl} onPress={() => openMarket(p.market)} />
+            <Enter key={p.id} index={i}>
+              <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} onPress={() => openMarket(p.market)} />
+            </Enter>
           ))}
         </>
       )}
       <ListLabel label={s("home.waves")} />
       {markets.loading && !markets.data ? (
-        <Loading />
+        <RowsSkeleton rows={3} />
       ) : failed ? (
         <ErrorState failure={markets.error} onRetry={markets.refresh} />
       ) : (
-        list.map((m, i) => <MarketRow key={m.symbol} m={m} first={i === 0} />)
+        list.map((m, i) => (
+          <Enter key={m.symbol} index={i + account.open.length}>
+            <MarketRow m={m} first={i === 0} />
+          </Enter>
+        ))
       )}
     </TabPage>
   );

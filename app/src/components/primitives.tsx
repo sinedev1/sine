@@ -16,6 +16,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Icon, type IconName } from "../brand/Icon";
+import { PressableScale, type HapticKind } from "../lib/motion";
 import { color as C, num, radius, space, text, TOUCH, type TypeStep } from "../theme/tokens";
 
 type State = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
@@ -70,7 +71,8 @@ export function Pill({
 }) {
   const h = variant === "small" ? 36 : 40;
   return (
-    <Pressable
+    <PressableScale
+      haptic="selection"
       onPress={onPress}
       hitSlop={HIT(h)}
       accessibilityRole="button"
@@ -115,7 +117,7 @@ export function Pill({
           </>
         );
       }}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -134,10 +136,14 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   style?: StyleProp<ViewStyle>;
-}>(function Button({ label, tone = "hero", big, disabled, icon, onPress, accessibilityLabel, accessibilityHint, style }, ref) {
+  /** the tick on press; big buttons default to a firmer one */
+  haptic?: HapticKind;
+}>(function Button({ label, tone = "hero", big, disabled, icon, onPress, accessibilityLabel, accessibilityHint, style, haptic }, ref) {
   return (
-    <Pressable
+    <PressableScale
       ref={ref}
+      scaleTo={big ? 0.97 : 0.96}
+      haptic={disabled ? "warning" : (haptic ?? (big ? "medium" : "light"))}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
@@ -179,7 +185,7 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
           </>
         );
       }}
-    </Pressable>
+    </PressableScale>
   );
 });
 
@@ -204,7 +210,9 @@ export function IconButton({
   expanded?: boolean;
 }) {
   return (
-    <Pressable
+    <PressableScale
+      haptic="selection"
+      scaleTo={0.88}
       onPress={onPress}
       hitSlop={Math.max(0, Math.ceil((TOUCH - size) / 2))}
       accessibilityRole="button"
@@ -223,7 +231,7 @@ export function IconButton({
       ]}
     >
       <Icon name={icon} size={iconSize} color={color} />
-    </Pressable>
+    </PressableScale>
   );
 }
 

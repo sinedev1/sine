@@ -14,7 +14,7 @@ import type { paths } from "./schema";
 import type { ApiError, DemoScenarioRequest, OrderRequest, SettingsUpdate, ThesisInput } from "./types";
 
 /** The 200 body of an endpoint, straight from the generated contract. */
-type Ok<P extends keyof paths, M extends "get" | "post" | "put"> = paths[P][M] extends {
+type Ok<P extends keyof paths, M extends "get" | "post" | "put" | "delete"> = paths[P][M] extends {
   responses: { 200: { content: { "application/json": infer R } } };
 }
   ? R
@@ -105,6 +105,10 @@ const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
 const seg = encodeURIComponent;
 
 export const api = {
+  // agent chat
+  chatList: (limit = 50) => get<Ok<"/agent/chat", "get">>(`/agent/chat?limit=${limit}`),
+  chatSend: (b: { message: string; market?: string; position_id?: string }) => post<Ok<"/agent/chat", "post">>("/agent/chat", b),
+  chatClear: () => request<Ok<"/agent/chat", "delete">>("DELETE", "/agent/chat"),
   // system
   health: () => get<Ok<"/health", "get">>("/health"),
 

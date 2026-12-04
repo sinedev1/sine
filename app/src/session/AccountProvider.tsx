@@ -18,7 +18,7 @@ type Ctx = {
   /** true when the account trades play money (paper adapter) */
   simulated: boolean | null;
   adapter: string | null;
-  refresh: () => void;
+  refresh: () => Promise<void>;
 };
 
 const AccountContext = createContext<Ctx | null>(null);
@@ -40,10 +40,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const closed = useClosedPositions(key, reveal);
   const refreshP = portfolio.refresh;
   const refreshC = closed.refresh;
-  const refresh = useCallback(() => {
-    refreshP();
-    refreshC();
-  }, [refreshP, refreshC]);
+  const refresh = useCallback(() => Promise.all([refreshP(), refreshC()]).then(() => {}), [refreshP, refreshC]);
   const value = useMemo<Ctx>(() => {
     const open = (portfolio.data?.positions ?? []).filter((p) => p.status === "open").sort(newest);
     const history = (closed.data?.positions ?? []).filter((p) => p.status !== "open").sort(newest);

@@ -9,6 +9,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Lockup } from "../brand/Logo";
 import { Button, LinkButton, T } from "../components/primitives";
+import { Enter } from "../lib/motion";
 import { useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
@@ -46,15 +47,19 @@ export default function Welcome() {
       </View>
 
       <View style={{ flex: 1, justifyContent: "center", gap: space[4] }}>
-        <T step="headline" accessibilityRole="header">
-          {s("landing.hero.headline")}
-        </T>
-        <T step="bodyL" tone={C.inkSoft}>
-          {s("welcome.body")}
-        </T>
+        <Enter index={0}>
+          <T step="headline" accessibilityRole="header">
+            {s("landing.hero.headline")}
+          </T>
+        </Enter>
+        <Enter index={2}>
+          <T step="bodyL" tone={C.inkSoft}>
+            {s("welcome.body")}
+          </T>
+        </Enter>
       </View>
 
-      <View style={{ gap: space[3] }}>
+      <Enter index={4} style={{ gap: space[3] }}>
         <View style={{ minHeight: 20 }} accessibilityLiveRegion="polite">
           {error && (
             <T step="small" weight="medium" tone={C.trough}>
@@ -95,7 +100,7 @@ export default function Welcome() {
             />
           )}
         </View>
-      </View>
+      </Enter>
     </View>
   );
 }

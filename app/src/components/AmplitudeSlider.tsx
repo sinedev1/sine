@@ -120,7 +120,7 @@ export function AmplitudeSlider({
           "aria-valuemin": MIN_AMPLITUDE,
           "aria-valuemax": MAX_AMPLITUDE,
           "aria-valuenow": value,
-          "aria-valuetext": `${value}× amplitude`,
+          "aria-valuetext": `${value}× leverage`,
         }
       : {};
 
@@ -131,7 +131,7 @@ export function AmplitudeSlider({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={accessibilityLabel}
-      accessibilityValue={{ min: MIN_AMPLITUDE, max: MAX_AMPLITUDE, now: value, text: `${value}× amplitude` }}
+      accessibilityValue={{ min: MIN_AMPLITUDE, max: MAX_AMPLITUDE, now: value, text: `${value}× leverage` }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={(e) => {
         if (e.nativeEvent.actionName === "increment") onChange(clampValue(value + 1));

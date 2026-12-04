@@ -9,6 +9,7 @@ import { api } from "../api/client";
 import { useToast } from "../components/overlays";
 import { CloseDialog, type CloseFlow } from "../components/TradeDialogs";
 import { money } from "../lib/format";
+import { haptic } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
@@ -59,6 +60,7 @@ export function useCloseFlow() {
       if (mine !== seq.current) return;
       setFlow(null);
       account.refresh();
+      haptic.success();
       const pnl = r.realized_pnl_usd;
       toast({
         text: pnl === null || hidden.pnl ? s("toast.closedPlain") : s("toast.closed", { pnl: pnl >= 0 ? s("pos.pnlUp", { amount: money(pnl) }) : s("pos.pnlDown", { amount: money(-pnl) }) }),
@@ -73,6 +75,7 @@ export function useCloseFlow() {
         return;
       }
       setFlow((x) => (x ? { ...x, stage: null, error: tradeMessage(e) } : x));
+      haptic.error();
     }
   };
 

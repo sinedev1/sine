@@ -13,7 +13,8 @@ export type Remote<T> = {
   loading: boolean;
   /** the latest failure; data may still hold an older good answer */
   error: ApiFailure | null;
-  refresh: () => void;
+  /** load again now; resolves when the answer (or the failure) is in */
+  refresh: () => Promise<void>;
 };
 
 /**
@@ -31,9 +32,9 @@ export function usePolled<T>(key: string | null, load: () => Promise<T>, everyMs
   loadRef.current = load;
   const seq = useRef(0);
 
-  const run = useCallback(() => {
+  const run = useCallback((): Promise<void> => {
     const mine = ++seq.current;
-    loadRef
+    return loadRef
       .current()
       .then((d) => {
         if (mine !== seq.current) return;

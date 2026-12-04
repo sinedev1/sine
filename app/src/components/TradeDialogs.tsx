@@ -73,8 +73,8 @@ export function OpenDialog({ flow, symbol, side, wallet, onCancel, onConfirm }: 
     <ConfirmDialog
       visible
       tone={side}
-      icon={side}
-      title={s("confirm.openTitle", { side, market: waveName(symbol) })}
+      icon={side === "crest" ? "long" : "short"}
+      title={s("confirm.openTitle", { side: side === "crest" ? "long" : "short", market: waveName(symbol) })}
       body={body}
       note={b ? (live ? s("confirm.liveNote") : s("confirm.practiceNote")) : undefined}
       confirmLabel={live ? s("confirm.signInPhantom") : side === "crest" ? s("btn.openLong") : s("btn.openShort")}
@@ -140,7 +140,7 @@ export function CloseDialog({
       onConfirm={onConfirm}
     >
       <View>
-        <Figure label={waveName(p.market)} value={`${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")}, ${p.leverage}×`} />
+        <Figure label={waveName(p.market)} value={`${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`} />
         <Figure label={s("ticket.size")} value={`${sizeText(p.market, b?.estimate.size ?? p.size)} ${p.market}`} />
         {b?.estimate.est_fill_price != null && <Figure label={s("confirm.closeAt")} value={priceText(p.market, b.estimate.est_fill_price)} />}
         {b?.estimate.est_fee_usd != null && <Figure label={s("ticket.fee")} value={money(b.estimate.est_fee_usd)} />}

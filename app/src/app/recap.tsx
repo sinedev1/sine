@@ -117,7 +117,7 @@ export default function RecapScreen() {
                 return (
                   <View key={p.position_id} style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: C.stone, gap: 2 }}>
                     <T step="body" weight="medium">
-                      {waveName(p.market)}, {p.side === "long" ? s("pos.onCrest").toLowerCase() : s("pos.inTrough").toLowerCase()}
+                      {waveName(p.market)} {p.side === "long" ? s("pos.onCrest").toLowerCase() : s("pos.inTrough").toLowerCase()}
                     </T>
                     {p.thesis.in_your_words && (
                       <T step="small" style={{ fontStyle: "italic" }}>
