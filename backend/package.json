@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "fixtures:record:phoenix": "tsx scripts/record-phoenix-fixtures.ts",
-    "phoenix:read": "tsx scripts/phoenix-read.ts"
+    "phoenix:read": "tsx scripts/phoenix-read.ts",
+    "harness": "tsx scripts/harness.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
