@@ -3761,6 +3761,111 @@
           "evidence"
         ]
       },
+      "ChatHistory": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            }
+          }
+        },
+        "required": [
+          "messages"
+        ]
+      },
+      "ChatMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Assistant replies: one to three short sentences, plain text. Information, not advice."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "generator": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "llm",
+              "template",
+              null
+            ],
+            "description": "Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages."
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "text",
+          "created_at",
+          "generator",
+          "position_id"
+        ]
+      },
+      "ChatReply": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/ChatMessage"
+          },
+          "reply": {
+            "$ref": "#/components/schemas/ChatMessage"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "description": "Zero to three short follow-up questions (under 40 characters each)"
+          }
+        },
+        "required": [
+          "user",
+          "reply",
+          "suggestions"
+        ]
+      },
+      "ChatRequest": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "example": "How is my SOL long doing against my plan?"
+          },
+          "market": {
+            "type": "string",
+            "description": "Market the trader is looking at (SOL, BTC, ETH), if any",
+            "example": "SOL"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position the question is about, if any (ignored when it is not one of yours)"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
       "CloseCheckin": {
         "type": "object",
         "properties": {
@@ -5718,6 +5823,162 @@
           },
           "404": {
             "description": "Message not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/chat": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Chat history with the agent: the latest `limit` messages, oldest first",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chat history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Ask the agent a question; returns the stored question, the reply and up to three follow-ups",
+        "description": "The reply is one to three short sentences grounded in your positions, plans, recent alerts and live prices. Information only, never advice or predictions. Falls back to a short template reply when the model is off, slow or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Question and reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Daily chat limit reached (code chat_limit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Clear your chat history with the agent",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
             "content": {
               "application/json": {
                 "schema": {

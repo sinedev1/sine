@@ -12,6 +12,7 @@ import type { MarketService } from '../market/service.js';
 import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
+import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
 
 export const TOOL_DEFS: Anthropic.Tool[] = [
@@ -68,6 +69,22 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   },
 ];
 
+/** Extra tools offered in the chat only (alerts keep TOOL_DEFS). */
+export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
+  ...TOOL_DEFS,
+  {
+    name: 'list_positions',
+    description:
+      "The user's open positions, each with its plan: side, leverage, entry, current price, move since entry, distance to liquidation, and the plan in their words with the lines they set (status and distance).",
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_recent_alerts',
+    description: "The agent's most recent alerts to the user (newest first), with kind, market and text.",
+    input_schema: { type: 'object', properties: { limit: { type: 'number' } }, additionalProperties: false },
+  },
+];
+
 export interface ToolDeps {
   db: Db;
   feed: MarketFeed;
@@ -92,6 +109,8 @@ export class ToolSession {
   constructor(
     private readonly deps: ToolDeps,
     private readonly userId: string,
+    /** hidePnl: profit and loss figures come back as null (the user hides them). */
+    private readonly opts: { hidePnl?: boolean } = {},
   ) {}
 
   /** Run a tool and record it. Unknown tools and errors come back as {error}. */
@@ -104,6 +123,10 @@ export class ToolSession {
     }
     this.calls.push({ tool: name, input, output, at: this.deps.now().toISOString() });
     return output;
+  }
+
+  private maskPnl(f: PositionFacts): PositionFacts {
+    return this.opts.hidePnl ? { ...f, unrealized_pnl_usd: null, pnl_pct_of_collateral: null } : f;
   }
 
   private async exec(name: string, input: Record<string, unknown>): Promise<unknown> {
@@ -132,7 +155,45 @@ export class ToolSession {
       case 'get_position': {
         const pos = await this.deps.paper.getPosition(this.userId, String(input.position_id ?? ''));
         if (!pos) return { error: 'position not found' };
-        return positionFacts(pos);
+        return this.maskPnl(positionFacts(pos));
+      }
+      case 'list_positions': {
+        const db = this.deps.db.asUser(this.userId);
+        const open = await this.deps.paper.listPositions(this.userId, 'open');
+        const out = [];
+        for (const pos of open.slice(0, 10)) {
+          const t = await loadThesis(db, pos.id);
+          const f = this.maskPnl(positionFacts(pos));
+          out.push({
+            ...f,
+            plan: t
+              ? {
+                  in_your_words: t.reasoning.length > 240 ? `${t.reasoning.slice(0, 237)}...` : t.reasoning,
+                  horizon_ends_at: t.horizon_ends_at,
+                  target: t.target,
+                  lines: t.invalidations.map((i) => ({
+                    description: describeInvalidation(i, pos.market),
+                    status: i.status,
+                    distance_pct:
+                      i.type === 'price_level' && i.status === 'active' && pos.markPrice
+                        ? r((Math.abs(pos.markPrice - Number(i.params.price)) / pos.markPrice) * 100, 2)
+                        : null,
+                  })),
+                }
+              : null,
+          });
+        }
+        return { open_positions: out, count: open.length, pnl_hidden: Boolean(this.opts.hidePnl) };
+      }
+      case 'get_recent_alerts': {
+        const limit = Math.min(10, Math.max(1, Math.floor(Number(input.limit ?? 5)) || 5));
+        const { rows } = await this.deps.db
+          .asUser(this.userId)
+          .query<{ kind: string; body: string; position_id: string | null; severity: string | null; created_at: unknown }>(
+            `select kind, body, position_id, severity, created_at from agent_messages where user_id = $1 order by created_at desc limit $2`,
+            [this.userId, limit],
+          );
+        return { alerts: rows.map((a) => ({ kind: a.kind, text: a.body, position_id: a.position_id, severity: a.severity, at: iso(a.created_at) })) };
       }
       case 'get_thesis': {
         const t = await loadThesis(this.deps.db.asUser(this.userId), String(input.position_id ?? ''));
@@ -170,6 +231,8 @@ export class ToolSession {
     }
   }
 }
+
+export type PositionFacts = ReturnType<typeof positionFacts>;
 
 export function positionFacts(pos: {
   id: string;

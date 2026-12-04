@@ -4,6 +4,7 @@
  * close/build and the close never waits for it.
  */
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
+import type { ChatService } from '../agent/chat.js';
 import type { CheckinService } from '../agent/checkin.js';
 import type { DigestService } from '../agent/digest.js';
 import type { Llm } from '../agent/llm.js';
@@ -22,6 +23,7 @@ export interface AgentRouteDeps extends UserRouteDeps {
   messenger: AgentMessenger;
   checkins: CheckinService;
   digests: DigestService;
+  chat: ChatService;
   demoFeed: DemoOverlayFeed;
   config: { demoEnabled: boolean };
 }
@@ -52,6 +54,28 @@ export const AgentMessageSchema = z
     evidence: z.record(z.string(), z.any()).openapi({ description: 'The data the message relied on: trigger snapshot, every tool call and result, model and tokens' }),
   })
   .openapi('AgentMessage');
+
+export const ChatMessageSchema = z
+  .object({
+    id: z.string(),
+    role: z.enum(['user', 'assistant']),
+    text: z.string().openapi({ description: 'Assistant replies: one to three short sentences, plain text. Information, not advice.' }),
+    created_at: z.string(),
+    generator: z
+      .enum(['llm', 'template'])
+      .nullable()
+      .openapi({ description: 'Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages.' }),
+    position_id: z.string().nullable(),
+  })
+  .openapi('ChatMessage');
+
+const ChatRequestSchema = z
+  .object({
+    message: z.string().min(1).max(1000).openapi({ example: 'How is my SOL long doing against my plan?' }),
+    market: z.string().optional().openapi({ description: 'Market the trader is looking at (SOL, BTC, ETH), if any', example: 'SOL' }),
+    position_id: z.string().optional().openapi({ description: 'Position the question is about, if any (ignored when it is not one of yours)' }),
+  })
+  .openapi('ChatRequest');
 
 const CheckinSchema = z
   .object({
@@ -146,6 +170,74 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       const m = await deps.messenger.dismiss(user.id, id, action);
       if (!m) throw new OrderRejectedError('not_found', 'Message not found');
       return c.json(m, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- chat
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/agent/chat',
+      tags: ['Agent'],
+      summary: 'Chat history with the agent: the latest `limit` messages, oldest first',
+      security,
+      request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }) },
+      responses: { 200: json(z.object({ messages: z.array(ChatMessageSchema) }).openapi('ChatHistory'), 'Chat history'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json({ messages: await deps.chat.history(user.id, c.req.valid('query').limit) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/agent/chat',
+      tags: ['Agent'],
+      summary: 'Ask the agent a question; returns the stored question, the reply and up to three follow-ups',
+      description:
+        'The reply is one to three short sentences grounded in your positions, plans, recent alerts and live prices. Information only, never advice or predictions. Falls back to a short template reply when the model is off, slow or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).',
+      security,
+      request: { body: { content: { 'application/json': { schema: ChatRequestSchema } }, required: true } },
+      responses: {
+        200: json(
+          z
+            .object({
+              user: ChatMessageSchema,
+              reply: ChatMessageSchema,
+              suggestions: z.array(z.string()).max(3).openapi({ description: 'Zero to three short follow-up questions (under 40 characters each)' }),
+            })
+            .openapi('ChatReply'),
+          'Question and reply',
+        ),
+        400: errorResponse('Invalid request'),
+        429: errorResponse('Daily chat limit reached (code chat_limit)'),
+        ...authErrors,
+      },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const b = c.req.valid('json');
+      if (!b.message.trim()) throw new OrderRejectedError('invalid_request', 'message: must not be blank');
+      return c.json(await deps.chat.send(user.id, b), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/agent/chat',
+      tags: ['Agent'],
+      summary: 'Clear your chat history with the agent',
+      security,
+      responses: { 200: json(z.object({ ok: z.literal(true) }), 'Cleared'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      await deps.chat.clear(user.id);
+      return c.json({ ok: true as const }, 200);
     },
   );
 

@@ -79,6 +79,8 @@ export const config = {
       strong: process.env.LLM_STRONG_MODEL?.trim() || 'claude-opus-5-5',
     },
   },
+  /** Agent chat replies that call the model, per user per rolling day (429 chat_limit beyond). */
+  agentChatDailyCap: Number(process.env.AGENT_CHAT_DAILY_CAP ?? 60),
   /** POST /demo/scenario. Off when NODE_ENV=production unless DEMO_ENABLED=1; paper adapter only either way. */
   demoEnabled: demoEnabledFrom(process.env),
 };

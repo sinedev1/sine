@@ -20,12 +20,14 @@ const TABLES = [
   'market_stats',
   'market_snapshots',
   'reviews',
+  'agent_chat_messages',
+  'agent_chat_usage',
 ];
 
 describe('migrations', () => {
   it('create every table in the data model and are idempotent', async () => {
     const db = await openDb({ pgliteDir: 'memory' });
-    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql', '0003_auth_paper_triggers.sql', '0004_agent_messages_digests.sql']);
+    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql', '0003_auth_paper_triggers.sql', '0004_agent_messages_digests.sql', '0005_agent_chat.sql']);
     expect(await migrate(db)).toEqual([]);
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables where table_schema = 'public'`,

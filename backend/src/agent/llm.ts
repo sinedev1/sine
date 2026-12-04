@@ -17,7 +17,7 @@ import path from 'node:path';
 
 export type LlmMode = 'off' | 'live' | 'fixture';
 export type LlmTier = 'fast' | 'strong';
-export type LlmPurpose = 'alert' | 'checkin' | 'thesis_draft' | 'digest';
+export type LlmPurpose = 'alert' | 'checkin' | 'thesis_draft' | 'digest' | 'chat';
 
 export interface LlmRequest {
   purpose: LlmPurpose;

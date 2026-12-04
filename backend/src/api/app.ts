@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import { cors } from 'hono/cors';
 import { AuthError } from '../auth/service.js';
 import { InvalidSettingsError } from '../agent/settings.js';
+import { ChatLimitError } from '../agent/chat.js';
 import type { Db } from '../db/index.js';
 import { PhoenixError } from '../perps/phoenix/client.js';
 import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
@@ -196,6 +197,9 @@ export function createApp(deps: AppDeps) {
     }
     if (err instanceof OrderRejectedError) {
       return c.json({ error: { code: err.code, message: err.message } }, err.code === 'not_found' ? 404 : 400);
+    }
+    if (err instanceof ChatLimitError) {
+      return c.json({ error: { code: err.code, message: err.message } }, 429);
     }
     if (err instanceof InvalidSettingsError) {
       return c.json({ error: { code: 'invalid_settings', message: err.message } }, 400);

@@ -7,6 +7,7 @@ import { DigestService } from './agent/digest.js';
 import { createLlm, type Llm } from './agent/llm.js';
 import { LlmThesisDrafter } from './agent/llm-drafter.js';
 import { AgentMessenger } from './agent/messages.js';
+import { ChatService } from './agent/chat.js';
 import { DemoOverlayFeed } from './sim/demo.js';
 import { AuthService } from './auth/service.js';
 import { BACKEND_ROOT, type AppConfig } from './config.js';
@@ -52,6 +53,8 @@ export interface Services {
   messenger: AgentMessenger;
   checkins: CheckinService;
   digests: DigestService;
+  /** The Agent tab chat. */
+  chat: ChatService;
   /** Price overlay for POST /demo/scenario (passes through when inactive). */
   demoFeed: DemoOverlayFeed;
   now: () => Date;
@@ -76,6 +79,8 @@ export interface BuildOptions {
   llm?: Llm;
   /** How long the check-in waits for the model before answering with the template. */
   checkinBudgetMs?: number;
+  /** Override the per-user daily cap on chat replies that call the model (config AGENT_CHAT_DAILY_CAP). */
+  chatDailyCap?: number;
 }
 
 /** Wire up the database (migrated), market data, perp adapters, auth and the trigger engine. */
@@ -155,6 +160,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
   const digests = new DigestService({ db, paper, feed, llm, now, logger: log });
+  const chat = new ChatService(toolDeps, llm, { now, logger: log, llmRepliesPerUserPerDay: opts.chatDailyCap ?? config.agentChatDailyCap });
 
   return {
     config,
@@ -175,6 +181,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     messenger,
     checkins,
     digests,
+    chat,
     demoFeed,
     now,
     close: async () => {

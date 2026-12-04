@@ -184,7 +184,7 @@ export class Harness {
     this.feed = new ScriptedFeed(this.clock.now);
   }
 
-  async init(markets: Record<string, Partial<FeedState> & { price: number }>, opts: { llm?: Llm; checkinBudgetMs?: number } = {}) {
+  async init(markets: Record<string, Partial<FeedState> & { price: number }>, opts: { llm?: Llm; checkinBudgetMs?: number; chatDailyCap?: number } = {}) {
     for (const [sym, s] of Object.entries(markets)) {
       this.feed.init(sym, {
         dailyStdevPct: null,
@@ -197,7 +197,7 @@ export class Harness {
     }
     this.services = await buildServices(
       { ...config, offline: true, pgliteDir: 'memory', perpAdapter: 'paper' },
-      { feed: this.feed, now: this.clock.now, notifier: this.notifier, llm: opts.llm, checkinBudgetMs: opts.checkinBudgetMs },
+      { feed: this.feed, now: this.clock.now, notifier: this.notifier, llm: opts.llm, checkinBudgetMs: opts.checkinBudgetMs, chatDailyCap: opts.chatDailyCap },
     );
     this.services.engine.onFired((t) => this.fired.push(t));
     this.app = createApp(this.services);
