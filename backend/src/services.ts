@@ -82,7 +82,7 @@ export interface BuildOptions {
 export async function buildServices(config: AppConfig, opts: BuildOptions = {}): Promise<Services> {
   const log = opts.logger ?? (() => {});
   const now = opts.now ?? (() => new Date());
-  const db = await openDb({ databaseUrl: config.databaseUrl, pgliteDir: config.pgliteDir });
+  const db = await openDb({ databaseUrl: config.databaseUrl, databaseSsl: config.databaseSsl, poolMax: config.databasePoolMax, pgliteDir: config.pgliteDir });
   const applied = await migrate(db);
   if (applied.length) log(`db: applied migrations ${applied.join(', ')}`);
 

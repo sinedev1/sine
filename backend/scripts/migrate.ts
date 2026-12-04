@@ -3,7 +3,7 @@ import { config } from '../src/config.js';
 import { openDb } from '../src/db/index.js';
 import { migrate } from '../src/db/migrate.js';
 
-const db = await openDb({ databaseUrl: config.databaseUrl, pgliteDir: config.pgliteDir });
+const db = await openDb({ databaseUrl: config.databaseUrl, databaseSsl: config.databaseSsl, poolMax: config.databasePoolMax, pgliteDir: config.pgliteDir });
 try {
   const applied = await migrate(db);
   console.log(applied.length ? `applied: ${applied.join(', ')}` : 'database is up to date');

@@ -191,13 +191,59 @@ class PostgresDb implements Db {
 
 export interface OpenDbOptions {
   databaseUrl?: string;
+  /** TLS for databaseUrl: auto (whatever the URL's sslmode says), off, require (verified) or no-verify. */
+  databaseSsl?: string;
+  /** Pool size for databaseUrl (default 5). */
+  poolMax?: number;
   /** PGlite data dir, or "memory". Ignored when databaseUrl is set. */
   pgliteDir?: string;
+  /** Where to report errors on idle pooled connections (default console.error). */
+  onPoolError?: (err: Error) => void;
+}
+
+export type DatabaseSsl = 'auto' | 'off' | 'require' | 'no-verify';
+
+export function parseDatabaseSsl(value: string | undefined): DatabaseSsl {
+  const v = (value ?? '').trim().toLowerCase();
+  if (v === '' || v === 'auto') return 'auto';
+  if (['off', 'false', '0', 'disable'].includes(v)) return 'off';
+  if (['require', 'true', '1', 'on', 'verify-full'].includes(v)) return 'require';
+  if (['no-verify', 'noverify', 'allow-self-signed'].includes(v)) return 'no-verify';
+  throw new Error(`DATABASE_SSL must be auto, off, require or no-verify (got "${value}")`);
+}
+
+/**
+ * node-postgres pool settings. An explicit DATABASE_SSL wins over the URL's own sslmode, which is
+ * removed (node-postgres lets the connection string override the ssl option otherwise; it also
+ * reads sslmode=require as verify-full, which fails on hosts with self-signed certificates).
+ * Railway's private network URL needs no TLS, so the default leaves the URL as it is.
+ */
+export function pgPoolConfig(databaseUrl: string, opts: { ssl?: DatabaseSsl; max?: number } = {}): pg.PoolConfig {
+  const ssl = opts.ssl ?? 'auto';
+  let connectionString = databaseUrl;
+  let sslOption: pg.PoolConfig['ssl'];
+  if (ssl !== 'auto') {
+    const u = new URL(databaseUrl);
+    for (const k of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat']) u.searchParams.delete(k);
+    connectionString = u.toString();
+    sslOption = ssl === 'off' ? false : { rejectUnauthorized: ssl === 'require' };
+  }
+  return {
+    connectionString,
+    ...(sslOption !== undefined ? { ssl: sslOption } : {}),
+    max: opts.max && opts.max > 0 ? opts.max : 5,
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    keepAlive: true,
+  };
 }
 
 export async function openDb(opts: OpenDbOptions): Promise<Db> {
   if (opts.databaseUrl) {
-    const pool = new pg.Pool({ connectionString: opts.databaseUrl, max: 5 });
+    const pool = new pg.Pool(pgPoolConfig(opts.databaseUrl, { ssl: parseDatabaseSsl(opts.databaseSsl), max: opts.poolMax }));
+    // An idle client can drop (database restart, network blip). Without a listener the pool's
+    // 'error' event would crash the process; the pool replaces the client on the next query.
+    pool.on('error', opts.onPoolError ?? ((err) => console.error(`[sine] idle database connection error: ${err.message}`)));
     return new PostgresDb(pool);
   }
   const dir = opts.pgliteDir ?? 'memory';

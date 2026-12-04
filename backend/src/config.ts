@@ -32,6 +32,10 @@ export const config = {
   },
   /** Postgres connection string (Supabase later). Empty means embedded PGlite. */
   databaseUrl: process.env.DATABASE_URL?.trim() || undefined,
+  /** TLS for DATABASE_URL: auto (follow the URL's sslmode), off, require or no-verify. */
+  databaseSsl: process.env.DATABASE_SSL?.trim() || 'auto',
+  /** node-postgres pool size for DATABASE_URL. */
+  databasePoolMax: Number(process.env.DATABASE_POOL_MAX ?? 5),
   /** PGlite data directory. "memory" keeps it in memory. */
   pgliteDir: process.env.PGLITE_DIR ?? path.join(BACKEND_ROOT, '.data', 'pglite'),
   /** Run the background market snapshot job (live mode only). */
@@ -75,8 +79,19 @@ export const config = {
       strong: process.env.LLM_STRONG_MODEL?.trim() || 'claude-opus-5-5',
     },
   },
-  /** POST /demo/scenario (dev only). Off when NODE_ENV=production unless DEMO_ENABLED=1. */
-  demoEnabled: process.env.DEMO_ENABLED !== undefined ? flag(process.env.DEMO_ENABLED) : (process.env.NODE_ENV ?? 'development') !== 'production',
+  /** POST /demo/scenario. Off when NODE_ENV=production unless DEMO_ENABLED=1; paper adapter only either way. */
+  demoEnabled: demoEnabledFrom(process.env),
 };
+
+/**
+ * Whether POST /demo/scenario is mounted. Without DEMO_ENABLED it is on outside production only.
+ * DEMO_ENABLED=1 turns it on (in production too) for the paper adapter only; with
+ * PERP_ADAPTER=phoenix it stays off. The handler also refuses non-paper adapters (501).
+ */
+export function demoEnabledFrom(env: Record<string, string | undefined>): boolean {
+  const explicit = env.DEMO_ENABLED?.trim();
+  if (explicit) return flag(explicit) && (env.PERP_ADAPTER?.trim() || 'paper') === 'paper';
+  return (env.NODE_ENV ?? 'development') !== 'production';
+}
 
 export type AppConfig = typeof config;
