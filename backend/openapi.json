@@ -1,0 +1,1059 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "sine API",
+    "version": "0.1.0",
+    "description": "Backend for sine, a Solana perp trading app built on trading psychology. The user makes every trade; the agent only informs. Market data provided by CoinGecko."
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "uptime_s": {
+            "type": "number"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "offline"
+            ]
+          },
+          "database": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pglite",
+                  "postgres"
+                ]
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "ok"
+            ]
+          },
+          "coingecko": {
+            "type": "object",
+            "properties": {
+              "tier": {
+                "type": "string"
+              },
+              "plan": {
+                "type": "string",
+                "nullable": true
+              },
+              "rate_limit_per_minute": {
+                "type": "number",
+                "nullable": true
+              },
+              "capabilities": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "boolean"
+                }
+              },
+              "requests": {
+                "type": "object",
+                "properties": {
+                  "upstream": {
+                    "type": "number"
+                  },
+                  "cache_hits": {
+                    "type": "number"
+                  },
+                  "errors": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "upstream",
+                  "cache_hits",
+                  "errors"
+                ]
+              }
+            },
+            "required": [
+              "tier",
+              "plan",
+              "rate_limit_per_minute",
+              "capabilities",
+              "requests"
+            ]
+          },
+          "attribution": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "url"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "uptime_s",
+          "mode",
+          "database",
+          "coingecko",
+          "attribution"
+        ]
+      },
+      "MarketList": {
+        "type": "object",
+        "properties": {
+          "markets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketSummary"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          }
+        },
+        "required": [
+          "markets",
+          "source"
+        ]
+      },
+      "MarketSummary": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "coingecko_id": {
+            "type": "string"
+          },
+          "price_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "change_24h_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "funding_rate_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "open_interest_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "open_interest_change_24h_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "open_interest_sharp": {
+            "type": "boolean"
+          },
+          "volatility_30d_annualized_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "typical_daily_move_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "move_24h_once_every_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "move_24h_abnormal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "coingecko_id",
+          "price_usd",
+          "change_24h_pct",
+          "funding_rate_pct",
+          "open_interest_usd",
+          "open_interest_change_24h_pct",
+          "open_interest_sharp",
+          "volatility_30d_annualized_pct",
+          "typical_daily_move_pct",
+          "move_24h_once_every_days",
+          "move_24h_abnormal"
+        ]
+      },
+      "DataSource": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "CoinGecko"
+            ]
+          },
+          "attribution": {
+            "type": "string",
+            "example": "Market data provided by CoinGecko"
+          },
+          "attribution_url": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "offline"
+            ],
+            "description": "offline = served from recorded fixtures"
+          },
+          "generated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "attribution",
+          "attribution_url",
+          "mode",
+          "generated_at"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "MarketDetail": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "example": "SOL"
+          },
+          "name": {
+            "type": "string"
+          },
+          "coingecko_id": {
+            "type": "string"
+          },
+          "price": {
+            "type": "object",
+            "properties": {
+              "usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "change_24h_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "volume_24h_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "updated_at": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "usd",
+              "change_24h_pct",
+              "volume_24h_usd",
+              "updated_at"
+            ]
+          },
+          "funding": {
+            "$ref": "#/components/schemas/Funding"
+          },
+          "open_interest": {
+            "$ref": "#/components/schemas/OpenInterest"
+          },
+          "volatility": {
+            "$ref": "#/components/schemas/VolatilityContext"
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PerpVenue"
+            },
+            "description": "Largest perp venues by open interest"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "coingecko_id",
+          "price",
+          "funding",
+          "open_interest",
+          "volatility",
+          "venues",
+          "warnings",
+          "source"
+        ]
+      },
+      "Funding": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "rate_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "Open-interest-weighted funding rate across venues, percent per funding interval as reported by CoinGecko (not normalized across venues)"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "derivatives_underlyings",
+              "derivatives_tickers"
+            ]
+          },
+          "interval_note": {
+            "type": "string"
+          },
+          "cross_venue": {
+            "type": "object",
+            "properties": {
+              "venues": {
+                "type": "number"
+              },
+              "min_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "median_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "max_pct": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "required": [
+              "venues",
+              "min_pct",
+              "median_pct",
+              "max_pct"
+            ]
+          },
+          "percentile_30d": {
+            "$ref": "#/components/schemas/FundingPercentile"
+          }
+        },
+        "required": [
+          "rate_pct",
+          "source",
+          "interval_note",
+          "cross_venue",
+          "percentile_30d"
+        ]
+      },
+      "FundingPercentile": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "number",
+            "nullable": true,
+            "description": "Percentile (0-100) of current funding within its own recorded history; null when history is too short"
+          },
+          "lookback_days": {
+            "type": "number"
+          },
+          "samples": {
+            "type": "number"
+          },
+          "coverage_days": {
+            "type": "number",
+            "description": "Days of history actually recorded (target 30)"
+          },
+          "full_window": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "lookback_days",
+          "samples",
+          "coverage_days",
+          "full_window",
+          "note"
+        ]
+      },
+      "OpenInterest": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "change_1h_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "change_24h_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "flag_1h": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sharp_rise",
+              "sharp_drop",
+              "normal",
+              null
+            ]
+          },
+          "flag_24h": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sharp_rise",
+              "sharp_drop",
+              "normal",
+              null
+            ]
+          },
+          "sharp": {
+            "type": "boolean"
+          },
+          "thresholds": {
+            "type": "object",
+            "properties": {
+              "h1_pct": {
+                "type": "number"
+              },
+              "h24_pct": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "h1_pct",
+              "h24_pct"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "derivatives_underlyings",
+              "derivatives_tickers"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "usd",
+          "change_1h_pct",
+          "change_24h_pct",
+          "flag_1h",
+          "flag_24h",
+          "sharp",
+          "thresholds",
+          "source",
+          "note"
+        ]
+      },
+      "VolatilityContext": {
+        "type": "object",
+        "properties": {
+          "realized": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RealizedVolatility"
+            }
+          },
+          "typical_daily_move_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "Median absolute daily move over 365 days"
+          },
+          "move_24h": {
+            "$ref": "#/components/schemas/Move24h"
+          },
+          "daily_moves": {
+            "$ref": "#/components/schemas/MoveSummary"
+          },
+          "hourly_moves": {
+            "$ref": "#/components/schemas/MoveSummary"
+          },
+          "drawdown": {
+            "$ref": "#/components/schemas/DrawdownSummary"
+          },
+          "stats_updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "realized",
+          "typical_daily_move_pct",
+          "move_24h",
+          "daily_moves",
+          "hourly_moves",
+          "drawdown",
+          "stats_updated_at"
+        ]
+      },
+      "RealizedVolatility": {
+        "type": "object",
+        "properties": {
+          "window_days": {
+            "type": "number"
+          },
+          "n": {
+            "type": "number"
+          },
+          "daily_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "annualized_pct": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "window_days",
+          "n",
+          "daily_pct",
+          "annualized_pct"
+        ]
+      },
+      "Move24h": {
+        "type": "object",
+        "properties": {
+          "change_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "once_every_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "not_seen_in_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "z_score": {
+            "type": "number",
+            "nullable": true,
+            "description": "change_pct divided by the stdev of daily moves over 365 days"
+          },
+          "abnormal": {
+            "type": "boolean",
+            "description": "true when |z_score| >= 2"
+          },
+          "sentence": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "change_pct",
+          "once_every_days",
+          "not_seen_in_days",
+          "z_score",
+          "abnormal",
+          "sentence"
+        ]
+      },
+      "MoveSummary": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "hourly"
+            ]
+          },
+          "window_days": {
+            "type": "number"
+          },
+          "n": {
+            "type": "number"
+          },
+          "stdev_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "abs_percentiles": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "p50": {
+                "type": "number"
+              },
+              "p75": {
+                "type": "number"
+              },
+              "p90": {
+                "type": "number"
+              },
+              "p95": {
+                "type": "number"
+              },
+              "p99": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "p50",
+              "p75",
+              "p90",
+              "p95",
+              "p99"
+            ]
+          },
+          "largest_up_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "largest_down_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "frequency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveFrequencyRow"
+            },
+            "description": "For each move size: average days between moves at least that large. null = not seen in the window"
+          }
+        },
+        "required": [
+          "period",
+          "window_days",
+          "n",
+          "stdev_pct",
+          "abs_percentiles",
+          "largest_up_pct",
+          "largest_down_pct",
+          "frequency"
+        ]
+      },
+      "MoveFrequencyRow": {
+        "type": "object",
+        "properties": {
+          "move_pct": {
+            "type": "number"
+          },
+          "abs_once_every_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "down_once_every_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "up_once_every_days": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "move_pct",
+          "abs_once_every_days",
+          "down_once_every_days",
+          "up_once_every_days"
+        ]
+      },
+      "DrawdownSummary": {
+        "type": "object",
+        "properties": {
+          "window_days": {
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "type": "number"
+          },
+          "peak_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "trough_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "recovered_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "max_drawdown_recovery_days": {
+            "type": "number",
+            "nullable": true
+          },
+          "current_drawdown_pct": {
+            "type": "number"
+          },
+          "episode_threshold_pct": {
+            "type": "number"
+          },
+          "recovered_episode_count": {
+            "type": "number"
+          },
+          "typical_recovery_days": {
+            "type": "number",
+            "nullable": true,
+            "description": "Median days from peak back to peak for recovered drawdowns deeper than episode_threshold_pct"
+          }
+        },
+        "required": [
+          "window_days",
+          "max_drawdown_pct",
+          "peak_at",
+          "trough_at",
+          "recovered_at",
+          "max_drawdown_recovery_days",
+          "current_drawdown_pct",
+          "episode_threshold_pct",
+          "recovered_episode_count",
+          "typical_recovery_days"
+        ]
+      },
+      "PerpVenue": {
+        "type": "object",
+        "properties": {
+          "exchange_id": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "price_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "funding_rate_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "open_interest_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "volume_24h_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "basis": {
+            "type": "number",
+            "nullable": true
+          },
+          "spread_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "last_traded_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "exchange_id",
+          "exchange",
+          "symbol",
+          "price_usd",
+          "funding_rate_pct",
+          "open_interest_usd",
+          "volume_24h_usd",
+          "basis",
+          "spread_pct",
+          "last_traded_at"
+        ]
+      },
+      "MarketStatsRow": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          },
+          "volatility": {
+            "type": "number",
+            "nullable": true
+          },
+          "volatility_daily": {
+            "type": "number",
+            "nullable": true
+          },
+          "move_distribution": {
+            "nullable": true
+          },
+          "max_drawdown": {
+            "nullable": true
+          },
+          "funding_pctile": {
+            "nullable": true
+          },
+          "oi_flags": {
+            "nullable": true
+          },
+          "sample_count": {
+            "type": "number",
+            "nullable": true
+          },
+          "data_from": {
+            "type": "string",
+            "nullable": true
+          },
+          "data_to": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "window",
+          "volatility",
+          "volatility_daily",
+          "sample_count",
+          "data_from",
+          "data_to",
+          "updated_at"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Service health, data mode and CoinGecko plan capabilities",
+        "responses": {
+          "200": {
+            "description": "Health",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "Supported perp markets with price, funding, open interest and volatility summary",
+        "responses": {
+          "200": {
+            "description": "Markets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketList"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/{symbol}": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "One perp market: price, funding, open interest, venues and volatility context",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "SOL",
+              "description": "One of SOL, BTC, ETH"
+            },
+            "required": true,
+            "description": "One of SOL, BTC, ETH",
+            "name": "symbol",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Market detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown market",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/{symbol}/stats": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "Raw derived stats rows (market_stats) for every lookback window",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "SOL",
+              "description": "One of SOL, BTC, ETH"
+            },
+            "required": true,
+            "description": "One of SOL, BTC, ETH",
+            "name": "symbol",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stats rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stats": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MarketStatsRow"
+                      }
+                    }
+                  },
+                  "required": [
+                    "stats"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown market",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
