@@ -177,7 +177,11 @@ export class CoinGeckoClient {
     for (const cap of PAID_CAPABILITIES) this.capabilities.set(cap, paid);
     // Webhooks are not part of the hackathon plan; WebSocket is not probed until milestone 5.
     if (tier === 'fixture') this.capabilities.set('websocket', false);
-    // Stay under the plan limit with a 10% margin.
+    // Stay under the plan limit with a 10% margin. Fixtures are local files: no limit.
+    if (tier === 'fixture') {
+      this.limiter.setRequestsPerMinute(1_000_000);
+      return;
+    }
     const rpm = this.rpm ?? (tier === 'pro' ? 500 : 30);
     this.limiter.setRequestsPerMinute(Math.max(1, Math.floor(rpm * 0.9)));
   }

@@ -1,0 +1,51 @@
+/**
+ * jobs: scheduled work that feeds the agent. Milestone 1 has one job, the market snapshot,
+ * which records funding and open interest so sine can build the 30-day funding history
+ * CoinGecko does not provide. Trigger evaluation and event consumers arrive in milestone 2+.
+ */
+import type { MarketService } from '../market/service.js';
+
+export interface Job {
+  name: string;
+  intervalMs: number;
+  run(): Promise<void>;
+}
+
+export interface Scheduler {
+  stop(): void;
+}
+
+export function marketSnapshotJob(market: MarketService, intervalMs: number, log: (m: string) => void): Job {
+  return {
+    name: 'market-snapshot',
+    intervalMs,
+    async run() {
+      const n = await market.snapshotAll();
+      if (n) log(`jobs: recorded ${n} market snapshots`);
+    },
+  };
+}
+
+/** Runs each job now and then on its interval. A failing run is logged and does not stop the job. */
+export function startScheduler(jobs: Job[], log: (m: string) => void): Scheduler {
+  const timers: NodeJS.Timeout[] = [];
+  for (const job of jobs) {
+    let running = false;
+    const tick = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await job.run();
+      } catch (err) {
+        log(`jobs: ${job.name} failed: ${(err as Error).message}`);
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
+    const t = setInterval(tick, job.intervalMs);
+    t.unref();
+    timers.push(t);
+  }
+  return { stop: () => timers.forEach(clearInterval) };
+}

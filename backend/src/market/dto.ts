@@ -1,0 +1,222 @@
+/**
+ * Public shapes returned by the market module. The zod schemas double as the OpenAPI
+ * contract (see src/api), so field names here are the API's field names.
+ * Units: *_pct fields are percent (5 = 5%). *_usd fields are US dollars. Times are ISO 8601 UTC.
+ */
+import { z } from '@hono/zod-openapi';
+
+const nullableNumber = z.number().nullable();
+
+export const SourceSchema = z
+  .object({
+    provider: z.literal('CoinGecko'),
+    attribution: z.string().openapi({ example: 'Market data provided by CoinGecko' }),
+    attribution_url: z.string(),
+    mode: z.enum(['live', 'offline']).openapi({ description: 'offline = served from recorded fixtures' }),
+    generated_at: z.string(),
+  })
+  .openapi('DataSource');
+
+export const VenueSchema = z
+  .object({
+    exchange_id: z.string(),
+    exchange: z.string(),
+    symbol: z.string(),
+    price_usd: nullableNumber,
+    funding_rate_pct: nullableNumber,
+    open_interest_usd: nullableNumber,
+    volume_24h_usd: nullableNumber,
+    basis: nullableNumber,
+    spread_pct: nullableNumber,
+    last_traded_at: z.string().nullable(),
+  })
+  .openapi('PerpVenue');
+
+export const FundingPercentileSchema = z
+  .object({
+    value: nullableNumber.openapi({ description: 'Percentile (0-100) of current funding within its own recorded history; null when history is too short' }),
+    lookback_days: z.number(),
+    samples: z.number(),
+    coverage_days: z.number().openapi({ description: 'Days of history actually recorded (target 30)' }),
+    full_window: z.boolean(),
+    note: z.string(),
+  })
+  .openapi('FundingPercentile');
+
+export const FundingSchema = z
+  .object({
+    rate_pct: nullableNumber.openapi({
+      description:
+        'Open-interest-weighted funding rate across venues, percent per funding interval as reported by CoinGecko (not normalized across venues)',
+    }),
+    source: z.enum(['derivatives_underlyings', 'derivatives_tickers']),
+    interval_note: z.string(),
+    cross_venue: z.object({
+      venues: z.number(),
+      min_pct: nullableNumber,
+      median_pct: nullableNumber,
+      max_pct: nullableNumber,
+    }),
+    percentile_30d: FundingPercentileSchema,
+  })
+  .openapi('Funding');
+
+export const OpenInterestSchema = z
+  .object({
+    usd: nullableNumber,
+    change_1h_pct: nullableNumber,
+    change_24h_pct: nullableNumber,
+    flag_1h: z.enum(['sharp_rise', 'sharp_drop', 'normal']).nullable(),
+    flag_24h: z.enum(['sharp_rise', 'sharp_drop', 'normal']).nullable(),
+    sharp: z.boolean(),
+    thresholds: z.object({ h1_pct: z.number(), h24_pct: z.number() }),
+    source: z.enum(['derivatives_underlyings', 'derivatives_tickers']),
+    note: z.string().nullable(),
+  })
+  .openapi('OpenInterest');
+
+export const RealizedVolSchema = z
+  .object({
+    window_days: z.number(),
+    n: z.number(),
+    daily_pct: nullableNumber,
+    annualized_pct: nullableNumber,
+  })
+  .openapi('RealizedVolatility');
+
+export const FrequencyRowSchema = z
+  .object({
+    move_pct: z.number(),
+    abs_once_every_days: nullableNumber,
+    down_once_every_days: nullableNumber,
+    up_once_every_days: nullableNumber,
+  })
+  .openapi('MoveFrequencyRow');
+
+export const MoveSummarySchema = z
+  .object({
+    period: z.enum(['daily', 'hourly']),
+    window_days: z.number(),
+    n: z.number(),
+    stdev_pct: nullableNumber,
+    abs_percentiles: z
+      .object({ p50: z.number(), p75: z.number(), p90: z.number(), p95: z.number(), p99: z.number() })
+      .nullable(),
+    largest_up_pct: nullableNumber,
+    largest_down_pct: nullableNumber,
+    frequency: z.array(FrequencyRowSchema).openapi({
+      description: 'For each move size: average days between moves at least that large. null = not seen in the window',
+    }),
+  })
+  .openapi('MoveSummary');
+
+export const Move24hSchema = z
+  .object({
+    change_pct: nullableNumber,
+    once_every_days: nullableNumber,
+    not_seen_in_days: nullableNumber,
+    z_score: nullableNumber.openapi({ description: 'change_pct divided by the stdev of daily moves over 365 days' }),
+    abnormal: z.boolean().openapi({ description: 'true when |z_score| >= 2' }),
+    sentence: z.string().nullable(),
+  })
+  .openapi('Move24h');
+
+export const DrawdownSummarySchema = z
+  .object({
+    window_days: z.number(),
+    max_drawdown_pct: z.number(),
+    peak_at: z.string().nullable(),
+    trough_at: z.string().nullable(),
+    recovered_at: z.string().nullable(),
+    max_drawdown_recovery_days: nullableNumber,
+    current_drawdown_pct: z.number(),
+    episode_threshold_pct: z.number(),
+    recovered_episode_count: z.number(),
+    typical_recovery_days: nullableNumber.openapi({
+      description: 'Median days from peak back to peak for recovered drawdowns deeper than episode_threshold_pct',
+    }),
+  })
+  .openapi('DrawdownSummary');
+
+export const VolatilityContextSchema = z
+  .object({
+    realized: z.array(RealizedVolSchema),
+    typical_daily_move_pct: nullableNumber.openapi({ description: 'Median absolute daily move over 365 days' }),
+    move_24h: Move24hSchema,
+    daily_moves: MoveSummarySchema,
+    hourly_moves: MoveSummarySchema,
+    drawdown: DrawdownSummarySchema,
+    stats_updated_at: z.string(),
+  })
+  .openapi('VolatilityContext');
+
+export const MarketDetailSchema = z
+  .object({
+    symbol: z.string().openapi({ example: 'SOL' }),
+    name: z.string(),
+    coingecko_id: z.string(),
+    price: z.object({
+      usd: nullableNumber,
+      change_24h_pct: nullableNumber,
+      volume_24h_usd: nullableNumber,
+      updated_at: z.string().nullable(),
+    }),
+    funding: FundingSchema.nullable(),
+    open_interest: OpenInterestSchema.nullable(),
+    volatility: VolatilityContextSchema,
+    venues: z.array(VenueSchema).openapi({ description: 'Largest perp venues by open interest' }),
+    warnings: z.array(z.string()),
+    source: SourceSchema,
+  })
+  .openapi('MarketDetail');
+
+export const MarketSummarySchema = z
+  .object({
+    symbol: z.string(),
+    name: z.string(),
+    coingecko_id: z.string(),
+    price_usd: nullableNumber,
+    change_24h_pct: nullableNumber,
+    funding_rate_pct: nullableNumber,
+    open_interest_usd: nullableNumber,
+    open_interest_change_24h_pct: nullableNumber,
+    open_interest_sharp: z.boolean(),
+    volatility_30d_annualized_pct: nullableNumber,
+    typical_daily_move_pct: nullableNumber,
+    move_24h_once_every_days: nullableNumber,
+    move_24h_abnormal: z.boolean(),
+  })
+  .openapi('MarketSummary');
+
+export const MarketListSchema = z
+  .object({ markets: z.array(MarketSummarySchema), source: SourceSchema })
+  .openapi('MarketList');
+
+export const MarketStatsRowSchema = z
+  .object({
+    asset: z.string(),
+    window: z.string(),
+    volatility: nullableNumber,
+    volatility_daily: nullableNumber,
+    move_distribution: z.any(),
+    max_drawdown: z.any(),
+    funding_pctile: z.any(),
+    oi_flags: z.any(),
+    sample_count: nullableNumber,
+    data_from: z.string().nullable(),
+    data_to: z.string().nullable(),
+    updated_at: z.string(),
+  })
+  .openapi('MarketStatsRow');
+
+export type Source = z.infer<typeof SourceSchema>;
+export type Venue = z.infer<typeof VenueSchema>;
+export type Funding = z.infer<typeof FundingSchema>;
+export type FundingPercentile = z.infer<typeof FundingPercentileSchema>;
+export type OpenInterest = z.infer<typeof OpenInterestSchema>;
+export type MoveSummary = z.infer<typeof MoveSummarySchema>;
+export type VolatilityContext = z.infer<typeof VolatilityContextSchema>;
+export type MarketDetail = z.infer<typeof MarketDetailSchema>;
+export type MarketSummary = z.infer<typeof MarketSummarySchema>;
+export type MarketList = z.infer<typeof MarketListSchema>;
+export type MarketStatsRow = z.infer<typeof MarketStatsRowSchema>;

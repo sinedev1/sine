@@ -1,0 +1,177 @@
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { swaggerUI } from '@hono/swagger-ui';
+import { HTTPException } from 'hono/http-exception';
+import type { Db } from '../db/index.js';
+import { ASSETS } from '../market/assets.js';
+import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
+import { FixtureMissingError } from '../market/coingecko/transport.js';
+import { MarketDetailSchema, MarketListSchema, MarketStatsRowSchema } from '../market/dto.js';
+import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } from '../market/service.js';
+
+export const API_VERSION = '0.1.0';
+
+export interface AppDeps {
+  db: Db;
+  coingecko: CoinGeckoClient;
+  market: MarketService;
+  startedAt?: number;
+}
+
+const ErrorSchema = z
+  .object({ error: z.object({ code: z.string(), message: z.string() }) })
+  .openapi('Error');
+
+const SymbolParam = z.object({
+  symbol: z
+    .string()
+    .min(1)
+    .openapi({ param: { name: 'symbol', in: 'path' }, example: 'SOL', description: `One of ${ASSETS.map((a) => a.symbol).join(', ')}` }),
+});
+
+const HealthSchema = z
+  .object({
+    status: z.enum(['ok', 'degraded']),
+    version: z.string(),
+    uptime_s: z.number(),
+    mode: z.enum(['live', 'offline']),
+    database: z.object({ kind: z.enum(['pglite', 'postgres']), ok: z.boolean() }),
+    coingecko: z.object({
+      tier: z.string(),
+      plan: z.string().nullable(),
+      rate_limit_per_minute: z.number().nullable(),
+      capabilities: z.record(z.string(), z.boolean()),
+      requests: z.object({ upstream: z.number(), cache_hits: z.number(), errors: z.number() }),
+    }),
+    attribution: z.object({ text: z.string(), url: z.string() }),
+  })
+  .openapi('Health');
+
+const errorResponses = {
+  404: { description: 'Unknown market', content: { 'application/json': { schema: ErrorSchema } } },
+  502: { description: 'Market data provider unavailable', content: { 'application/json': { schema: ErrorSchema } } },
+} as const;
+
+const healthRoute = createRoute({
+  method: 'get',
+  path: '/health',
+  tags: ['System'],
+  summary: 'Service health, data mode and CoinGecko plan capabilities',
+  responses: { 200: { description: 'Health', content: { 'application/json': { schema: HealthSchema } } } },
+});
+
+const listMarketsRoute = createRoute({
+  method: 'get',
+  path: '/markets',
+  tags: ['Markets'],
+  summary: 'Supported perp markets with price, funding, open interest and volatility summary',
+  responses: {
+    200: { description: 'Markets', content: { 'application/json': { schema: MarketListSchema } } },
+    502: errorResponses[502],
+  },
+});
+
+const getMarketRoute = createRoute({
+  method: 'get',
+  path: '/markets/{symbol}',
+  tags: ['Markets'],
+  summary: 'One perp market: price, funding, open interest, venues and volatility context',
+  request: { params: SymbolParam },
+  responses: {
+    200: { description: 'Market detail', content: { 'application/json': { schema: MarketDetailSchema } } },
+    ...errorResponses,
+  },
+});
+
+const getMarketStatsRoute = createRoute({
+  method: 'get',
+  path: '/markets/{symbol}/stats',
+  tags: ['Markets'],
+  summary: 'Raw derived stats rows (market_stats) for every lookback window',
+  request: { params: SymbolParam },
+  responses: {
+    200: {
+      description: 'Stats rows',
+      content: { 'application/json': { schema: z.object({ stats: z.array(MarketStatsRowSchema) }) } },
+    },
+    ...errorResponses,
+  },
+});
+
+export function createApp(deps: AppDeps) {
+  const startedAt = deps.startedAt ?? Date.now();
+  const app = new OpenAPIHono({
+    defaultHook: (result, c) => {
+      if (!result.success) {
+        return c.json({ error: { code: 'invalid_request', message: result.error.message } }, 400);
+      }
+    },
+  });
+
+  app.onError((err, c) => {
+    if (err instanceof UnknownMarketError) {
+      return c.json({ error: { code: 'unknown_market', message: err.message } }, 404);
+    }
+    if (err instanceof CoinGeckoError || err instanceof FixtureMissingError || err instanceof CapabilityUnavailableError) {
+      return c.json({ error: { code: 'upstream_unavailable', message: err.message } }, 502);
+    }
+    if (err instanceof HTTPException) return err.getResponse();
+    console.error(err);
+    return c.json({ error: { code: 'internal_error', message: 'Internal error' } }, 500);
+  });
+
+  app.openapi(healthRoute, async (c) => {
+    const dbOk = await deps.db
+      .query('select 1')
+      .then(() => true)
+      .catch(() => false);
+    const s = deps.coingecko.status();
+    return c.json(
+      {
+        status: dbOk ? ('ok' as const) : ('degraded' as const),
+        version: API_VERSION,
+        uptime_s: Math.round((Date.now() - startedAt) / 1000),
+        mode: s.mode === 'live' ? ('live' as const) : ('offline' as const),
+        database: { kind: deps.db.kind, ok: dbOk },
+        coingecko: {
+          tier: s.tier,
+          plan: s.plan,
+          rate_limit_per_minute: s.rateLimitPerMinute,
+          capabilities: s.capabilities,
+          requests: { upstream: s.requests.upstream, cache_hits: s.requests.cacheHits, errors: s.requests.errors },
+        },
+        attribution: { text: ATTRIBUTION, url: ATTRIBUTION_URL },
+      },
+      200,
+    );
+  });
+
+  app.openapi(listMarketsRoute, async (c) => c.json(await deps.market.listMarkets(), 200));
+
+  app.openapi(getMarketRoute, async (c) => {
+    const { symbol } = c.req.valid('param');
+    return c.json(await deps.market.getMarket(symbol), 200);
+  });
+
+  app.openapi(getMarketStatsRoute, async (c) => {
+    const { symbol } = c.req.valid('param');
+    return c.json({ stats: await deps.market.getStatsRows(symbol) }, 200);
+  });
+
+  const openApiConfig = {
+    openapi: '3.0.0',
+    info: {
+      title: 'sine API',
+      version: API_VERSION,
+      description:
+        'Backend for sine, a Solana perp trading app built on trading psychology. The user makes every trade; the agent only informs. Market data provided by CoinGecko.',
+    },
+  };
+  app.doc('/openapi.json', openApiConfig);
+  app.doc('/docs/openapi.json', openApiConfig);
+  app.get('/docs', swaggerUI({ url: '/openapi.json' }));
+  app.get('/', (c) => c.redirect('/docs'));
+
+  return app;
+}
+
+export type App = ReturnType<typeof createApp>;
