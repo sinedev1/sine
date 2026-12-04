@@ -127,6 +127,8 @@ export const CandleChart = memo(function CandleChart({
 
   const guides = [0.2, 0.5, 0.8].map((f) => min + (max - min) * (1 - f));
   const yNow = y(now);
+  /** entry sits on top of the price line: keep its label, drop its own line */
+  const entryNear = entryIn && Math.abs(y(entry!) - yNow) < 10;
   const nowLabel = priceText(symbol, now);
   const pillW = Math.max(54, nowLabel.length * 7.4 + 14);
 
@@ -149,7 +151,7 @@ export const CandleChart = memo(function CandleChart({
           </G>
         ))}
 
-        {entryIn && <Line x1={0} x2={x1} y1={y(entry!)} y2={y(entry!)} stroke={C.ink} strokeWidth={1} strokeDasharray="4 4" />}
+        {entryIn && !entryNear && <Line x1={0} x2={x1} y1={y(entry!)} y2={y(entry!)} stroke={C.ink} strokeWidth={1} strokeDasharray="4 4" />}
         {liqIn && <Line x1={0} x2={x1} y1={y(liq!)} y2={y(liq!)} stroke={C.trough} strokeWidth={1.5} strokeDasharray="2 5" strokeLinecap="round" />}
 
         {candles.map((c, i) => {
@@ -176,7 +178,7 @@ export const CandleChart = memo(function CandleChart({
           {nowLabel}
         </SvgText>
 
-        {entryIn && <Halo x={4} y={y(entry!) - 6} label={`${s("extra.entryLine")} ${priceText(symbol, entry!)}`} fill={C.ink} />}
+        {entryIn && <Halo x={4} y={(entryNear ? Math.min(y(entry!), yNow) : y(entry!)) - 6} label={`${s("extra.entryLine")} ${priceText(symbol, entry!)}`} fill={C.ink} />}
         {liqIn && <Halo x={4} y={y(liq!) - 6} label={`${s("ticket.liquidation")} ${priceText(symbol, liq!)}`} fill={C.trough} />}
       </Svg>
     </View>

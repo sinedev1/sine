@@ -158,7 +158,7 @@ describe('agent chat with a model (scripted, no network)', () => {
     expect(r1.body.reply).toMatchObject({ generator: 'llm', text: llm.text });
     expect(r1.body.reply.evidence).toBeUndefined();
     const req = llm.calls[0]!;
-    expect(req).toMatchObject({ purpose: 'chat', tier: 'fast', maxTokens: 350, fixtureKey: 'chat' });
+    expect(req).toMatchObject({ purpose: 'chat', tier: 'fast', maxTokens: 900, fixtureKey: 'chat' });
     expect(req.tools!.map((t) => t.name)).toEqual(expect.arrayContaining(['list_positions', 'get_recent_alerts', 'get_price']));
     expect(req.system).toMatch(/never advice/);
     expect(req.user).toContain('<<<TRADER_MESSAGE\nHow is my SOL long doing?\nTRADER_MESSAGE>>>');

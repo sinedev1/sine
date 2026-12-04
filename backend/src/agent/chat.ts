@@ -25,7 +25,7 @@ export const CHAT_SYSTEM = `You are sine's market agent, answering the trader in
 
 Rules:
 - One to three short sentences, about 320 characters at most. Plain text only: no markdown, no lists, no emoji, no greeting.
-- Plain trading words: "long" and "short", "plan" (not thesis), "a line you set" (not invalidation condition), "liquidation price", "funding", "leverage".
+- Plain trading words: "long" and "short", "plan" (not thesis), "a line you set" (not invalidation condition), "liquidation price", "funding", "leverage". Say "price", never "mark" or "mark price". Write dollar prices with a $ sign.
 - Ground every answer in the facts given and your tool results (their positions, their plan in their own words, recent alerts, live prices). Every number must come from those; never use outside knowledge of prices, events or news. If the facts do not cover the question, say so briefly.
 - Information only, never advice: do not tell the trader to buy, sell, close, hold, add, reduce or wait; never write "should", "consider", "recommend" or "suggest"; make no prediction about where price goes next and no promise about returns.
 - If they ask what to do, say plainly that you do not make that call, then give the relevant facts from their own plan (a few of their words in double quotes, the nearest line they set and how far it is).
@@ -97,7 +97,7 @@ export class ChatService {
   ) {
     this.log = opts.logger ?? (() => {});
     this.cap = opts.llmRepliesPerUserPerDay ?? 60;
-    this.timeoutMs = opts.timeoutMs ?? 10_000;
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
   }
 
   /** The latest `limit` messages, oldest first. */
@@ -179,7 +179,7 @@ export class ChatService {
         user: chatPrompt({ question: text, turns, session, focus, hidePnl, now }),
         tools: CHAT_TOOL_DEFS,
         runTool: (name, input) => session.run(name, input),
-        maxTokens: 350,
+        maxTokens: 900, // covers tool calls and any thinking; the reply itself is trimmed below
         timeoutMs: this.timeoutMs,
         fixtureKey: 'chat',
         userId,

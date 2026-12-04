@@ -5,8 +5,8 @@
  * and rides up with the keyboard. If the chat endpoint is not there yet the
  * thread shows the notes only, with the composer switched off.
  */
-import { useMemo, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, View } from "react-native";
+import { useMemo, useRef, useState, type ComponentRef } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
@@ -49,10 +49,33 @@ export default function AgentTab() {
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
+  // A plain list that follows the newest message while the reader is at the end
+  // (lists that measure rows lazily clipped the newest one on iOS).
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const dragging = useRef(false);
+  const atEnd = useRef(true);
+  const settled = useRef(false);
+  // only the reader's own scrolling moves them off the end, never content arriving
+  const where = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!dragging.current) return;
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    atEnd.current = contentSize.height - (contentOffset.y + layoutMeasurement.height) < 120;
+  };
+  const stick = () => {
+    if (!atEnd.current) return;
+    list.current?.scrollToEnd({ animated: settled.current });
+    setTimeout(() => (settled.current = true), 400);
+  };
+
+  const sendNow = (q: string) => {
+    atEnd.current = true;
+    chat.send(q);
+  };
+
   const chatMsgs = chat.phase === "ready" ? chat.messages : [];
   const hasChat = chatMsgs.length > 0;
 
-  // oldest first, then reversed for the inverted list (index 0 sits at the bottom)
+  // oldest first; the list keeps itself pinned to the newest message (see stick below)
   const items = useMemo<Item[]>(() => {
     const alerts = (feed.data?.messages ?? [])
       .filter((m) => !m.dismissed_at && !gone.has(m.id))
@@ -64,7 +87,7 @@ export default function AgentTab() {
     if (chat.typing) all.push({ kind: "typing", key: "typing" });
     if (chat.phase === "error") all.push({ kind: "loadError", key: "loadError", retry: chat.reload });
     else if (chat.phase === "unavailable" && !feed.data && feed.error) all.push({ kind: "loadError", key: "loadError", retry: feed.refresh });
-    return all.reverse();
+    return all;
   }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat]);
 
   const dismiss = (id: string) => {
@@ -117,7 +140,7 @@ export default function AgentTab() {
         : feed.data && !feed.data.agent_enabled
           ? s("feed.agentOff")
           : null;
-  const chips = chat.phase !== "ready" || chat.typing || chat.limited ? [] : hasChat ? chat.suggestions : STARTERS();
+  const chips = chat.phase !== "ready" || chat.typing || chat.limited ? [] : hasChat && chat.suggestions.length > 0 ? chat.suggestions : STARTERS();
 
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }} testID="agent-chat">
@@ -155,24 +178,33 @@ export default function AgentTab() {
         <Loading line={s("chat.loading")} />
       ) : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <FlatList
+          <ScrollView
             testID="chat-thread"
-            inverted
-            data={items}
-            keyExtractor={(i) => i.key}
-            renderItem={render}
+            ref={list}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-            contentContainerStyle={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], flexGrow: 1 }}
+            onScrollBeginDrag={() => (dragging.current = true)}
+            onScrollEndDrag={where}
+            onMomentumScrollEnd={(e) => {
+              where(e);
+              dragging.current = false;
+            }}
+            onContentSizeChange={stick}
+            onLayout={stick}
+            contentContainerStyle={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], flexGrow: 1, justifyContent: "flex-end" }}
             style={{ flex: 1 }}
-          />
+          >
+            {items.map((item) => (
+              <View key={item.key}>{render({ item })}</View>
+            ))}
+          </ScrollView>
           <Composer
-            onSend={chat.send}
+            onSend={sendNow}
             disabled={chat.phase !== "ready" || chat.limited}
             busy={chat.typing}
             note={note}
             chips={chips}
-            onChip={chat.send}
+            onChip={sendNow}
           />
         </KeyboardAvoidingView>
       )}

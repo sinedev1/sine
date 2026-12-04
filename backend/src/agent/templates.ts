@@ -135,7 +135,13 @@ export function alertTemplate(ctx: AlertContext): string {
         `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry${s.thesis?.target ? `; your target was ${fmtPrice(s.thesis.target)}` : ''}.`,
       ]);
     case 'overtrading':
-      return `${s.trades_in_window} trades in the last ${s.window_hours} hours. Your usual is ${Number(s.baseline_trades_per_day ?? 0).toFixed(1)} a day.`;
+    {
+      const usual = Number(s.baseline_trades_per_day ?? 0);
+      const base = `${s.trades_in_window} trades in the last ${s.window_hours} hours.`;
+      // a new account has no usual yet: "0.0 a day" reads like a fault
+      if (usual < 0.5) return `${base} That is more than you usually make.`;
+      return `${base} Your usual is about ${usual < 10 ? usual.toFixed(1).replace(/\.0$/, '') : Math.round(usual)} a day.`;
+    }
     case 'liquidated': {
       const p = s.position ?? {};
       return `Your ${p.market ?? ''} ${p.side ?? 'position'} reached its closing line at ${fmtPrice(s.liquidation_price)} and closed on its own. The margin on it is gone.`;

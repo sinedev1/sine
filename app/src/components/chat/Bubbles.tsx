@@ -160,7 +160,7 @@ export function AlertBubble({ m, onOpen, onDismiss }: { m: AgentMessage; onOpen?
           </View>
           {onDismiss && <IconButton icon="close" iconSize={14} size={28} color={C.inkSoft} hoverFill={C.stone} label={s("chat.alertDismiss")} onPress={onDismiss} />}
         </View>
-        <T step="small" tone={C.inkSoft} figures style={{ paddingRight: onDismiss ? space[3] : 0 }}>
+        <T step="small" tone={C.inkSoft} figures numberOfLines={3} style={{ paddingRight: onDismiss ? space[3] : 0 }}>
           {m.body}
         </T>
         <T step="label" weight="regular" tone={C.inkSoft} figures numberOfLines={1}>

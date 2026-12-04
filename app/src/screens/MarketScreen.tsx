@@ -335,8 +335,8 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             </>
           ) : (
             <>
-              <Button big tone="crest" icon="long" label={s("ticket.sideLong")} style={{ flex: 1, minWidth: 0 }} onPress={() => order("crest")} />
-              <Button big tone="trough" icon="short" label={s("ticket.sideShort")} style={{ flex: 1, minWidth: 0 }} onPress={() => order("trough")} />
+              <Button big tone="crest" icon="long" label={s("ticket.sideLong")} style={{ flex: 1, flexBasis: 0, minWidth: 0 }} onPress={() => order("crest")} />
+              <Button big tone="trough" icon="short" label={s("ticket.sideShort")} style={{ flex: 1, flexBasis: 0, minWidth: 0 }} onPress={() => order("trough")} />
             </>
           )}
         </View>
