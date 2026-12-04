@@ -36,7 +36,10 @@ export function SideToggle({ side, onChange, firstView }: { side: Side; onChange
       {(["crest", "trough"] as const).map((x) => {
         const on = side === x;
         const tone = x === "crest" ? C.crest : C.trough;
-        const label = x === "crest" ? (firstView ? s("app.sideLongFirst") : s("ticket.sideLong")) : firstView ? s("app.sideShortFirst") : s("ticket.sideShort");
+        const word = x === "crest" ? s("ticket.sideLong") : s("ticket.sideShort");
+        // first view pairs the sine word with the usual one: "Crest (long)"
+        const usual = x === "crest" ? "long" : "short";
+        const label = firstView ? s(x === "crest" ? "app.sideLongFirst" : "app.sideShortFirst") : word;
         return (
           <Pressable
             key={x}
@@ -69,8 +72,13 @@ export function SideToggle({ side, onChange, firstView }: { side: Side; onChange
               return (
                 <>
                   <Icon name={x} size={22} color={fg} />
-                  <T step="bodyL" weight="medium" tone={fg} numberOfLines={1}>
-                    {label}
+                  <T step="bodyL" weight="medium" tone={fg} numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {word}
+                    {firstView && (
+                      <T step="small" weight="medium" tone={fg}>
+                        {` (${usual})`}
+                      </T>
+                    )}
                   </T>
                 </>
               );
@@ -168,7 +176,7 @@ export function FactsGrid({ facts }: { facts: { label: string; value: string; ti
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-                <T step="small" tone={C.inkSoft} numberOfLines={1} style={{ flexShrink: 1 }}>
+                <T step="small" tone={C.inkSoft} style={{ flexShrink: 1 }}>
                   {f.label}
                 </T>
                 {f.tip && <Tip label={f.tip.label} text={f.tip.text} />}

@@ -26,20 +26,34 @@ const shot = async (name) => {
 };
 const scrollTo = (y) =>
   page.evaluate((y) => {
-    const el = document.querySelector('[data-testid="trade-scroll"]');
-    el?.scrollTo(0, y);
+    const el = [...document.querySelectorAll('[data-testid="trade-scroll"]')].find((d) => d.scrollHeight > d.clientHeight + 10);
+    if (el) el.scrollTop = y;
   }, y);
-const clickText = (text) =>
-  page.evaluate((text) => {
-    const el = [...document.querySelectorAll("[role=button],[role=radio],[role=tab],button,a")].find((e) => e.textContent?.trim() === text || e.getAttribute("aria-label") === text);
+const scrollToText = (text, offset) =>
+  page.evaluate(
+    (text, offset) => {
+      const t = [...document.querySelectorAll("div")].find((e) => e.childElementCount === 0 && e.textContent === text);
+      if (!t) return false;
+      const box = [...document.querySelectorAll('[data-testid="trade-scroll"]')].find((d) => d.scrollHeight > d.clientHeight + 10);
+      if (!box) return false;
+      box.scrollTop += t.getBoundingClientRect().top - box.getBoundingClientRect().top - offset;
+      return true;
+    },
+    text,
+    offset,
+  );
+const clickText = (text, last = false) =>
+  page.evaluate((text, last) => {
+    const all = [...document.querySelectorAll("[role=button],[role=radio],[role=tab],button,a")].filter((e) => e.textContent?.trim() === text || e.getAttribute("aria-label") === text);
+    const el = last ? all[all.length - 1] : all[0];
     el?.click();
     return !!el;
-  }, text);
+  }, text, last);
 
 await page.goto(`${url}/trade/SOL`, { waitUntil: "networkidle0" });
 await page.waitForFunction(() => document.body.innerText.includes("SOL wave"), { timeout: 30000 });
 await shot("01-trade-top");
-await scrollTo(700);
+await scrollToText("Ride the SOL wave", 16);
 await shot("02-ticket-empty");
 // type a margin
 await page.evaluate(() => {
@@ -47,16 +61,15 @@ await page.evaluate(() => {
   el?.focus();
 });
 await page.keyboard.type("1000");
-await scrollTo(760);
 await shot("03-ticket-filled");
 await clickText("Trough (short)") || (await clickText("Trough"));
 await shot("04-ticket-trough");
 await clickText("Ride the trough");
 await shot("05-confirm");
-await clickText("Ride the trough");
+await clickText("Ride the trough", true);
 await new Promise((r) => setTimeout(r, 400));
 await shot("06-toast");
-await scrollTo(1500);
+await scrollToText("Your positions", 16);
 await shot("07-positions");
 await clickText("History, 1");
 await shot("08-history");
@@ -64,11 +77,18 @@ await scrollTo(0);
 await clickText("Open menu");
 await shot("09-menu");
 await clickText("Close menu");
+for (let i = 0; i < 3; i++) await clickText("Dismiss");
 await clickText("About funding");
 await shot("10-tooltip");
 await page.goto(`${url}/trade/BTC`, { waitUntil: "networkidle0" });
 await page.waitForFunction(() => document.body.innerText.includes("BTC wave"), { timeout: 30000 });
 await clickText("1 day");
 await shot("11-btc-1day");
+// offline: refuse every API call and show the calm error state
+await page.setRequestInterception(true);
+page.on("request", (r) => (/:\d+\/(markets|health)/.test(r.url()) && !r.url().startsWith(url) ? r.abort() : r.continue()));
+await page.goto(`${url}/trade/SOL`, { waitUntil: "networkidle0" });
+await page.waitForFunction(() => document.body.innerText.includes("out of reach"), { timeout: 30000 }).catch(() => {});
+await shot("12-offline");
 console.log(logs.filter((l) => !l.startsWith("log:") && !l.startsWith("debug:")).join("\n"));
 await browser.close();

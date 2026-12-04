@@ -239,7 +239,7 @@ export function ConfirmDialog(p: {
   return (
     <Modal visible={p.visible} transparent animationType="none" onRequestClose={p.onCancel} statusBarTranslucent>
       <View style={{ flex: 1, justifyContent: "center", padding: space[4] }}>
-        <Animated.View style={{ position: "absolute", inset: 0, backgroundColor: C.scrim, opacity: scrim } as unknown as ViewStyle}>
+        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrim }}>
           <Pressable style={{ flex: 1 }} onPress={p.onCancel} accessibilityLabel={s("btn.cancel")} accessible={false} />
         </Animated.View>
         <Animated.View
