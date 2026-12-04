@@ -19,14 +19,17 @@ import { TIMEFRAMES, timeframeById, type SeriesPoint, type TimeframeId } from ".
 import type { Side } from "../lib/trading";
 import { Badge, Pill, T } from "./primitives";
 import { Tip } from "./overlays";
+import { HiddenValue } from "./controls";
 
 export type StagePosition = {
   side: Side;
   amplitude: number;
   entry: number;
-  liquidation: number;
+  liquidation: number | null;
   openedAt: number;
-  pnl: number;
+  pnl: number | null;
+  /** hide numbers: show the calm hidden state instead of the result */
+  pnlHidden?: boolean;
   sample?: boolean;
 };
 
@@ -43,6 +46,8 @@ export type PriceStageProps = {
   series: SeriesPoint[];
   /** true while the line is the placeholder */
   illustrative: boolean;
+  /** a plain note about the line (e.g. the history is coarser than asked for) */
+  seriesNote?: string | null;
   now: number;
   position?: StagePosition | null;
 };
@@ -108,7 +113,7 @@ function Chart({
     hi = Math.max(hi, pos.entry);
   }
   const span0 = hi - lo || hi * 0.001;
-  const liq = pos ? pos.liquidation : null;
+  const liq = pos?.liquidation ?? null;
   const liqInside = liq !== null && liq > lo - span0 * 0.9 && liq < hi + span0 * 0.9;
   if (liq !== null && liqInside) {
     lo = Math.min(lo, liq);
@@ -201,7 +206,7 @@ export function PriceStage(p: PriceStageProps) {
   // the big price: clamp(3.25rem, 16vw, 4.5rem) on a phone
   const bigSize = Math.max(52, Math.min(72, winW * 0.16));
   const pos = p.position ?? null;
-  const posUp = pos ? pos.pnl >= 0 : true;
+  const posUp = pos?.pnl != null ? pos.pnl >= 0 : true;
   const rate = p.fundingRatePct;
   const pullValue =
     rate === null
@@ -267,16 +272,20 @@ export function PriceStage(p: PriceStageProps) {
               </T>
               {pos.sample && <Badge label={s("app.sampleBadge")} />}
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-              <Icon name={posUp ? "arrow-up" : "arrow-down"} size={28} color={posUp ? C.crest : C.trough} />
-              <T
-                figures
-                numberOfLines={1}
-                style={[typeText("headline", { size: 28 }), { color: posUp ? C.crest : C.trough, lineHeight: 30 }]}
-              >
-                {pnlText(pos.pnl)}
-              </T>
-            </View>
+            {pos.pnlHidden ? (
+              <HiddenValue step="subtitle" />
+            ) : pos.pnl !== null ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                <Icon name={posUp ? "arrow-up" : "arrow-down"} size={28} color={posUp ? C.crest : C.trough} />
+                <T
+                  figures
+                  numberOfLines={1}
+                  style={[typeText("headline", { size: 28 }), { color: posUp ? C.crest : C.trough, lineHeight: 30 }]}
+                >
+                  {pnlText(pos.pnl)}
+                </T>
+              </View>
+            ) : null}
           </View>
         )}
       </View>
@@ -323,9 +332,9 @@ export function PriceStage(p: PriceStageProps) {
             aria={aria}
           />
         )}
-        {p.illustrative && (
+        {(p.illustrative || p.seriesNote) && (
           <T step="small" tone={C.inkSoft} style={{ marginTop: space[2] }}>
-            {s("app.illustrativeLine")}
+            {p.illustrative ? s("app.illustrativeLine") : p.seriesNote}
           </T>
         )}
       </View>

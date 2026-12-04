@@ -4,7 +4,7 @@
  * With reduced motion they appear without moving.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Modal, Platform, Pressable, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../brand/Icon";
 import { t as s } from "../strings";
@@ -219,6 +219,14 @@ export function ConfirmDialog(p: {
   tone?: ConfirmTone;
   icon?: IconName;
   confirmLabel?: string;
+  /** extra content between the body and the actions (figures, a check-in card) */
+  children?: ReactNode;
+  /** the confirm button cannot be used yet (e.g. waiting for the exact figures) */
+  confirmDisabled?: boolean;
+  /** a step is running: the confirm button shows this label and does nothing */
+  busyLabel?: string | null;
+  /** a plain sentence under the body when something went wrong */
+  error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -244,12 +252,14 @@ export function ConfirmDialog(p: {
         </Animated.View>
         <Animated.View
           accessibilityViewIsModal
+          testID="confirm-dialog"
           accessibilityRole={Platform.OS === "web" ? undefined : "alert"}
           {...(Platform.OS === "web" ? { role: "dialog", "aria-modal": true, "aria-label": p.title } : {})}
           style={[
             {
               width: "100%",
               maxWidth: 520,
+              maxHeight: "100%",
               alignSelf: "center",
               paddingTop: space[7],
               paddingHorizontal: space[6],
@@ -262,6 +272,7 @@ export function ConfirmDialog(p: {
             panel,
           ]}
         >
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
           {p.icon && (
             <View
               style={{
@@ -284,16 +295,93 @@ export function ConfirmDialog(p: {
             {p.body}
           </T>
           {p.note && (
-            <T step="small" weight="medium" style={{ marginBottom: space[6] }}>
+            <T step="small" weight="medium" style={{ marginBottom: p.children ? space[4] : space[6] }}>
               {p.note}
             </T>
           )}
+          {p.children && <View style={{ marginBottom: space[6], gap: space[4] }}>{p.children}</View>}
+          </ScrollView>
+          {p.error ? (
+            <T step="small" weight="medium" tone={C.trough} style={{ marginBottom: space[4] }} accessibilityLiveRegion="polite">
+              {p.error}
+            </T>
+          ) : null}
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[3], flexWrap: "wrap" }}>
             <Button label={s("btn.cancel")} tone="quiet" onPress={p.onCancel} />
-            <Button label={p.confirmLabel ?? s("btn.confirm")} tone={tone} onPress={p.onConfirm} />
+            <Button
+              label={p.busyLabel ?? p.confirmLabel ?? s("btn.confirm")}
+              tone={tone}
+              disabled={!!p.confirmDisabled || !!p.busyLabel}
+              onPress={() => {
+                if (!p.confirmDisabled && !p.busyLabel) p.onConfirm();
+              }}
+            />
           </View>
         </Animated.View>
       </View>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ sheet */
+
+/**
+ * A sheet that rises from the bottom edge: paper, ink hairline on top, radius
+ * 20 on the top corners, the same scrim and rise as the dialog. Scrolls when tall.
+ */
+export function Sheet(p: { visible: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; testID?: string }) {
+  const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
+  const scrim = useRef(new Animated.Value(0)).current;
+  const panel = useArrival(p.visible, 24, duration.slow);
+  useEffect(() => {
+    if (!p.visible) return;
+    scrim.setValue(0);
+    Animated.timing(scrim, { toValue: 1, duration: reduced ? 1 : duration.base, easing: ease.rise, useNativeDriver: nativeDriver }).start();
+  }, [p.visible, reduced, scrim]);
+  return (
+    <Modal visible={p.visible} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end" }}>
+        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrim }}>
+          <Pressable style={{ flex: 1 }} onPress={p.onClose} accessible={false} />
+        </Animated.View>
+        <Animated.View
+          testID={p.testID}
+          accessibilityViewIsModal
+          {...(Platform.OS === "web" ? { role: "dialog", "aria-modal": true, "aria-label": p.title } : {})}
+          style={[
+            {
+              maxHeight: "92%",
+              width: "100%",
+              maxWidth: 640,
+              alignSelf: "center",
+              borderTopWidth: 1,
+              borderLeftWidth: 1,
+              borderRightWidth: 1,
+              borderColor: C.ink,
+              borderTopLeftRadius: radius.lg,
+              borderTopRightRadius: radius.lg,
+              backgroundColor: C.paper,
+            },
+            panel,
+          ]}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingTop: space[5], paddingHorizontal: space[5], paddingBottom: space[3] }}>
+            <T step="subtitle" accessibilityRole="header" style={{ flex: 1 }}>
+              {p.title}
+            </T>
+            <IconButton icon="close" label={s("extra.dismiss")} onPress={p.onClose} />
+          </View>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[5], paddingBottom: space[4] }}>
+            {p.children}
+          </ScrollView>
+          {p.footer && (
+            <View style={{ paddingHorizontal: space[5], paddingTop: space[3], paddingBottom: space[5] + insets.bottom, borderTopWidth: 1, borderTopColor: C.stone }}>
+              {p.footer}
+            </View>
+          )}
+        </Animated.View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

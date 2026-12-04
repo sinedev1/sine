@@ -12,6 +12,8 @@ import {
   useFonts,
 } from "@expo-google-fonts/bricolage-grotesque";
 import { ToastLayer, TipLayer } from "../components/overlays";
+import { AccountProvider } from "../session/AccountProvider";
+import { SessionProvider } from "../session/SessionProvider";
 import { color as C } from "../theme/tokens";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -33,11 +35,15 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <View style={{ flex: 1, backgroundColor: C.paper }}>
-        <ToastLayer>
-          <TipLayer>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper }, animation: "none" }} />
-          </TipLayer>
-        </ToastLayer>
+        <SessionProvider>
+          <AccountProvider>
+            <ToastLayer>
+              <TipLayer>
+                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper }, animation: "none" }} />
+              </TipLayer>
+            </ToastLayer>
+          </AccountProvider>
+        </SessionProvider>
       </View>
     </SafeAreaProvider>
   );

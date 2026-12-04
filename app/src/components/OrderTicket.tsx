@@ -11,6 +11,8 @@ import { color as C, font, num, radius, space, text } from "../theme/tokens";
 import { cleanAmount, money, parseAmount, priceText, sizeText } from "../lib/format";
 import { waveName } from "../lib/markets";
 import { maxMargin, quote, type Side } from "../lib/trading";
+import type { Quote } from "../api/types";
+import { HiddenValue } from "./controls";
 import { AmplitudeSlider } from "./AmplitudeSlider";
 import { Tip } from "./overlays";
 import { Button, Pill, ring, T } from "./primitives";
@@ -21,7 +23,19 @@ export type OrderTicketProps = TicketValues & {
   symbol: string;
   /** price now: the entry if you ride now */
   price: number;
-  balance: number;
+  /** free margin from GET /portfolio; null when signed out or not loaded */
+  balance: number | null;
+  /** hide_pnl is "all": show the calm hidden state for Available */
+  balanceHidden?: boolean;
+  /** POST /orders/quote for the current inputs; null while loading or failed */
+  serverQuote?: Quote | null;
+  quoteLoading?: boolean;
+  /** a plain sentence from a failed quote (e.g. above the live size cap) */
+  serverError?: string | null;
+  signedIn: boolean;
+  onSignIn?: () => void;
+  /** a step is running (building the order) */
+  busy?: boolean;
   firstView: boolean;
   /** show the error line even before a margin is typed (after a press) */
   showError?: boolean;
@@ -194,14 +208,24 @@ export function FactsGrid({ facts }: { facts: { label: string; value: string; ti
 
 export function OrderTicket(p: OrderTicketProps) {
   const margin = parseAmount(p.margin);
-  const q = quote({ side: p.side, amplitude: p.amplitude, margin, price: p.price, balance: p.balance });
+  // with no balance known (signed out) the local check skips the funds test
+  const q = quote({ side: p.side, amplitude: p.amplitude, margin, price: p.price, balance: p.balance ?? Number.POSITIVE_INFINITY });
+  const sq = p.serverQuote ?? null;
   const crest = p.side === "crest";
   const tone = crest ? C.crest : C.trough;
   const hasNumbers = Number.isFinite(margin) && margin > 0;
-  const error = hasNumbers || p.showError ? q.error : null;
+  const localError = hasNumbers || p.showError ? q.error : null;
+  const error = localError ? s(localError) : hasNumbers ? (p.serverError ?? null) : null;
+  // the venue's figures when they are for these inputs; the local estimate otherwise
+  const size = sq ? sq.size : q.size;
+  const fee = sq ? sq.fee_usd : q.fee;
+  const entry = sq ? sq.est_fill_price : p.price;
+  const liquidation = sq ? sq.liquidation_price : q.liquidation;
   const liqLine = hasNumbers
-    ? s(crest ? "ticket.liquidationPlainLong" : "ticket.liquidationPlainShort", { market: p.symbol, price: priceText(p.symbol, q.liquidation) })
+    ? s(crest ? "ticket.liquidationPlainLong" : "ticket.liquidationPlainShort", { market: p.symbol, price: priceText(p.symbol, liquidation) })
     : null;
+  const blocked = !!localError || (hasNumbers && !!p.serverError);
+  const foot = !p.signedIn ? s("ticket.signInFoot") : sq ? s("ticket.quoted") : hasNumbers && p.quoteLoading ? s("ticket.quoting") : s("app.estimate");
 
   return (
     <View
@@ -243,27 +267,36 @@ export function OrderTicket(p: OrderTicketProps) {
           label={s("ticket.margin")}
           tip={{ label: s("ticket.margin"), text: s("tip.margin") }}
           right={
-            <T step="small" tone={C.inkSoft} figures>
-              {s("ticket.available")} {money(p.balance)}
-            </T>
+            p.balance === null ? undefined : p.balanceHidden ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                <T step="small" tone={C.inkSoft}>
+                  {s("ticket.available")}
+                </T>
+                <HiddenValue step="small" compact />
+              </View>
+            ) : (
+              <T step="small" tone={C.inkSoft} figures>
+                {s("ticket.available")} {money(p.balance)}
+              </T>
+            )
           }
         />
         <MarginWell
           value={p.margin}
-          invalid={error === "err.noFunds" || error === "err.sizeZero"}
+          invalid={localError === "err.noFunds" || localError === "err.sizeZero"}
           onChange={(margin) => p.onChange({ margin })}
-          onMax={() => p.onChange({ margin: maxMargin(p.balance, p.amplitude).toFixed(2) })}
+          onMax={() => p.balance !== null && p.onChange({ margin: maxMargin(p.balance, p.amplitude).toFixed(2) })}
         />
       </View>
 
       <FactsGrid
         facts={[
-          { label: s("ticket.size"), value: `${sizeText(p.symbol, hasNumbers ? q.size : 0)} ${p.symbol}` },
-          { label: s("ticket.entry"), value: priceText(p.symbol, p.price) },
-          { label: s("ticket.fee"), value: money(hasNumbers ? q.fee : 0) },
+          { label: s("ticket.size"), value: `${sizeText(p.symbol, hasNumbers ? size : 0)} ${p.symbol}` },
+          { label: s("ticket.entry"), value: priceText(p.symbol, entry) },
+          { label: s("ticket.fee"), value: money(hasNumbers ? fee : 0) },
           {
             label: p.firstView ? s("app.liquidationFirst") : s("ticket.liquidation"),
-            value: hasNumbers ? priceText(p.symbol, q.liquidation) : s("extra.notSet"),
+            value: hasNumbers ? priceText(p.symbol, liquidation) : s("extra.notSet"),
             tip: { label: s("ticket.liquidation"), text: s("app.tipLiquidationEstimate") },
           },
         ]}
@@ -273,7 +306,7 @@ export function OrderTicket(p: OrderTicketProps) {
         <View style={{ minHeight: 41, marginBottom: space[3] }} accessibilityLiveRegion="polite">
           {error ? (
             <T step="small" weight="medium" tone={C.trough}>
-              {s(error)}
+              {error}
             </T>
           ) : liqLine ? (
             <T step="small" figures>
@@ -281,17 +314,21 @@ export function OrderTicket(p: OrderTicketProps) {
             </T>
           ) : null}
         </View>
-        <Button
-          big
-          tone={p.side}
-          icon={p.side}
-          disabled={!!q.error}
-          label={crest ? s("btn.openLong") : s("btn.openShort")}
-          accessibilityHint={q.error ? s(q.error) : undefined}
-          onPress={p.onSubmit}
-        />
+        {p.signedIn ? (
+          <Button
+            big
+            tone={p.side}
+            icon={p.side}
+            disabled={!!q.error || blocked || !!p.busy}
+            label={p.busy ? s("ticket.preparing") : crest ? s("btn.openLong") : s("btn.openShort")}
+            accessibilityHint={error ?? undefined}
+            onPress={p.onSubmit}
+          />
+        ) : (
+          <Button big tone="hero" icon="wallet" label={s("ticket.signIn")} onPress={p.onSignIn} />
+        )}
         <T step="label" weight="regular" tone={C.inkSoft} style={{ marginTop: space[3], letterSpacing: 0.24 }}>
-          {s("app.estimate")}
+          {foot}
         </T>
       </View>
     </View>

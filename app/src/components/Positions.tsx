@@ -8,10 +8,11 @@ import { Icon } from "../brand/Icon";
 import { MarketGlyph } from "../brand/MarketGlyph";
 import { t as s } from "../strings";
 import { color as C, space, typeScale } from "../theme/tokens";
-import { money, pnlText, priceText, sizeText } from "../lib/format";
+import { money, pctFromPct, pnlText, priceText, sizeText } from "../lib/format";
 import { waveName } from "../lib/markets";
 import type { Side } from "../lib/trading";
 import { Badge, LinkButton, Pill, ring, T } from "./primitives";
+import { HiddenValue } from "./controls";
 
 export type PositionsTab = "open" | "history";
 
@@ -22,8 +23,12 @@ export type OpenRow = {
   amplitude: number;
   margin: number;
   entry: number;
-  liquidation: number;
-  pnl: number;
+  liquidation: number | null;
+  /** null when the venue has no mark price yet */
+  pnl: number | null;
+  /** distance to the closing line, percent */
+  liqDistancePct?: number | null;
+  hasPlan?: boolean;
 };
 
 export type ClosedRow = {
@@ -33,12 +38,19 @@ export type ClosedRow = {
   amplitude: number;
   size: number;
   entry: number;
-  exit: number;
-  pnl: number;
+  exit: number | null;
+  pnl: number | null;
   reason: "closed" | "liquidated";
 };
 
-function Pnl({ value, big }: { value: number; big?: boolean }) {
+function Pnl({ value, big, hidden }: { value: number | null; big?: boolean; hidden?: boolean }) {
+  if (hidden) return <HiddenValue step={big ? "subtitle" : "body"} />;
+  if (value === null)
+    return (
+      <T step={big ? "subtitle" : "body"} weight="medium" tone={C.inkSoft}>
+        {s("pos.pnlUnknown")}
+      </T>
+    );
   const up = value >= 0;
   const tone = up ? C.crest : C.trough;
   return (
@@ -107,7 +119,12 @@ export function Positions(p: {
   tab: PositionsTab;
   onTab: (t: PositionsTab) => void;
   sample?: boolean;
+  /** hide per-position results (hide numbers setting) */
+  hidePnl?: boolean;
+  /** a close is being prepared for this row */
+  closingId?: string | null;
   onClose?: (id: string) => void;
+  onPlan?: (id: string) => void;
   onChooseWave?: () => void;
   onSelectMarket?: (symbol: string) => void;
 }) {
@@ -116,7 +133,7 @@ export function Positions(p: {
     { id: "history", label: s("nav.history"), count: p.history.length },
   ];
   return (
-    <View style={{ paddingTop: space[5], paddingHorizontal: space[4], paddingBottom: space[9], borderTopWidth: 1, borderTopColor: C.ink }}>
+    <View testID="positions" style={{ paddingTop: space[5], paddingHorizontal: space[4], paddingBottom: space[9], borderTopWidth: 1, borderTopColor: C.ink }}>
       <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space[5], alignItems: "center" }}>
         {tabs.map((x) => {
           const on = p.tab === x.id;
@@ -182,20 +199,29 @@ export function Positions(p: {
                     <T step="label" tone={C.inkSoft}>
                       {s("pos.pnl")}
                     </T>
-                    <Pnl value={x.pnl} big />
+                    <Pnl value={x.pnl} big hidden={p.hidePnl} />
                   </View>
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>
                   <Fact label={s("ticket.margin")} value={money(x.margin)} />
                   <Fact label={s("ticket.entry")} value={priceText(x.symbol, x.entry)} />
-                  <Fact label={s("ticket.liquidation")} value={priceText(x.symbol, x.liquidation)} />
+                  <Fact label={s("ticket.liquidation")} value={x.liquidation !== null ? priceText(x.symbol, x.liquidation) : s("pos.notReported")} />
+                  {x.liqDistancePct != null && <Fact label={s("pos.room")} value={s("pos.roomValue", { pct: pctFromPct(x.liqDistancePct, 1) })} />}
                 </View>
-                <Pill
-                  label={s("btn.close")}
-                  accessibilityLabel={`${s("btn.close")}: ${waveName(x.symbol)}, ${x.side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}`}
-                  onPress={() => p.onClose?.(x.id)}
-                  style={{ alignSelf: "flex-start" }}
-                />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[5], flexWrap: "wrap" }}>
+                  <Pill
+                    label={p.closingId === x.id ? s("pos.closing") : s("btn.close")}
+                    accessibilityLabel={`${s("btn.close")}: ${waveName(x.symbol)}, ${x.side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}`}
+                    onPress={() => p.closingId !== x.id && p.onClose?.(x.id)}
+                  />
+                  {p.onPlan && (
+                    <LinkButton
+                      label={x.hasPlan ? s("pos.plan") : s("pos.addPlan")}
+                      accessibilityRole="button"
+                      onPress={() => p.onPlan?.(x.id)}
+                    />
+                  )}
+                </View>
               </View>
             ))}
           </View>
@@ -212,13 +238,13 @@ export function Positions(p: {
                   <T step="label" tone={C.inkSoft}>
                     {x.reason === "liquidated" ? s("extra.closedOnItsOwn") : s("extra.closedByYou")}
                   </T>
-                  <Pnl value={x.pnl} />
+                  <Pnl value={x.pnl} hidden={p.hidePnl} />
                 </View>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>
                 <Fact label={s("ticket.size")} value={`${sizeText(x.symbol, x.size)} ${x.symbol}`} />
                 <Fact label={s("ticket.entry")} value={priceText(x.symbol, x.entry)} />
-                <Fact label={s("extra.exit")} value={priceText(x.symbol, x.exit)} />
+                <Fact label={s("extra.exit")} value={x.exit !== null ? priceText(x.symbol, x.exit) : s("pos.notReported")} />
               </View>
             </View>
           ))}

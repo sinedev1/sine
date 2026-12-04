@@ -13,15 +13,15 @@ import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
 import { pctFromPct, priceText } from "../lib/format";
 import { waveName } from "../lib/markets";
-import { placeholderSeries } from "../lib/series";
+import { placeholderSeries, thin } from "../lib/series";
 import { ring, T } from "./primitives";
 
 const CELL = 168;
 const SPARK = { w: 112, h: 32 };
 
-function Spark({ m, now }: { m: MarketSummary; now: number }) {
+function Spark({ m, now, real }: { m: MarketSummary; now: number; real?: number[] }) {
   if (m.price_usd === null) return null;
-  const values = placeholderSeries({
+  const values = real && real.length > 1 ? thin([...real.slice(0, -1), m.price_usd]) : placeholderSeries({
     symbol: m.symbol,
     timeframe: "1d",
     now,
@@ -49,7 +49,10 @@ export function WavePicker({
   selected,
   onSelect,
   now,
+  sparks,
 }: {
+  /** real 24 hour prices per market from the history endpoint; placeholder lines where missing */
+  sparks?: Record<string, number[]> | null;
   markets: MarketSummary[];
   selected: string;
   onSelect: (symbol: string) => void;
@@ -117,7 +120,7 @@ export function WavePicker({
                 ) : (
                   <View />
                 )}
-                <Spark m={m} now={now} />
+                <Spark m={m} now={now} real={sparks?.[m.symbol]} />
               </View>
             </Pressable>
           );

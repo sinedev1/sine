@@ -65,3 +65,28 @@ export function placeholderSeries(o: {
   out[N - 1].price = o.price;
   return out;
 }
+
+/**
+ * The real line from GET /markets/:symbol/history: price is the line, index the
+ * centre. Where the index is not available the centre is drawn flat at the spot
+ * price (as the API asks). The last point is pinned to the price now so the
+ * line ends where the big price says.
+ */
+export function historySeries(points: { t: string; price: number; index: number | null }[], priceNow: number | null): SeriesPoint[] {
+  const out = points
+    .map((p) => ({ t: Date.parse(p.t), price: p.price, centre: p.index ?? Number.NaN }))
+    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.price));
+  if (out.length === 0) return out;
+  const spot = priceNow ?? out[out.length - 1].price;
+  for (const p of out) if (!Number.isFinite(p.centre)) p.centre = spot;
+  if (priceNow !== null) out[out.length - 1] = { ...out[out.length - 1], price: priceNow };
+  return out;
+}
+
+/** About 48 evenly picked prices for a sparkline. */
+export function thin(values: number[], n = 48): number[] {
+  if (values.length <= n) return values;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(values[Math.round((i * (values.length - 1)) / (n - 1))]);
+  return out;
+}
