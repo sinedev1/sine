@@ -150,3 +150,16 @@ Approved in OVERRIDES.md (3 Dec): a live demo with a few dollars of real USDC on
 ### Recaps and demo
 - Recaps on the user's cadence (daily by default) are written by the 15-minute job from templates; the first waits until the user has a position. `POST /digests` writes one on demand with the model.
 - `POST /demo/scenario` is dev only (off when `NODE_ENV=production` unless `DEMO_ENABLED=1`) and paper only. It overlays a price multiplier on one market for the whole process. "dip" replays the largest 24h drop in the recorded 90-day SOL series (-12.59%, ending 3 Dec 13:00 UTC).
+
+## Deployment (4 Dec 2026)
+
+- **Railway, with Railway's own Postgres instead of Supabase.** One project (`sine`) holds both, `DATABASE_URL` is a reference variable to the database's private-network URL, and nothing else needs an account. The code stays plain Postgres, so Supabase is still a variable change away.
+- **Deployed from the local directory with `railway up backend --path-as-root`, not GitHub.** No GitHub app install on the private repo; a deploy is one command.
+- **A Dockerfile, not Railpack.** `tsx` is a dev dependency and the service has no build step, so the image runs `npm ci` with dev dependencies and starts `tsx src/index.ts` directly (not through npm, so SIGTERM reaches the process and the pool closes). Migrations, fixtures and tests are copied in explicitly.
+- **`PORT=8787` is set on the service** so the app, the Dockerfile and the generated domain's target port agree instead of depending on Railway's injected default.
+- **TLS follows the URL by default (`DATABASE_SSL=auto`).** Railway's private network needs none. `require` and `no-verify` strip `sslmode` from the URL, because node-postgres lets the connection string override its `ssl` option and reads `sslmode=require` as full verification, which fails on self-signed certificates.
+- **Pool: 5 connections, 10 s connect timeout, 30 s idle timeout, keep-alive, and an `error` listener.** Without the listener a dropped idle connection (database restart) would crash the process.
+- **On Postgres each migration runs inside `db.transaction` on one client under `pg_advisory_xact_lock`, and re-checks `schema_migrations` after taking the lock.** A pool sends each query to any client, so the old `begin; ...; commit;` string could leave a client in an aborted transaction on failure. Railway also starts the new deployment before stopping the old one, so two processes can migrate at once. PGlite keeps the old path.
+- **The row-level security role works unchanged on Railway.** Railway's `postgres` login is a superuser and owns the tables; `set_config('role', 'sine_app', true)` per transaction drops to the restricted role, so policies apply. This was exercised through the deployed API by the demo flow; `test/postgres.test.ts` covers it directly against any real server (`TEST_DATABASE_URL`).
+- **`DEMO_ENABLED=1` in production, paper adapter only.** `demoEnabledFrom(env)` mounts `/demo/scenario` in production only when the flag is set and `PERP_ADAPTER` is paper; the handler still answers 501 for any other adapter. The demo needs it on the public URL.
+

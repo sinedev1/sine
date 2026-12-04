@@ -1,13 +1,13 @@
 # Status
 
-_Updated 4 Dec 2026 (milestone 3 complete: the agent layer)._
+_Updated 4 Dec 2026 (milestone 3 complete: the agent layer; backend deployed to Railway)._
 
 ## Run it
 
 ```sh
 cd backend && npm install && npm run dev     # http://localhost:8787, docs at /docs
 OFFLINE=1 npm run dev                         # CoinGecko and Phoenix from recorded fixtures, no keys
-npm test                                      # 148 tests, offline, one file at a time
+npm test                                      # 154 tests, offline, one file at a time (+4 real-Postgres tests with TEST_DATABASE_URL)
 npm run harness                               # scripted price paths -> which triggers fire
 npm run eval                                  # 18 scenarios: right triggers, no advice language (recorded model output)
 npm run demo [-- http://localhost:8787]       # whole paper flow against a running service
@@ -40,6 +40,10 @@ Verified on 4 Dec by hand against the running service (paper adapter, live CoinG
 
 Verified on 4 Dec: `npm test` 148/148 offline; `npm run eval` 18/18; `npm run demo` end to end against a running service, once with templates and once with the live model (real alert, check-in, thesis draft and recap seen). 9 real Claude API requests in the whole milestone, about $0.032 in total.
 
+- **Deployed (4 Dec):** https://backend-production-2f31927d.up.railway.app on Railway (project `sine`: `backend` service from `backend/Dockerfile`, Railway Postgres). Paper adapter, live CoinGecko, live model, `DEMO_ENABLED=1`. Redeploy steps are in README.md, "Deployment". Fixes for real Postgres: pool settings (TLS option `DATABASE_SSL`, size, timeouts, a handler for dropped idle connections) and migrations on one pooled client under an advisory lock.
+
+Verified on 4 Dec against the public URL: `GET /health` (`database: {kind: postgres, ok: true}`, mode live, CoinGecko pro), `GET /markets/SOL` (live price and Phoenix venue block), `GET /docs` and `/openapi.json` (200), migrations applied on first boot, `npm run demo` once end to end (sign-in, open, model thesis draft, dip replay, two model alerts, hidden numbers, check-in template then Opus text, close, model recap: 5 Claude requests, about $0.016), and a restart kept a signed-in wallet's session, settings and paper balance. Not run: `test/postgres.test.ts` against the Railway database (it has no public proxy and running it in the container needs an SSH key registered with Railway).
+
 ## Limits to know
 
 - **Funding:** the paper adapter and triggers use Phoenix's hourly rate and its own 30-day history when reachable, otherwise CoinGecko's aggregate (assumed per 8 hours) and sine's own snapshots (null until 24 samples).
@@ -49,7 +53,7 @@ Verified on 4 Dec: `npm test` 148/148 offline; `npm run eval` 18/18; `npm run de
 - **Not yet run end to end with real funds:** the owner's wallet needs a Phoenix account and a few USDC first (REQUESTS.md).
 - **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later); the alert is in the feed.
 - **The model check-in takes about 3 to 4 s** on Opus 5.5, so the first GET usually returns the template and the model text appears in the feed (and on the next GET within 15 minutes) a few seconds later.
-- **The demo overlay is per process and global:** a scenario moves the price for every user of that market until `reset`.
+- **The demo overlay is per process and global:** a scenario moves the price for every user of that market until `reset`. This includes the public deployment, where the route is on (`DEMO_ENABLED=1`) for any signed-in wallet.
 - **Recorded model responses** in `backend/fixtures/llm` are replayed by key; their numbers belong to the recorded situation, so the eval checks their language, not their figures.
 
 ## Stubbed
@@ -59,4 +63,4 @@ Verified on 4 Dec: `npm test` 148/148 offline; `npm run eval` 18/18; `npm run de
 
 ## Next
 
-Weekly process review, agent chat and memory endpoints, push delivery, deployment (milestone 4).
+Weekly process review, agent chat and memory endpoints, push delivery (milestone 4). Point the app at the Railway URL.

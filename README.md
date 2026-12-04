@@ -26,7 +26,7 @@ Agent commands: `npm run demo [-- <url>]` walks the whole paper flow against a r
 
 Other commands: `npm run harness` replays the scripted price paths through the paper adapter and trigger engine and prints which triggers fired; `npm run phoenix:read -- <wallet>` runs the Phoenix read calls once (live, or `OFFLINE=1` from fixtures); `npm run fixtures:record:phoenix -- <wallet>` re-records the Phoenix fixtures; `npm run phoenix:build-check -- [<registered wallet>]` builds unsigned Phoenix transactions live and simulates them read-only (it never signs or sends).
 
-Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message). Agent: `LLM_MODE` (`live` when `ANTHROPIC_API_KEY` is set and the service is online, else `off`; `fixture` replays `backend/fixtures/llm`), `LLM_MAX_REQUESTS` (hard cap of Claude API requests per process, default 40), `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`, `DEMO_ENABLED` (the demo route, on outside production), `CORS_ORIGINS`.
+Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message). Agent: `LLM_MODE` (`live` when `ANTHROPIC_API_KEY` is set and the service is online, else `off`; `fixture` replays `backend/fixtures/llm`), `LLM_MAX_REQUESTS` (hard cap of Claude API requests per process, default 40), `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`, `DEMO_ENABLED` (the demo route: on outside production; `1` turns it on in production, paper adapter only), `CORS_ORIGINS`. Database: `DATABASE_SSL` (`auto` follows the URL's `sslmode`; `off`, `require`, `no-verify`), `DATABASE_POOL_MAX` (default 5).
 
 ### API
 
@@ -49,6 +49,22 @@ Sign-in: `POST /auth/nonce {wallet}` returns a message; the wallet signs those e
 Paper trading: every new wallet gets a $10,000 play balance. `/orders/build` and `/close/build` return a transaction with `simulated: true` and `network: "paper"` whose payload starts `sine-paper-sim:`; it must not be signed or sent. `POST /tx/confirm {reference}` executes it at the current price with no chain call.
 
 Phoenix (`PERP_ADAPTER=phoenix`; needs `HELIUS_RPC_URL`; off when offline): `/orders/build` and `/positions/:id/close/build` (ids like `phoenix:0:SOL`) return an **unsigned Solana mainnet transaction** with `simulated: false`, the wallet as fee payer and only signer, a description with the amounts, and a read-only simulation. Orders go to the wallet's Phoenix cross-margin account; closes are reduce-only. Sizes are rounded down to the market's lot and capped. The wallet signs and sends it, then `POST /tx/confirm {reference, signature}` reads that transaction from chain and records the decision. The transaction must be paid by the signed-in wallet and contain the Phoenix instruction sine built. `status` stays `pending` until it is confirmed. Deposits (`/venue/deposit/build`) work the same way; check them with `GET /venue/tx/:signature`. Registration (`/venue/register/build`) is Phoenix's no-referral onboarding: the wallet signs, then the client posts the signed transaction to the `submit_to` URL. Phoenix adds its onboarder signature there and sends it. The backend never signs or sends any transaction.
+
+## Deployment
+
+The backend runs on Railway: **https://backend-production-2f31927d.up.railway.app** (`/health`, API docs at `/docs`).
+
+- Railway project `sine`: a `backend` service built from `backend/Dockerfile` (`backend/railway.json`: health check on `/health`, restart on failure) and a Railway Postgres database. Migrations run on startup.
+- Service variables: `DATABASE_URL` is a reference to the Postgres service (`${{Postgres.DATABASE_URL}}`, private network, no TLS needed); `COINGECKO_API_KEY`, `HELIUS_RPC_URL` and `ANTHROPIC_API_KEY` are set from the root `.env`; `NODE_ENV=production`, `PORT=8787`, `PERP_ADAPTER=paper`, `DEMO_ENABLED=1` (keeps `POST /demo/scenario` for the demo; paper only).
+- It is deployed from the local directory, not GitHub. To redeploy from the repo root:
+
+```sh
+railway up backend --path-as-root --service backend --detach   # build and deploy the current backend/
+railway restart --service backend -y                            # restart without rebuilding
+railway logs --service backend -n 100
+```
+
+- `backend/test/postgres.test.ts` runs the migrations and row-level security checks against a real Postgres when `TEST_DATABASE_URL` is set (skipped otherwise). The image includes the tests so it can run in place: `railway ssh --service backend`, then `TEST_DATABASE_URL=$DATABASE_URL NODE_ENV=test npx vitest run test/postgres.test.ts` (needs an SSH key registered with Railway).
 
 ## Architecture
 
