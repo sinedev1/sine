@@ -6,6 +6,13 @@
     "description": "Backend for sine, a Solana perp trading app built on trading psychology. The user makes every trade; the agent only informs. Market data provided by CoinGecko."
   },
   "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Session token from POST /auth/verify"
+      }
+    },
     "schemas": {
       "Health": {
         "type": "object",
@@ -163,7 +170,8 @@
           },
           "funding_rate_pct": {
             "type": "number",
-            "nullable": true
+            "nullable": true,
+            "description": "CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. Venue (Phoenix) funding is in `venue`."
           },
           "open_interest_usd": {
             "type": "number",
@@ -190,6 +198,9 @@
           },
           "move_24h_abnormal": {
             "type": "boolean"
+          },
+          "venue": {
+            "$ref": "#/components/schemas/VenueMarket"
           }
         },
         "required": [
@@ -205,8 +216,89 @@
           "volatility_30d_annualized_pct",
           "typical_daily_move_pct",
           "move_24h_once_every_days",
-          "move_24h_abnormal"
+          "move_24h_abnormal",
+          "venue"
         ]
+      },
+      "VenueMarket": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "venue": {
+            "type": "string",
+            "enum": [
+              "phoenix"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "Upstream endpoint these numbers come from"
+          },
+          "mark_price_usd": {
+            "type": "number"
+          },
+          "funding_rate_pct": {
+            "type": "number",
+            "description": "Venue's current funding, percent per funding interval (Phoenix funds hourly)"
+          },
+          "funding_interval_hours": {
+            "type": "number"
+          },
+          "funding_rate_8h_pct": {
+            "type": "number"
+          },
+          "funding_rate_annualized_pct": {
+            "type": "number"
+          },
+          "funding_percentile_30d": {
+            "type": "number",
+            "nullable": true,
+            "description": "Percentile (0-100) of current funding within the venue's own hourly funding history (up to 30 days)"
+          },
+          "funding_history_samples": {
+            "type": "number"
+          },
+          "funding_history_days": {
+            "type": "number"
+          },
+          "open_interest_usd": {
+            "type": "number"
+          },
+          "volume_24h_usd": {
+            "type": "number"
+          },
+          "max_leverage": {
+            "type": "number"
+          },
+          "taker_fee_pct": {
+            "type": "number"
+          },
+          "market_status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "venue",
+          "source",
+          "mark_price_usd",
+          "funding_rate_pct",
+          "funding_interval_hours",
+          "funding_rate_8h_pct",
+          "funding_rate_annualized_pct",
+          "funding_percentile_30d",
+          "funding_history_samples",
+          "funding_history_days",
+          "open_interest_usd",
+          "volume_24h_usd",
+          "max_leverage",
+          "taker_fee_pct",
+          "market_status",
+          "updated_at"
+        ],
+        "description": "The live venue's (Phoenix) own numbers for this market. Use these for venue funding: CoinGecko's per-ticker funding for Phoenix is a placeholder value. The CoinGecko figures in `funding` are a cross-venue aggregate."
       },
       "DataSource": {
         "type": "object",
@@ -321,7 +413,10 @@
             "items": {
               "$ref": "#/components/schemas/PerpVenue"
             },
-            "description": "Largest perp venues by open interest"
+            "description": "Largest perp venues by open interest (CoinGecko)"
+          },
+          "venue": {
+            "$ref": "#/components/schemas/VenueMarket"
           },
           "warnings": {
             "type": "array",
@@ -342,6 +437,7 @@
           "open_interest",
           "volatility",
           "venues",
+          "venue",
           "warnings",
           "source"
         ]
@@ -881,6 +977,1815 @@
           "data_to",
           "updated_at"
         ]
+      },
+      "NonceResponse": {
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Sign these exact UTF-8 bytes with the wallet (signMessage)"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "message",
+          "expires_at"
+        ]
+      },
+      "NonceRequest": {
+        "type": "object",
+        "properties": {
+          "wallet": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44,
+            "description": "Solana wallet address (base58)",
+            "example": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+          }
+        },
+        "required": [
+          "wallet"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Send as Authorization: Bearer <token>"
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "wallet": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "wallet"
+            ]
+          },
+          "new_user": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token",
+          "token_type",
+          "expires_at",
+          "user",
+          "new_user"
+        ]
+      },
+      "VerifyRequest": {
+        "type": "object",
+        "properties": {
+          "wallet": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string",
+            "description": "ed25519 signature of the message, base58 (default) or base64"
+          },
+          "signature_encoding": {
+            "type": "string",
+            "enum": [
+              "base58",
+              "base64"
+            ]
+          }
+        },
+        "required": [
+          "wallet",
+          "nonce",
+          "signature"
+        ]
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "wallet": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "wallet"
+        ]
+      },
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "adapter": {
+            "type": "string"
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "market": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "leverage": {
+            "type": "number"
+          },
+          "collateral_usd": {
+            "type": "number"
+          },
+          "mark_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "est_fill_price": {
+            "type": "number"
+          },
+          "size": {
+            "type": "number",
+            "description": "Base units"
+          },
+          "notional_usd": {
+            "type": "number"
+          },
+          "fee_usd": {
+            "type": "number"
+          },
+          "liquidation_price": {
+            "type": "number"
+          },
+          "liquidation_distance_pct": {
+            "type": "number",
+            "nullable": true
+          },
+          "maintenance_margin_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "margin_health": {
+            "type": "number",
+            "nullable": true,
+            "description": "1 = no maintenance margin used, 0 = at liquidation"
+          }
+        },
+        "required": [
+          "adapter",
+          "simulated",
+          "market",
+          "side",
+          "leverage",
+          "collateral_usd",
+          "mark_price",
+          "est_fill_price",
+          "size",
+          "notional_usd",
+          "fee_usd",
+          "liquidation_price",
+          "liquidation_distance_pct",
+          "maintenance_margin_usd",
+          "margin_health"
+        ]
+      },
+      "OrderRequest": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "example": "SOL"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "collateral_usd": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "example": 100,
+            "description": "Margin the user puts in, USD"
+          },
+          "leverage": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "example": 3
+          },
+          "slippage_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "Reject at confirm if the fill moved more than this from the quote"
+          }
+        },
+        "required": [
+          "market",
+          "side",
+          "collateral_usd",
+          "leverage"
+        ]
+      },
+      "BuildResponse": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "Pass to POST /tx/confirm"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "open",
+              "add",
+              "close",
+              "reduce"
+            ]
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/UnsignedTx"
+          },
+          "quote": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "nullable": true
+              }
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "kind",
+          "transaction",
+          "quote"
+        ]
+      },
+      "UnsignedTx": {
+        "type": "object",
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "description": "Base64 unsigned transaction for the wallet. Paper: a simulated payload prefixed \"sine-paper-sim:\" that must not be signed or sent."
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "paper",
+              "solana-devnet",
+              "solana-mainnet"
+            ]
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "transaction",
+          "simulated",
+          "network",
+          "adapter",
+          "description",
+          "expires_at"
+        ]
+      },
+      "CloseBuildResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BuildResponse"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "position": {
+                "$ref": "#/components/schemas/Position"
+              },
+              "estimate": {
+                "type": "object",
+                "properties": {
+                  "est_fill_price": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "size": {
+                    "type": "number"
+                  },
+                  "est_realized_pnl_usd": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "est_fee_usd": {
+                    "type": "number",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "est_fill_price",
+                  "size",
+                  "est_realized_pnl_usd",
+                  "est_fee_usd"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "estimate"
+            ]
+          }
+        ]
+      },
+      "Position": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "market": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "liquidated"
+            ]
+          },
+          "size": {
+            "type": "number"
+          },
+          "entry_price": {
+            "type": "number"
+          },
+          "mark_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "leverage": {
+            "type": "number"
+          },
+          "collateral_usd": {
+            "type": "number"
+          },
+          "notional_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "unrealized_pnl_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "unrealized_pnl_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "Unrealized P&L as percent of collateral"
+          },
+          "liquidation_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "liquidation_distance_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "How far price can move against the position before liquidation"
+          },
+          "margin_health": {
+            "type": "number",
+            "nullable": true,
+            "description": "1 = no maintenance margin used, 0 = at liquidation"
+          },
+          "maintenance_margin_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "funding_paid_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Funding paid so far; negative means received"
+          },
+          "fees_paid_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "realized_pnl_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "risk_tier": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_thesis": {
+            "type": "boolean"
+          },
+          "horizon_class": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "short",
+              "medium",
+              "long",
+              null
+            ]
+          },
+          "opened_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "closed_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "close_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "close_reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "user",
+              "liquidation",
+              null
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "adapter",
+          "simulated",
+          "market",
+          "side",
+          "status",
+          "size",
+          "entry_price",
+          "mark_price",
+          "leverage",
+          "collateral_usd",
+          "notional_usd",
+          "unrealized_pnl_usd",
+          "unrealized_pnl_pct",
+          "liquidation_price",
+          "liquidation_distance_pct",
+          "margin_health",
+          "maintenance_margin_usd",
+          "funding_paid_usd",
+          "fees_paid_usd",
+          "realized_pnl_usd",
+          "risk_tier",
+          "has_thesis",
+          "horizon_class",
+          "opened_at",
+          "closed_at",
+          "close_price",
+          "close_reason"
+        ]
+      },
+      "CloseRequest": {
+        "type": "object",
+        "properties": {
+          "pct": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 100,
+            "default": 100,
+            "description": "Percent of the position to close (100 = all)"
+          }
+        }
+      },
+      "ConfirmResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed"
+            ]
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "open",
+              "add",
+              "close",
+              "reduce"
+            ]
+          },
+          "fill_price": {
+            "type": "number"
+          },
+          "size": {
+            "type": "number"
+          },
+          "fee_usd": {
+            "type": "number"
+          },
+          "realized_pnl_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "funding_settled_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "returned_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "confirmed_at": {
+            "type": "string"
+          },
+          "position": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "nullable": true
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "simulated",
+          "reference",
+          "kind",
+          "fill_price",
+          "size",
+          "fee_usd",
+          "realized_pnl_usd",
+          "funding_settled_usd",
+          "returned_usd",
+          "decision_id",
+          "confirmed_at",
+          "position"
+        ]
+      },
+      "ConfirmRequest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Transaction signature for live adapters. Not used for paper."
+          }
+        },
+        "required": [
+          "reference"
+        ]
+      },
+      "Portfolio": {
+        "type": "object",
+        "properties": {
+          "adapter": {
+            "type": "string"
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "starting_balance_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "cash_balance_usd": {
+                "type": "number",
+                "description": "Free collateral not locked in positions"
+              },
+              "equity_usd": {
+                "type": "number",
+                "description": "Cash plus position collateral, unrealized P&L and funding"
+              },
+              "margin_used_usd": {
+                "type": "number"
+              },
+              "unrealized_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "realized_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "fees_paid_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "funding_paid_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "total_pnl_usd": {
+                "type": "number",
+                "nullable": true,
+                "description": "Equity minus starting balance"
+              },
+              "total_pnl_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "margin_health": {
+                "type": "number"
+              },
+              "risk_tier": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "starting_balance_usd",
+              "cash_balance_usd",
+              "equity_usd",
+              "margin_used_usd",
+              "unrealized_pnl_usd",
+              "realized_pnl_usd",
+              "fees_paid_usd",
+              "funding_paid_usd",
+              "total_pnl_usd",
+              "total_pnl_pct",
+              "margin_health",
+              "risk_tier"
+            ]
+          },
+          "open_positions": {
+            "type": "number"
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Position"
+            }
+          }
+        },
+        "required": [
+          "adapter",
+          "simulated",
+          "as_of",
+          "account",
+          "open_positions",
+          "positions"
+        ]
+      },
+      "Thesis": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "position_id": {
+            "type": "string"
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "horizon": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "days": {
+                "type": "number"
+              },
+              "until": {
+                "type": "string"
+              }
+            }
+          },
+          "horizon_ends_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "target": {
+            "type": "number",
+            "nullable": true
+          },
+          "invalidations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invalidation"
+            }
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position_id",
+          "reasoning",
+          "horizon",
+          "horizon_ends_at",
+          "target",
+          "invalidations",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "Invalidation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "price_level",
+              "time_elapsed",
+              "funding_above",
+              "oi_drop",
+              "custom_text"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "hit",
+              "cleared"
+            ]
+          },
+          "evaluated": {
+            "type": "boolean",
+            "description": "false for custom_text, which the engine cannot check"
+          },
+          "hit_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "hit_snapshot": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "nullable": true
+            }
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "params",
+          "status",
+          "evaluated",
+          "hit_at",
+          "hit_snapshot"
+        ]
+      },
+      "ThesisInput": {
+        "type": "object",
+        "properties": {
+          "reasoning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "description": "The user's own words"
+          },
+          "horizon": {
+            "$ref": "#/components/schemas/Horizon"
+          },
+          "target": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Target price, USD"
+          },
+          "invalidations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvalidationInput"
+            },
+            "maxItems": 10,
+            "default": []
+          }
+        },
+        "required": [
+          "reasoning"
+        ]
+      },
+      "Horizon": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "days": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 end date"
+          }
+        }
+      },
+      "InvalidationInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "price_level"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/PriceLevelParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "time_elapsed"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/TimeElapsedParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "funding_above"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/FundingAboveParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "oi_drop"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/OiDropParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "custom_text"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/CustomTextParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          }
+        ]
+      },
+      "PriceLevelParams": {
+        "type": "object",
+        "properties": {
+          "price": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "below",
+              "above"
+            ],
+            "description": "Hit when the mark price is at or below / at or above price"
+          }
+        },
+        "required": [
+          "price",
+          "direction"
+        ]
+      },
+      "TimeElapsedParams": {
+        "type": "object",
+        "properties": {
+          "hours": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Hit once this many hours have passed since the position opened"
+          }
+        },
+        "required": [
+          "hours"
+        ]
+      },
+      "FundingAboveParams": {
+        "type": "object",
+        "properties": {
+          "rate_pct": {
+            "type": "number",
+            "description": "Funding threshold, percent per per_hours"
+          },
+          "per_hours": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "default": 8,
+            "description": "Period the threshold is expressed in (default 8h)"
+          }
+        },
+        "required": [
+          "rate_pct"
+        ]
+      },
+      "OiDropParams": {
+        "type": "object",
+        "properties": {
+          "pct": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Hit when open interest falls at least this many percent"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "24h"
+            ],
+            "default": "24h"
+          }
+        },
+        "required": [
+          "pct"
+        ]
+      },
+      "CustomTextParams": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Recorded for the user and the agent; not evaluated automatically"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "ThesisDraft": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "drafter": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "object",
+            "properties": {
+              "reasoning": {
+                "type": "string"
+              },
+              "horizon": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "days": {
+                    "type": "number"
+                  },
+                  "until": {
+                    "type": "string"
+                  }
+                }
+              },
+              "target": {
+                "type": "number",
+                "nullable": true
+              },
+              "invalidations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "price_level",
+                        "time_elapsed",
+                        "funding_above",
+                        "oi_drop",
+                        "custom_text"
+                      ]
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true
+                      }
+                    },
+                    "origin": {
+                      "type": "string",
+                      "enum": [
+                        "from_text",
+                        "suggested"
+                      ]
+                    },
+                    "why": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "params",
+                    "origin",
+                    "why"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "reasoning",
+              "horizon",
+              "target",
+              "invalidations"
+            ]
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "saved",
+          "drafter",
+          "draft",
+          "notes"
+        ]
+      },
+      "ThesisDraftRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "agent_enabled": {
+            "type": "boolean",
+            "description": "Master switch: off means the agent evaluates nothing for you"
+          },
+          "checkins_enabled": {
+            "type": "boolean",
+            "description": "Close check-ins (close_in_drawdown)"
+          },
+          "notify_level": {
+            "type": "string",
+            "enum": [
+              "all",
+              "important",
+              "critical"
+            ],
+            "description": "all: low and up; important: medium and up; critical: high only. High severity always notifies."
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHours"
+          },
+          "max_leverage_nudge": {
+            "type": "number",
+            "nullable": true
+          },
+          "hide_pnl": {
+            "type": "string",
+            "enum": [
+              "show",
+              "positions",
+              "all"
+            ]
+          },
+          "digest_cadence": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "weekly",
+              "off"
+            ]
+          },
+          "triggers": {
+            "$ref": "#/components/schemas/TriggerSettings"
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "agent_enabled",
+          "checkins_enabled",
+          "notify_level",
+          "quiet_hours",
+          "max_leverage_nudge",
+          "hide_pnl",
+          "digest_cadence",
+          "triggers",
+          "updated_at"
+        ]
+      },
+      "QuietHours": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{2}:\\d{2}$",
+            "example": "22:00"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{2}:\\d{2}$",
+            "example": "07:00"
+          },
+          "tz": {
+            "type": "string",
+            "example": "Europe/London",
+            "description": "IANA time zone"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "tz"
+        ],
+        "description": "No medium or low notifications in this window. High severity ignores it."
+      },
+      "TriggerSettings": {
+        "type": "object",
+        "properties": {
+          "invalidation_hit": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "liq_distance": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "warn_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "First alert when price is within this percent of liquidation"
+              },
+              "critical_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Second alert when within this percent"
+              },
+              "rearm_buffer_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "A level re-arms once distance is this much above it again"
+              }
+            },
+            "required": [
+              "enabled",
+              "warn_pct",
+              "critical_pct",
+              "rearm_buffer_pct"
+            ]
+          },
+          "funding_extreme": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "percentile": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Fires when funding is at or above this percentile of its own ~30-day history"
+              },
+              "cooldown_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "enabled",
+              "percentile",
+              "cooldown_hours"
+            ]
+          },
+          "oi_shift": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "change_1h_pct": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Fires when open interest changes at least this much in 1 hour"
+              },
+              "cooldown_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "enabled",
+              "change_1h_pct",
+              "cooldown_hours"
+            ]
+          },
+          "horizon_reached": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "abnormal_move": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "sigma": {
+                "type": "number",
+                "minimum": 0,
+                "description": "24h move size, in standard deviations of daily moves, that counts as abnormal"
+              },
+              "cooldown_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "enabled",
+              "sigma",
+              "cooldown_hours"
+            ]
+          },
+          "normal_move": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "min_sigma": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Moves at least this large (but below abnormal) are logged. Never notifies."
+              },
+              "cooldown_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "enabled",
+              "min_sigma",
+              "cooldown_hours"
+            ]
+          },
+          "close_in_drawdown": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "min_loss_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Only a loss of at least this percent of collateral counts as drawdown"
+              }
+            },
+            "required": [
+              "enabled",
+              "min_loss_pct"
+            ]
+          },
+          "overtrading": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "window_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              },
+              "min_trades": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "baseline_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "baseline_multiple": {
+                "type": "number",
+                "minimum": 1
+              },
+              "cooldown_hours": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 720
+              }
+            },
+            "required": [
+              "enabled",
+              "window_hours",
+              "min_trades",
+              "baseline_days",
+              "baseline_multiple",
+              "cooldown_hours"
+            ]
+          }
+        },
+        "required": [
+          "invalidation_hit",
+          "liq_distance",
+          "funding_extreme",
+          "oi_shift",
+          "horizon_reached",
+          "abnormal_move",
+          "normal_move",
+          "close_in_drawdown",
+          "overtrading"
+        ]
+      },
+      "SettingsUpdate": {
+        "type": "object",
+        "properties": {
+          "agent_enabled": {
+            "type": "boolean"
+          },
+          "checkins_enabled": {
+            "type": "boolean"
+          },
+          "notify_level": {
+            "type": "string",
+            "enum": [
+              "all",
+              "important",
+              "critical"
+            ]
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHours"
+          },
+          "max_leverage_nudge": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          "hide_pnl": {
+            "type": "string",
+            "enum": [
+              "show",
+              "positions",
+              "all"
+            ]
+          },
+          "digest_cadence": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "weekly",
+              "off"
+            ]
+          },
+          "triggers": {
+            "type": "object",
+            "properties": {
+              "invalidation_hit": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "liq_distance": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "warn_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "First alert when price is within this percent of liquidation"
+                  },
+                  "critical_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Second alert when within this percent"
+                  },
+                  "rearm_buffer_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "A level re-arms once distance is this much above it again"
+                  }
+                }
+              },
+              "funding_extreme": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "percentile": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Fires when funding is at or above this percentile of its own ~30-day history"
+                  },
+                  "cooldown_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  }
+                }
+              },
+              "oi_shift": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "change_1h_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Fires when open interest changes at least this much in 1 hour"
+                  },
+                  "cooldown_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  }
+                }
+              },
+              "horizon_reached": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "abnormal_move": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "sigma": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "24h move size, in standard deviations of daily moves, that counts as abnormal"
+                  },
+                  "cooldown_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  }
+                }
+              },
+              "normal_move": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "min_sigma": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Moves at least this large (but below abnormal) are logged. Never notifies."
+                  },
+                  "cooldown_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  }
+                }
+              },
+              "close_in_drawdown": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "min_loss_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Only a loss of at least this percent of collateral counts as drawdown"
+                  }
+                }
+              },
+              "overtrading": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "window_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  },
+                  "min_trades": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "baseline_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "baseline_multiple": {
+                    "type": "number",
+                    "minimum": 1
+                  },
+                  "cooldown_hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 720
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Trigger": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "fired_at": {
+            "type": "string"
+          },
+          "notify": {
+            "type": "boolean"
+          },
+          "notify_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "data_snapshot": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "position_id",
+          "fired_at",
+          "notify",
+          "notify_reason",
+          "data_snapshot"
+        ]
+      },
+      "VenueAccount": {
+        "type": "object",
+        "properties": {
+          "venue": {
+            "type": "string",
+            "enum": [
+              "phoenix"
+            ]
+          },
+          "read_only": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "wallet": {
+            "type": "string"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "equity_usd": {
+                "type": "number"
+              },
+              "margin_used_usd": {
+                "type": "number"
+              },
+              "free_collateral_usd": {
+                "type": "number"
+              },
+              "unrealized_pnl_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "margin_health": {
+                "type": "number"
+              },
+              "risk_tier": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "equity_usd",
+              "margin_used_usd",
+              "free_collateral_usd",
+              "unrealized_pnl_usd",
+              "margin_health",
+              "risk_tier"
+            ]
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Position"
+            }
+          }
+        },
+        "required": [
+          "venue",
+          "read_only",
+          "wallet",
+          "account",
+          "positions"
+        ]
       }
     },
     "parameters": {}
@@ -1044,6 +2949,1022 @@
           },
           "502": {
             "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/nonce": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Get a one-time sign-in message for a wallet",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NonceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message to sign",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NonceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid wallet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/verify": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify the signed message and get a session token",
+        "description": "The wallet signs the exact message from /auth/nonce (ed25519 signMessage). This is not a transaction.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid wallet or signature encoding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bad signature or nonce",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "The signed-in wallet",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke the current session token",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/quote": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Quote an order: estimated fill, size, fees, liquidation price and margin health",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quote",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/build": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Build the transaction for an order (paper: a clearly marked simulated transaction)",
+        "description": "Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Built transaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/close/build": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Build the transaction to close (or reduce) a position",
+        "description": "Never waits on the agent. If the position is in drawdown and no invalidation is hit, a close_in_drawdown trigger is recorded in the background for the check-in (GET /positions/{id}/close/checkin, milestone 3). The close goes ahead regardless.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Built close transaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloseBuildResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tx/confirm": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Confirm a built transaction (paper: executes the simulated trade, no chain call)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions": {
+      "get": {
+        "tags": [
+          "Portfolio"
+        ],
+        "summary": "Positions with liquidation price and margin health",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "all"
+              ],
+              "default": "open"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Positions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "adapter": {
+                      "type": "string"
+                    },
+                    "positions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Position"
+                      }
+                    }
+                  },
+                  "required": [
+                    "adapter",
+                    "positions"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}": {
+      "get": {
+        "tags": [
+          "Portfolio"
+        ],
+        "summary": "One position",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Position",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Position"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/portfolio": {
+      "get": {
+        "tags": [
+          "Portfolio"
+        ],
+        "summary": "Account balance, equity, P&L and open positions (plain view; the reframed view is milestone 3)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Portfolio",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Portfolio"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/thesis": {
+      "get": {
+        "tags": [
+          "Thesis"
+        ],
+        "summary": "The thesis and invalidation conditions for a position (null when none was recorded)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thesis or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "position_id": {
+                      "type": "string"
+                    },
+                    "thesis": {
+                      "$ref": "#/components/schemas/Thesis"
+                    }
+                  },
+                  "required": [
+                    "position_id",
+                    "thesis"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Thesis"
+        ],
+        "summary": "Save (confirm) the thesis: reasoning, horizon, target and typed invalidation conditions",
+        "description": "Replaces any existing thesis and its conditions. This is the only call that saves a thesis.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThesisInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved thesis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thesis"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid thesis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/thesis/draft": {
+      "post": {
+        "tags": [
+          "Thesis"
+        ],
+        "summary": "Structure the user's free text into a draft thesis with suggested invalidations. Saves nothing.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThesisDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Draft (not saved)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThesisDraft"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Agent settings: every switch and trigger threshold",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Update any subset of settings; trigger thresholds merge per trigger",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/triggers": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Triggers that fired for you, newest first, with the data snapshot each one used",
+        "description": "Raw engine output. The agent feed with written messages is GET /agent/feed (milestone 3).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Triggers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "triggers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Trigger"
+                      }
+                    }
+                  },
+                  "required": [
+                    "triggers"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/venue/account": {
+      "get": {
+        "tags": [
+          "Venue"
+        ],
+        "summary": "Your wallet's real Phoenix account and positions (read-only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Phoenix account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Phoenix unavailable",
             "content": {
               "application/json": {
                 "schema": {
