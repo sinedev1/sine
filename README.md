@@ -22,9 +22,11 @@ npm run dev          # http://localhost:8787, API docs at /docs
 - **Tests:** `npm test` runs fully offline from fixtures.
 - **Fixtures:** `npm run fixtures:record` re-records them with your key. The key is sent only as a header and is never written to disk.
 
+Agent commands: `npm run demo [-- <url>]` walks the whole paper flow against a running service (sign in, open, thesis, a replayed dip, the alert, numbers hidden, check-in, close, recap); `npm run eval` runs 18 scripted scenarios and checks the right triggers fire and no message uses advice language (from recorded model responses, no network; `-- --template` for templates only); `npm run llm:record -- --yes` is the only script that spends Claude API credit (capped, see below).
+
 Other commands: `npm run harness` replays the scripted price paths through the paper adapter and trigger engine and prints which triggers fired; `npm run phoenix:read -- <wallet>` runs the Phoenix read calls once (live, or `OFFLINE=1` from fixtures); `npm run fixtures:record:phoenix -- <wallet>` re-records the Phoenix fixtures; `npm run phoenix:build-check -- [<registered wallet>]` builds unsigned Phoenix transactions live and simulates them read-only (it never signs or sends).
 
-Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message).
+Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message). Agent: `LLM_MODE` (`live` when `ANTHROPIC_API_KEY` is set and the service is online, else `off`; `fixture` replays `backend/fixtures/llm`), `LLM_MAX_REQUESTS` (hard cap of Claude API requests per process, default 40), `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`, `DEMO_ENABLED` (the demo route, on outside production), `CORS_ORIGINS`.
 
 ### API
 
@@ -33,13 +35,13 @@ The OpenAPI spec is at `/openapi.json` (Swagger UI at `/docs`, a copy committed 
 | Area | Endpoints |
 | - | - |
 | System | `GET /health` |
-| Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding in `venue`) |
+| Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d` |
 | Auth | `POST /auth/nonce`, `POST /auth/verify`, `GET /auth/me`, `POST /auth/logout` |
 | Trading | `POST /orders/quote`, `POST /orders/build`, `POST /positions/:id/close/build`, `POST /tx/confirm` |
-| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (plain view) |
+| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl` |
 | Thesis | `POST /positions/:id/thesis/draft`, `PUT /positions/:id/thesis`, `GET /positions/:id/thesis` |
 | Settings | `GET /settings`, `PUT /settings` |
-| Agent | `GET /triggers` (raw trigger engine output) |
+| Agent | `GET /agent/feed`, `POST /agent/messages/:id/dismiss`, `GET /positions/:id/close/checkin`, `GET /digests`, `GET /digests/latest`, `POST /digests`, `GET /triggers` (raw trigger engine output), `POST /demo/scenario` (dev only, paper only) |
 | Venue | `GET /venue/account` (your wallet's real Phoenix account), `POST /venue/deposit/build`, `POST /venue/register/build`, `GET /venue/tx/:signature` |
 
 Sign-in: `POST /auth/nonce {wallet}` returns a message; the wallet signs those exact bytes (ed25519 `signMessage`, not a transaction); `POST /auth/verify {wallet, nonce, signature}` (base58 or base64) returns a session token valid for 7 days. Every authenticated query runs as a restricted database role with the user's id set, so row-level security applies.
@@ -58,7 +60,16 @@ There is one TypeScript service (Hono, zod-openapi) with five modules in `backen
 | `api` | REST endpoints, wallet sign-in and the OpenAPI spec | Markets, auth, trading, portfolio, thesis, settings, triggers |
 | `jobs` | Scheduler: funding and open-interest snapshots, trigger engine tick | Built |
 | `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix reads and unsigned transaction building |
-| `agent` | Trigger engine (plain code), settings, thesis capture; LLM messages and memory later | Triggers and thesis built |
+| `agent` | Trigger engine (plain code), settings, thesis capture, Claude-written alerts, close check-in, reframed portfolio, recaps, each with a template fallback | Built; agent chat and memory later |
+
+## How the Claude API is used
+
+The agent informs; the user makes every trade. It never blocks, delays, changes or places a trade, and it gives no advice or price predictions.
+
+- **Fast model (`claude-haiku-5-5`):** alerts for notifying triggers, thesis drafting, on-demand recaps. **Strong model (`claude-opus-5-5`, effort low):** the close check-in only.
+- **Tools offered (read only, no trading):** `get_price`, `get_history_stats`, `get_funding_and_oi`, `get_news` (stub), `get_position`, `get_thesis`, `get_user_memory`, `write_user_memory`. The facts are fetched through the same tools before the call, so every message stores its evidence (trigger snapshot, tool calls and results, model, tokens).
+- **Every feature has a deterministic template** used with no key, offline, on error, on timeout, past the request cap, or when the output fails the advice guard (`src/agent/guard.ts`) or carries a P&L figure. The check-in returns within 1.8 s (template if the model is slower) and the model's text replaces it when it arrives.
+- **Cost guards:** model calls only for notifying triggers (max 10 per user per day) and user requests; scheduled recaps are template only; `LLM_MAX_REQUESTS` per process; capped `max_tokens`; `maxRetries: 0`. Usage is logged per call and stored in `llm_calls`. Tests and `npm run eval` never call the API.
 
 ## How CoinGecko API is used
 

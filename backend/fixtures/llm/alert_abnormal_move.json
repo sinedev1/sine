@@ -1,0 +1,16 @@
+{
+  "key": "alert:abnormal_move",
+  "purpose": "alert",
+  "model": "claude-haiku-5-5",
+  "recorded_at": "2026-12-04T11:50:10.159Z",
+  "text": "SOL fell 9.5% over 24 hours to 90.5, about 2.4 standard deviations against your long, and a drop that size happens roughly once every 121 days for SOL. Your thesis says \"If it closes below 85 the range has broken and I am wrong,\" and that invalidation is still active and not hit. The price is about 6.1% above 85, and the liquidation price of 68.39 is 24.4% away.",
+  "tool_calls": [],
+  "usage": {
+    "requests": 1,
+    "input_tokens": 2590,
+    "output_tokens": 422,
+    "cache_read_tokens": 0,
+    "cost_usd": 0
+  },
+  "user_prompt": "A trigger fired for one of the trader's positions: abnormal_move (medium severity).\nFacts (JSON):\n{\"trigger\":{\"kind\":\"abnormal_move\",\"severity\":\"medium\",\"fired_at\":\"2026-12-01T14:00:00.000Z\"},\"position\":{\"market\":\"SOL\",\"side\":\"long\",\"size\":2.99940012,\"entry_price\":100.02,\"mark_price\":90.5,\"leverage\":3,\"liq_price\":68.389744,\"liq_distance_pct\":24.431,\"margin_health\":0.905,\"unrealized_pnl_usd\":-28.55,\"pnl_pct_of_collateral\":-28.55,\"opened_at\":\"2026-12-01T12:00:00.000Z\"},\"market\":{\"price\":90.5,\"at\":\"2026-12-01T14:00:00.000Z\",\"change_24h_pct\":-9.5,\"daily_stdev_pct\":4,\"funding_rate_pct_per_hour\":0,\"funding_source\":\"script\",\"funding_percentile\":null,\"funding_percentile_source\":null,\"oi_change_1h_pct\":null,\"oi_change_24h_pct\":null},\"details\":{\"z_score\":-2.375,\"move_against_position\":true,\"threshold_sigma\":2},\"tool_results_already_fetched\":[{\"tool\":\"get_thesis\",\"input\":{\"position_id\":\"b6831e6e-b4fb-4a34-839a-def6982553b4\"},\"output\":{\"reasoning_in_users_words\":\"SOL has held the 95-100 range for two weeks and I expect a move back to 115 over the next two weeks. If it closes below 85 the range has broken and I am wrong.\",\"horizon\":{\"days\":14},\"horizon_ends_at\":\"2026-12-15T12:00:00.000Z\",\"target\":115,\"invalidations\":[{\"type\":\"price_level\",\"params\":{\"price\":85,\"direction\":\"below\"},\"status\":\"active\",\"hit_at\":null}]}},{\"tool\":\"get_history_stats\",\"input\":{\"market\":\"SOL\",\"move_pct\":-9.5},\"output\":{\"market\":\"SOL\",\"daily_move_stdev_pct\":4,\"typical_daily_move_pct\":1.597,\"move_pct\":-9.5,\"move_in_stdevs\":-2.38,\"frequency\":{\"sentence\":\"A daily drop of 9.5% or more happens about once every 121 days for SOL.\",\"once_every_days\":121.3,\"not_seen_in_days\":null},\"max_drawdown_365d_pct\":-57.56,\"lookback_days\":364,\"source\":\"CoinGecko market_chart history (sine derived stats)\"}}]}\n\nA plain factual draft built from the same data, for reference (you may rewrite it):\nSOL moved -9.5% in 24 hours, about 2.4 times its typical daily move of 4.0%, against your long. A daily drop of 9.5% or more happens about once every 121 days for SOL. Your thesis: \"SOL has held the 95-100 range for two weeks and I expect a move back to 115 over the next two weeks. If it closes below 85 the range has br…\". None of your invalidation conditions has been hit; the nearest, SOL below 85.00, is 6.1% away.\n\nWrite the alert now: two to four sentences, information only."
+}

@@ -23,7 +23,7 @@ import { checkAdvice } from './guard.js';
 import type { Llm, LlmResult } from './llm.js';
 import { messageDto, type FeedMessage } from './messages.js';
 import { loadSettings, type Settings } from './settings.js';
-import { describeInvalidation, fmtAbsPct, fmtDuration, fmtPct, fmtPrice, quoteThesis } from './templates.js';
+import { describeInvalidation, fmtAbsPct, fmtDuration, fmtPct, fmtPrice, quoted, quoteThesis } from './templates.js';
 import { invalidationHit } from './triggers.js';
 import { loadThesis, type Thesis } from './thesis.js';
 import { historyStats, ToolSession, TOOL_DEFS } from './tools.js';
@@ -283,7 +283,7 @@ export function checkinTemplate(market: string, side: string, card: Record<strin
     .filter((c) => c.type === 'price_level' && c.status === 'active' && c.distance_pct !== null)
     .sort((a, b) => a.distance_pct! - b.distance_pct!)[0];
   const parts: string[] = [];
-  parts.push(q ? `When you opened this ${market} ${side}, you wrote: "${q}".` : `You did not record a thesis for this ${market} ${side}.`);
+  parts.push(q ? `When you opened this ${market} ${side}, you wrote: ${quoted(q)}` : `You did not record a thesis for this ${market} ${side}.`);
   if (inv.status === 'not_hit') parts.push(`None of your invalidation conditions has been hit${nearest ? `; the nearest, ${nearest.description}, is ${fmtAbsPct(nearest.distance_pct)} away` : ''}.`);
   else if (inv.status === 'none_set') parts.push('You set no invalidation condition the agent can check.');
   const freq = move.frequency_sentence ? ` ${move.frequency_sentence}` : '';

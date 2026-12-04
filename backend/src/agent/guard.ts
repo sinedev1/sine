@@ -9,7 +9,8 @@
 const RULES: Array<{ id: string; re: RegExp }> = [
   { id: 'should', re: /\b(you|we|i) (should|ought to|must|need to)\b/i },
   { id: 'should_bare', re: /\bshould (buy|sell|close|hold|add|reduce|exit|cut|take|stay|wait|keep|consider|short|long)\b/i },
-  { id: 'recommend', re: /\b(i |we )?(recommend|suggest|advise|urge)(s|ed|ing)?\b/i },
+  // "suggested" alone is allowed: the thesis drafter labels levels it proposes "suggested".
+  { id: 'recommend', re: /\b(recommend|advise|urge)(s|ed|ing)?\b|\b(i|we|i'd|we'd) suggest\b|\bsuggest(s|ing)? (that )?you\b/i },
   { id: 'consider_action', re: /\bconsider(ing)? (closing|selling|buying|adding|reducing|exiting|cutting|taking|hedging|holding|shorting|averaging|moving your stop)\b/i },
   { id: 'imperative_trade', re: /(^|[.!?]\s+)(buy|sell|close|hold|exit|short|add to|cut|take profit|average down|stay in|hang on|don'?t sell|don'?t close|don'?t panic)\b/i },
   { id: 'time_to', re: /\b(good|great|right|perfect|best) (time|moment|opportunity) to\b|\btime to (buy|sell|exit|close|add)\b/i },
@@ -47,6 +48,11 @@ export function checkAdvice(text: string, userWords: string[] = []): GuardResult
 }
 
 /** Light structural checks for alert text: 1 to 5 sentences, not empty, not too long. */
+/** Alerts carry no profit or loss figures (the user may hide numbers): no dollar amounts, no percent of collateral. */
+export function mentionsPnl(text: string): boolean {
+  return /\$\s?\d|\d\s?%\s+of (your |the )?collateral|\b(profit|loss|p&l|pnl)\b[^.]{0,25}\d/i.test(text);
+}
+
 export function checkAlertShape(text: string): boolean {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
   return text.length > 20 && text.length <= 900 && sentences.length >= 1 && sentences.length <= 5;

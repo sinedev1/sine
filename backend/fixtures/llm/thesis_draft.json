@@ -1,0 +1,16 @@
+{
+  "key": "thesis_draft",
+  "purpose": "thesis_draft",
+  "model": "claude-haiku-5-5",
+  "recorded_at": "2026-12-04T11:48:58.960Z",
+  "text": "{\"horizon_days\": 14, \"target\": 115, \"invalidations\": [{\"type\": \"price_level\", \"params\": {\"price\": 85, \"direction\": \"below\"}, \"origin\": \"from_text\", \"why\": \"Trader stated a close below 85 breaks the range and proves the thesis wrong.\"}], \"notes\": [\"The trader stated a close below 85, so no suggested level was added; the stated level is the only invalidation.\"]}",
+  "tool_calls": [],
+  "usage": {
+    "requests": 1,
+    "input_tokens": 568,
+    "output_tokens": 136,
+    "cache_read_tokens": 0,
+    "cost_usd": 0
+  },
+  "user_prompt": "Position facts (JSON): {\"market\":\"SOL\",\"side\":\"long\",\"entry_price\":100.02,\"mark_price\":100,\"liquidation_price\":68.38974358974359,\"daily_move_stdev_pct\":4}\n\nThe trader wrote:\n\"\"\"SOL has held the 95-100 range for two weeks and I expect a move back to 115 over the next two weeks. If it closes below 85 the range has broken and I am wrong.\"\"\""
+}

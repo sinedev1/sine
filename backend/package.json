@@ -21,7 +21,10 @@
     "fixtures:record:phoenix": "tsx scripts/record-phoenix-fixtures.ts",
     "phoenix:read": "tsx scripts/phoenix-read.ts",
     "harness": "tsx scripts/harness.ts",
-    "phoenix:build-check": "tsx scripts/phoenix-build-check.ts"
+    "phoenix:build-check": "tsx scripts/phoenix-build-check.ts",
+    "eval": "OFFLINE=1 NODE_ENV=test DISABLE_JOBS=1 LLM_MODE=off tsx scripts/eval.ts",
+    "demo": "tsx scripts/demo.ts",
+    "llm:record": "tsx scripts/llm-record.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",

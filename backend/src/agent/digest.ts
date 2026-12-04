@@ -256,8 +256,9 @@ export function digestTemplate(d: DigestData, hidden: boolean): string {
   else if (d.portfolio.result_pct !== null) parts.push(`${label}. Portfolio result for the period: ${fmtPct(d.portfolio.result_pct, 2)}.`);
   else parts.push(`${label}.`);
   const a = d.activity;
-  const act = [a.opened ? `opened ${a.opened}` : null, a.closed ? `closed ${a.closed}` : null, a.liquidated ? `${a.liquidated} liquidated` : null].filter(Boolean);
-  parts.push(act.length ? `You ${act.join(', ')} position${a.opened + a.closed + a.liquidated === 1 ? '' : 's'}; the agent wrote ${a.alerts} alert${a.alerts === 1 ? '' : 's'}.` : `No trades this period; the agent wrote ${a.alerts} alert${a.alerts === 1 ? '' : 's'}.`);
+  const n = (k: number) => `${k} position${k === 1 ? '' : 's'}`;
+  const act = [a.opened ? `opened ${n(a.opened)}` : null, a.closed ? `closed ${n(a.closed)}` : null, a.liquidated ? `had ${n(a.liquidated)} liquidated` : null].filter(Boolean);
+  parts.push(act.length ? `You ${act.join(', ')}; the agent wrote ${a.alerts} alert${a.alerts === 1 ? '' : 's'}.` : `No trades this period; the agent wrote ${a.alerts} alert${a.alerts === 1 ? '' : 's'}.`);
   const active = d.positions.filter((p) => p.group === 'active');
   const longTerm = d.positions.filter((p) => p.group === 'long_term');
   for (const p of active.slice(0, 4)) {

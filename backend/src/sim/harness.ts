@@ -159,6 +159,10 @@ export interface ScenarioResult {
   positionId: string | null;
   positionStatus: string | null;
   responses: Array<{ step: number; action: string; status: number; body: unknown }>;
+  /** Agent feed at the end (alerts and check-ins), oldest first. */
+  messages: Array<{ kind: string; type: string; body: string; generator: string; notified: boolean; evidence: Record<string, unknown> }>;
+  /** Check-in fetched right before each close action, when the scenario closes. */
+  checkins: unknown[];
   ok: boolean;
 }
 
@@ -248,11 +252,12 @@ export class Harness {
   }
 }
 
-export async function runScenario(s: Scenario): Promise<ScenarioResult> {
+export async function runScenario(s: Scenario, opts: { llm?: Llm } = {}): Promise<ScenarioResult> {
   const markets: Record<string, Partial<FeedState> & { price: number }> = {};
   for (const a of ASSETS) markets[a.symbol] = { price: a.symbol === s.market ? s.initial_price : 1000, dailyStdevPct: s.daily_stdev_pct };
-  const h = await new Harness(s.start_at).init(markets);
+  const h = await new Harness(s.start_at).init(markets, { llm: opts.llm });
   const responses: ScenarioResult['responses'] = [];
+  const checkins: unknown[] = [];
   try {
     await h.signIn();
     if (s.settings) {
@@ -282,6 +287,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       if (st.oi_change_24h_pct !== undefined) patch.oiChange24hPct = st.oi_change_24h_pct;
       h.feed.set(s.market, patch);
       if (st.action?.type === 'close' || st.action?.type === 'close_build') {
+        checkins.push((await h.call('GET', `/positions/${positionId}/close/checkin`)).body);
         const r = await h.close(positionId!, st.action.pct ?? 100, st.action.type === 'close');
         responses.push({ step: i, action: st.action.type, status: r.status, body: r.body });
       } else if (st.action?.type === 'round_trips') {
@@ -302,7 +308,10 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       JSON.stringify(firedKinds) === JSON.stringify(s.expect.fired) &&
       JSON.stringify(notifiedKinds) === JSON.stringify(s.expect.notified) &&
       (s.expect.position_status === undefined || s.expect.position_status === status);
-    return { name: s.name, fired: [...h.fired], notified: [...h.notifier.sent], firedKinds, notifiedKinds, positionId, positionStatus: status, responses, ok };
+    await h.services.messenger.drain();
+    await h.services.checkins.drain();
+    const messages = ((await h.call('GET', '/agent/feed?include_dismissed=true&limit=200')).body.messages as ScenarioResult['messages']).reverse();
+    return { name: s.name, fired: [...h.fired], notified: [...h.notifier.sent], firedKinds, notifiedKinds, positionId, positionStatus: status, responses, messages, checkins, ok };
   } finally {
     await h.shutdown();
   }

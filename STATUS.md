@@ -1,21 +1,22 @@
 # Status
 
-_Updated 4 Dec 2026 (milestone 2 complete, plus unsigned Phoenix transaction building)._
+_Updated 4 Dec 2026 (milestone 3 complete: the agent layer)._
 
 ## Run it
 
 ```sh
 cd backend && npm install && npm run dev     # http://localhost:8787, docs at /docs
 OFFLINE=1 npm run dev                         # CoinGecko and Phoenix from recorded fixtures, no keys
-npm test                                      # 120 tests, offline, one file at a time
+npm test                                      # 148 tests, offline, one file at a time
 npm run harness                               # scripted price paths -> which triggers fire
+npm run eval                                  # 18 scenarios: right triggers, no advice language (recorded model output)
+npm run demo [-- http://localhost:8787]       # whole paper flow against a running service
+npm run llm:record -- --yes                   # the only script that spends Claude credit (capped)
 npm run phoenix:read -- <wallet>              # Phoenix read calls once, live
 npm run phoenix:build-check -- [<wallet>]     # build unsigned Phoenix txs live + read-only simulation
 ```
 
 Keys come from the root `.env` (`.env.example` lists the names). With no CoinGecko key the service runs offline automatically. Trades run on the paper adapter unless `PERP_ADAPTER=phoenix`, which builds unsigned Solana mainnet transactions for the wallet to sign and send (needs `HELIUS_RPC_URL`).
-
-Git note: on this machine the Xcode license is not accepted, so `git` fails unless run with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 
 ## For the app (answers to app/STATUS.md "Needs from backend")
 
@@ -35,6 +36,10 @@ Git note: on this machine the Xcode license is not accepted, so `git` fails unle
 
 Verified on 4 Dec by hand against the running service (paper adapter, live CoinGecko): sign-in with a throwaway keypair, quote, build, confirm, thesis draft and save, positions, portfolio, settings, close build and confirm, triggers, venue account. Phoenix read calls run once live. Phoenix building verified live by building for a throwaway unfunded keypair (order, reduce-only close, deposit, registration: correct signers, simulation `AccountNotFound` as expected) and by read-only simulation against a public registered wallet (order and reduce-only close simulate OK, about 305k and 273k CU). No transaction was signed or sent.
 
+- **Milestone 3, the agent** (`backend/src/agent`): Claude-written alerts for notifying triggers (fast model, template fallback, advice guard, evidence stored) at `GET /agent/feed` and `POST /agent/messages/:id/dismiss`; the close check-in at `GET /positions/:id/close/checkin` for paper and Phoenix positions (template within 1.8 s, strong model replaces it, never gates close/build); LLM thesis drafting (rule-based fallback); reframed `GET /portfolio` with horizon P&L, moves against typical volatility, liquidation distance, a long-term group and a risk block that is never hidden; `hide_pnl` (show, positions, all) on portfolio, positions and recaps, with `?reveal=true`; recaps on the user's cadence (template) and on demand (model) at `GET /digests`, `/digests/latest`, `POST /digests`; `POST /demo/scenario` (dip replays the largest recorded 24h SOL drop, -12.6%; also invalidation, near_liquidation, recover, reset).
+
+Verified on 4 Dec: `npm test` 148/148 offline; `npm run eval` 18/18; `npm run demo` end to end against a running service, once with templates and once with the live model (real alert, check-in, thesis draft and recap seen). 9 real Claude API requests in the whole milestone, about $0.032 in total.
+
 ## Limits to know
 
 - **Funding:** the paper adapter and triggers use Phoenix's hourly rate and its own 30-day history when reachable, otherwise CoinGecko's aggregate (assumed per 8 hours) and sine's own snapshots (null until 24 samples).
@@ -42,13 +47,16 @@ Verified on 4 Dec by hand against the running service (paper adapter, live CoinG
 - **One paper position per market per wallet** (adding on the same side merges; the opposite side must be closed first).
 - **With `PERP_ADAPTER=phoenix`** positions and portfolio read the venue, and orders and closes build unsigned mainnet transactions. Theses and the `close_in_drawdown` check-in still need the paper adapter. Offline, or without `HELIUS_RPC_URL`, Phoenix building returns 501.
 - **Not yet run end to end with real funds:** the owner's wallet needs a Phoenix account and a few USDC first (REQUESTS.md).
-- **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later).
+- **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later); the alert is in the feed.
+- **The model check-in takes about 3 to 4 s** on Opus 5.5, so the first GET usually returns the template and the model text appears in the feed (and on the next GET within 15 minutes) a few seconds later.
+- **The demo overlay is per process and global:** a scenario moves the price for every user of that market until `reset`.
+- **Recorded model responses** in `backend/fixtures/llm` are replayed by key; their numbers belong to the recorded situation, so the eval checks their language, not their figures.
 
 ## Stubbed
 
-- LLM thesis drafter, agent messages, check-in card, reframed portfolio, hide-numbers, recap, demo scenario endpoint (milestone 3).
+- `get_news` tool (returns `available: false`; no news source yet).
 - Push delivery (`Notifier` interface, log-only).
 
-## Next (milestone 3)
+## Next
 
-Agent messages from fired triggers, the close check-in (`GET /positions/:id/close/checkin` from the stored `close_in_drawdown` snapshot), reframed portfolio, hide-numbers and recap, demo scenario endpoint.
+Weekly process review, agent chat and memory endpoints, push delivery, deployment (milestone 4).

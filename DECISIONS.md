@@ -120,3 +120,33 @@ Approved in OVERRIDES.md (3 Dec): a live demo with a few dollars of real USDC on
 - **Phoenix building is off when offline or without `HELIUS_RPC_URL`** (501 `not_enabled`). Offline tests use a fake RPC reader. They serve the SDK's one HTTP read (the exchange snapshot, trimmed to SOL, BTC and ETH) from a fixture, through a fetch stub that refuses every other URL.
 - **`close_in_drawdown` runs on paper closes only for now.** The engine's check uses the paper position model. Phoenix closes are never delayed either way.
 - **Pinned `@ellipsis-labs/rise@0.12.1` and `@solana/kit@8.6.0`** (Rise's peer range is `^8.4.0`).
+
+## Milestone 3 (4 Dec 2026): the agent layer
+
+### Market additions
+- `GET /markets/:symbol/history` uses CoinGecko `market_chart?days=1` (5-minute points) for every window, so 15m and 1h are coarser than requested; the response says so (`coarser_than_requested`, `note`) rather than interpolating. `index` is null (CoinGecko has no index price). The 1-day fixtures were recorded at 03:28 UTC, the rest at 00:17.
+- `venue.next_funding_at` snaps Phoenix's last funding time to the interval grid and rolls forward.
+- CORS allows any origin unless `CORS_ORIGINS` is set; bearer tokens, not cookies, so this is safe for now.
+
+### LLM use and budget
+- Models: `claude-haiku-5-5` for alerts, thesis drafting and on-demand recaps; `claude-opus-5-5` at effort low for the close check-in only. No `thinking` parameter. Tool choice is `auto` (forced tool choice is rejected with thinking on Opus 5.5).
+- The model is called only for notifying triggers (at most 10 per user per day) and for user requests (draft, check-in, on-demand recap). Scheduled recaps and non-notifying triggers are template only. `LLM_MAX_REQUESTS` caps requests per process; each call is at most three requests (two tool rounds), `maxRetries: 0`, with a timeout.
+- Facts are fetched through the same read-only tools before the call and passed in, so evidence exists even if the model calls no tool; the tools are still offered. Every call is logged and stored in `llm_calls` (tokens, cost, latency, outcome).
+- Tests, the eval and the harness never call the API: they use templates or `FixtureLlm` (recorded responses in `backend/fixtures/llm`, keyed by feature). `npm run llm:record -- --yes` is the only script that spends credit.
+
+### Output rules
+- Every model text passes the advice guard (should, recommend, "consider closing", imperatives, "time to", predictions, price targets, certainty, returns claims, buy the dip). The user's own quoted words are excluded. "suggested" on its own is allowed (the drafter labels proposed levels that way); "I suggest" and "suggest you" are not.
+- Alerts carry no P&L figure (no dollars, no percent of collateral) because the user may hide numbers; a model alert with one falls back to the template. Prices, moves and liquidation distance are always allowed.
+- A failing model text falls back to the template; the reason is stored in the evidence (`fallback_reason`).
+
+### Close check-in
+- `GET /positions/:id/close/checkin` waits at most 1.8 s for the model and otherwise returns the template; the model text replaces it in the stored message when it arrives. It is shown only when the position is in drawdown and no invalidation is hit. It never gates or delays `close/build` (tested in parallel). A check-in from the last 15 minutes is reused. Phoenix positions get one too, without a thesis.
+
+### Portfolio and hide-numbers
+- `hide_pnl`: `show`, `positions` (per-position P&L nulled), `all` (balances, collateral and notional nulled too). Money fields became nullable in `Position` and the portfolio account; the default `show` is unchanged. `?reveal=true` shows everything for one call without changing the setting. Liquidation price, distance and margin health are never hidden, and high-severity alerts always notify and appear in `reframed.risk`.
+- Positions with a horizon over 30 days (horizon class `long`) form a long-term group whose per-position P&L is hidden by default.
+- Moves are judged against the asset's daily standard deviation scaled by the square root of days held.
+
+### Recaps and demo
+- Recaps on the user's cadence (daily by default) are written by the 15-minute job from templates; the first waits until the user has a position. `POST /digests` writes one on demand with the model.
+- `POST /demo/scenario` is dev only (off when `NODE_ENV=production` unless `DEMO_ENABLED=1`) and paper only. It overlays a price multiplier on one market for the whole process. "dip" replays the largest 24h drop in the recorded 90-day SOL series (-12.59%, ending 3 Dec 13:00 UTC).

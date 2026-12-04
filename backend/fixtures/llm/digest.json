@@ -1,0 +1,16 @@
+{
+  "key": "digest",
+  "purpose": "digest",
+  "model": "claude-haiku-5-5",
+  "recorded_at": "2026-12-04T11:49:06.988Z",
+  "text": "Recap for the period ending 2026-12-01 14:00 UTC. Portfolio result: -$28.70, or -0.29% on $10,000 starting equity. You opened 1 position and closed none. SOL long is -9.5% since entry, with liquidation 24.4% away. Your thesis is recorded and marked intact, and none of its 1 invalidation condition (a close below 85) has been hit. Nothing currently needs your attention.",
+  "tool_calls": [],
+  "usage": {
+    "requests": 1,
+    "input_tokens": 746,
+    "output_tokens": 146,
+    "cache_read_tokens": 0,
+    "cost_usd": 0
+  },
+  "user_prompt": "Recap facts (JSON):\n{\"period\":{\"start\":\"2026-11-30T14:00:00.000Z\",\"end\":\"2026-12-01T14:00:00.000Z\",\"cadence\":\"on_demand\"},\"portfolio\":{\"equity_start_usd\":10000,\"equity_end_usd\":9971.295710857828,\"result_usd\":-28.7,\"result_pct\":-0.287},\"activity\":{\"opened\":1,\"closed\":0,\"liquidated\":0,\"alerts\":0},\"positions\":[{\"position_id\":\"76cf0384-4fc3-4e1c-8f44-fe086e12077d\",\"market\":\"SOL\",\"side\":\"long\",\"group\":\"active\",\"move_since_entry_pct\":-9.518,\"liquidation_distance_pct\":24.431222552769515,\"thesis\":{\"recorded\":true,\"in_your_words\":\"SOL has held the 95-100 range for two weeks and I expect a move back to 115 over the next two weeks. If it closes below 85 the range has broken and I am wrong.\",\"status\":\"intact\",\"conditions\":1,\"hit\":0}}],\"attention\":[]}\n\nA plain factual draft, for reference:\nRecap. Portfolio result for the period: -0.29%. You opened 1 position; the agent wrote 0 alerts. SOL long: -9.5% since entry, thesis intact, none of 1 condition hit (\"SOL has held the 95-100 range for two weeks and I expect a…\"). Nothing needs your attention.\n\nWrite the recap now."
+}

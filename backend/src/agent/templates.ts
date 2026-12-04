@@ -31,6 +31,9 @@ export function quoteThesis(reasoning: string | null | undefined, max = 140): st
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
+/** A quote of the user followed by a full stop, unless their words already end a sentence. */
+export const quoted = (q: string) => `"${q}"${/[.!?…]$/.test(q) ? '' : '.'}`;
+
 export interface InvalidationFact {
   type: string;
   params: Record<string, any>;
@@ -87,7 +90,7 @@ function thesisLine(ctx: AlertContext, market: string, price: number | null): st
   else if (near) inv = `None of your invalidation conditions has been hit; the nearest, ${market} ${near.direction} ${fmtPrice(near.level)}, is ${fmtAbsPct(near.distancePct)} away.`;
   else if (active.length) inv = 'None of your invalidation conditions has been hit.';
   else inv = 'You set no condition the agent can check.';
-  return `Your thesis: "${q}". ${inv}`;
+  return `Your thesis: ${quoted(q ?? '')} ${inv}`;
 }
 
 /** Two to four sentences: what happened, how it relates to the thesis, the facts. */
@@ -108,7 +111,7 @@ export function alertTemplate(ctx: AlertContext): string {
       const q = quoteThesis(s.thesis?.reasoning ?? ctx.thesis?.reasoning);
       return [
         `An invalidation condition you set for your ${market} ${side} has been met: ${cond}.`,
-        q ? `You wrote: "${q}".` : null,
+        q ? `You wrote: ${quoted(q)}` : null,
         `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry${liq ? `, and the position is ${liq}` : ''}.`,
       ]
         .filter(Boolean)
@@ -153,7 +156,7 @@ export function alertTemplate(ctx: AlertContext): string {
       return [
         `The time horizon you set for your ${market} ${side} ended ${s.horizon_ends_at ? `on ${new Date(s.horizon_ends_at).toUTCString().slice(5, 16)}` : 'now'}.`,
         `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry${s.thesis?.target ? `; your target was ${fmtPrice(s.thesis.target)}` : ''}.`,
-        q ? `You wrote: "${q}".` : null,
+        q ? `You wrote: ${quoted(q)}` : null,
       ]
         .filter(Boolean)
         .join(' ');

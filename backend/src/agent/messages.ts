@@ -13,7 +13,7 @@
 import type { Db } from '../db/index.js';
 import { iso } from '../db/index.js';
 import type { FiredTrigger, TriggerKind } from './index.js';
-import { checkAdvice, checkAlertShape } from './guard.js';
+import { checkAdvice, checkAlertShape, mentionsPnl } from './guard.js';
 import type { Llm, LlmResult } from './llm.js';
 import { loadSettings } from './settings.js';
 import { alertTemplate, ALERT_TITLES } from './templates.js';
@@ -27,7 +27,7 @@ Rules:
 - Say what happened, how it relates to the trader's own thesis and invalidation conditions (quote a few of their words in double quotes if useful), and the relevant facts.
 - Every number must come from the facts given or from a tool result. Never use outside knowledge of prices, events or news.
 - Information only, never advice: do not tell the trader to buy, sell, close, hold, add, reduce or wait; never write "should", "consider", "recommend" or "suggest"; make no prediction about where price goes next.
-- No dollar amounts of profit or loss (the trader may have hidden them). Use percentages of price and the distance to liquidation.
+- No profit or loss figures at all, in dollars or as a percent of collateral (the trader may have hidden them). Use moves in price and the distance to liquidation.
 - Calm, specific, brief. Not preachy, not alarmed.`;
 
 /** Kinds that get a written alert. */
@@ -185,6 +185,7 @@ export class AgentMessenger {
           const g = checkAdvice(llmResult.text, userWords);
           if (!g.ok) fallbackReason = `guard:${g.violations.map((v) => v.rule).join(',')}`;
           else if (!checkAlertShape(llmResult.text)) fallbackReason = 'shape';
+          else if (mentionsPnl(llmResult.text)) fallbackReason = 'pnl_figure';
           else {
             body = llmResult.text;
             generator = 'llm';
