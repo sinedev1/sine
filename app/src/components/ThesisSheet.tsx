@@ -1,9 +1,12 @@
 /**
- * Thesis at entry: why, for how long, and what would prove it wrong. Optional
- * and skippable. Shown after an order confirms, and from a position's
- * "Your plan" link to view and edit. Uses POST /positions/:id/thesis/draft to
- * turn the user's words into suggested conditions (nothing is saved until
- * "Save the plan"), then PUT /positions/:id/thesis.
+ * Thesis at entry, in two short steps so each one has a single job:
+ *   1. why, and for how long
+ *   2. what would prove it wrong (suggested from the user's words)
+ * Optional and skippable. Shown after an order confirms, and from a position's
+ * "Your plan" link to view and edit. Step 2 calls POST
+ * /positions/:id/thesis/draft once to suggest conditions (nothing is saved
+ * until "Save the plan"), then PUT /positions/:id/thesis. A target price saved
+ * earlier is kept; it is no longer asked for here.
  */
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -11,7 +14,7 @@ import { api } from "../api/client";
 import type { InvalidationInput, InvalidationType, Position, Thesis } from "../api/types";
 import { invalidationLabel } from "../api/cards";
 import { Icon } from "../brand/Icon";
-import { parseAmount, priceText } from "../lib/format";
+import { parseAmount } from "../lib/format";
 import { waveName } from "../lib/markets";
 import { t as s } from "../strings";
 import { color as C, radius, space } from "../theme/tokens";
@@ -20,7 +23,7 @@ import { Choice, TextField } from "./controls";
 import { Sheet } from "./overlays";
 import { Button, LinkButton, ring, T } from "./primitives";
 
-type Cond = { key: string; type: InvalidationType; params: Record<string, unknown>; on: boolean; why?: string; status?: "active" | "hit" | "cleared" };
+type Cond = { key: string; mine?: boolean; type: InvalidationType; params: Record<string, unknown>; on: boolean; why?: string; status?: "active" | "hit" | "cleared" };
 
 const HORIZONS = [
   { value: 1, label: "thesis.h1d" },
@@ -36,38 +39,42 @@ const key = () => `c${++seq}`;
 export type PlanTarget = Pick<Position, "id" | "market" | "side" | "entry_price">;
 
 export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTarget | null; mode: "new" | "edit"; onClose: () => void; onSaved?: (t: Thesis) => void }) {
+  const [step, setStep] = useState<"why" | "wrong">("why");
   const [loading, setLoading] = useState(false);
   const [reasoning, setReasoning] = useState("");
   const [days, setDays] = useState<number | null>(null);
-  const [targetPrice, setTargetPrice] = useState("");
+  const [targetPrice, setTargetPrice] = useState<number | null>(null);
   const [conds, setConds] = useState<Cond[]>([]);
   const [drafting, setDrafting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const targetId = target?.id ?? null;
   // load the saved plan when editing
   useEffect(() => {
+    setStep("why");
     setReasoning("");
     setDays(null);
-    setTargetPrice("");
+    setTargetPrice(null);
     setConds([]);
     setNote(null);
     setError(null);
-    if (!target || mode !== "edit") return;
+    if (!targetId || mode !== "edit") return;
     setLoading(true);
     api
-      .thesis(target.id)
+      .thesis(targetId)
       .then(({ thesis }) => {
         if (!thesis) return;
         setReasoning(thesis.reasoning);
         setDays(thesis.horizon?.days ? Math.round(thesis.horizon.days) : 0);
-        setTargetPrice(thesis.target ? String(thesis.target) : "");
+        setTargetPrice(thesis.target ?? null);
         setConds(thesis.invalidations.map((i) => ({ key: key(), type: i.type, params: i.params, on: true, status: i.status })));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [target, mode]);
+    // keyed on the id: callers pass a fresh target object on every render
+  }, [targetId, mode]);
 
   if (!target) return null;
   const market = target.market;
@@ -83,7 +90,7 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
     try {
       const d = await api.draftThesis(target.id, reasoning.trim());
       if (days === null && d.draft.horizon?.days) setDays(Math.round(d.draft.horizon.days));
-      if (!targetPrice && d.draft.target) setTargetPrice(String(d.draft.target));
+      if (targetPrice === null && d.draft.target) setTargetPrice(d.draft.target);
       setConds((cs) => {
         const have = new Set(cs.map((c) => `${c.type}:${JSON.stringify(c.params)}`));
         const add = d.draft.invalidations
@@ -91,7 +98,7 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
           .map((i) => ({ key: key(), type: i.type, params: i.params, on: i.origin === "from_text", why: i.why }));
         return [...cs, ...add];
       });
-      setNote(d.notes[0] ?? s("thesis.drafted"));
+      setNote(d.draft.invalidations.length ? null : s("thesis.noConds"));
     } catch (e) {
       setError(tradeMessage(e));
     } finally {
@@ -101,7 +108,17 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
 
   const addPriceLine = () => {
     const price = Math.round(target.entry_price * (long ? 0.95 : 1.05) * 100) / 100;
-    setConds((cs) => [...cs, { key: key(), type: "price_level", params: { price, direction: long ? "below" : "above" }, on: true }]);
+    setConds((cs) => [...cs, { key: key(), type: "price_level", params: { price, direction: long ? "below" : "above" }, on: true, mine: true }]);
+  };
+
+  const next = () => {
+    if (!reasoning.trim()) {
+      setError(s("thesis.needWords"));
+      return;
+    }
+    setError(null);
+    setStep("wrong");
+    if (conds.length === 0) void suggest();
   };
 
   const save = async () => {
@@ -109,7 +126,6 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
       setError(s("thesis.needWords"));
       return;
     }
-    const tgt = parseAmount(targetPrice);
     const invalidations = conds
       .filter((c) => c.on)
       .map((c) => ({ type: c.type, params: c.params }) as InvalidationInput)
@@ -120,7 +136,7 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
       const saved = await api.saveThesis(target.id, {
         reasoning: reasoning.trim(),
         horizon: days ? { days } : null,
-        target: Number.isFinite(tgt) && tgt > 0 ? tgt : null,
+        target: targetPrice && targetPrice > 0 ? targetPrice : null,
         invalidations,
       });
       onSaved?.(saved as unknown as Thesis);
@@ -132,40 +148,37 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
     }
   };
 
+  const why = step === "why";
   return (
     <Sheet
       visible
       testID="thesis-sheet"
-      title={mode === "new" ? s("thesis.title") : s("thesis.editTitle", { market: waveName(market) })}
+      title={!why ? s("thesis.wrongTitle") : mode === "new" ? s("thesis.title") : s("thesis.editTitle", { market: waveName(market) })}
       onClose={onClose}
       footer={
-        <View style={{ gap: space[3] }}>
+        <View style={{ gap: space[2] }}>
           {error && (
             <T step="small" weight="medium" tone={C.trough} accessibilityLiveRegion="polite">
               {error}
             </T>
           )}
-          <View style={{ flexDirection: "row", gap: space[3], justifyContent: "flex-end", flexWrap: "wrap" }}>
-            <Button tone="quiet" label={mode === "new" ? s("thesis.skip") : s("btn.cancel")} onPress={onClose} />
-            <Button tone="hero" label={saving ? s("thesis.saving") : s("thesis.save")} disabled={saving} onPress={() => !saving && save()} />
+          {why ? (
+            <Button big tone="hero" label={s("thesis.next")} onPress={next} />
+          ) : (
+            <Button big tone="hero" label={saving ? s("thesis.saving") : s("thesis.save")} disabled={saving || drafting} onPress={() => !saving && !drafting && save()} />
+          )}
+          <View style={{ flexDirection: "row", justifyContent: "center" }}>
+            {why ? (
+              <LinkButton label={mode === "new" ? s("thesis.skip") : s("btn.cancel")} onPress={onClose} />
+            ) : (
+              <LinkButton label={s("thesis.back")} onPress={() => setStep("why")} />
+            )}
           </View>
         </View>
       }
     >
-      <View style={{ gap: space[5] }}>
-        <T step="body" tone={C.inkSoft}>
-          {mode === "new" ? s("thesis.intro") : s("thesis.editIntro")}
-        </T>
-        {loading && (
-          <T step="small" tone={C.inkSoft}>
-            {s("thesis.loading")}
-          </T>
-        )}
-
-        <View style={{ gap: space[2] }}>
-          <T step="body" weight="medium">
-            {s("thesis.why")}
-          </T>
+      {why ? (
+        <View style={{ gap: space[4], paddingBottom: space[2] }}>
           <TextField
             multiline
             value={reasoning}
@@ -173,62 +186,35 @@ export function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTa
               setReasoning(v.slice(0, 4000));
               setError(null);
             }}
-            placeholder={s(long ? "thesis.whyPlaceholderLong" : "thesis.whyPlaceholderShort", { market })}
+            placeholder={loading ? s("thesis.loading") : s(long ? "thesis.whyPlaceholderLong" : "thesis.whyPlaceholderShort", { market })}
             accessibilityLabel={s("thesis.why")}
           />
-        </View>
-
-        <View style={{ gap: space[2] }}>
-          <T step="body" weight="medium">
-            {s("thesis.horizon")}
-          </T>
           <Choice label={s("thesis.horizon")} value={days} onChange={setDays} options={HORIZONS.map((h) => ({ value: h.value, label: s(h.label) }))} />
-        </View>
-
-        <View style={{ gap: space[2] }}>
-          <T step="body" weight="medium">
-            {s("thesis.wrong")}
-          </T>
           <T step="small" tone={C.inkSoft}>
-            {s("thesis.wrongHint")}
+            {s("thesis.short")}
           </T>
-          <View style={{ marginTop: space[2] }}>
-            {conds.map((c) => (
-              <CondRow
-                key={c.key}
-                c={c}
-                market={market}
-                onToggle={() => setConds((cs) => cs.map((x) => (x.key === c.key ? { ...x, on: !x.on } : x)))}
-                onPrice={(price) => setConds((cs) => cs.map((x) => (x.key === c.key ? { ...x, params: { ...x.params, price } } : x)))}
-              />
-            ))}
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[5], marginTop: space[2] }}>
-            <LinkButton label={drafting ? s("thesis.drafting") : s("thesis.suggest")} onPress={() => !drafting && suggest()} />
-            <LinkButton label={s("thesis.addPrice")} onPress={addPriceLine} />
-          </View>
-          {note && (
-            <T step="small" tone={C.inkSoft}>
-              {note}
-            </T>
+        </View>
+      ) : (
+        <View style={{ paddingBottom: space[2] }}>
+          <T step="small" tone={C.inkSoft} style={{ paddingBottom: space[3] }}>
+            {drafting ? s("thesis.drafting") : (note ?? s("thesis.wrongHint"))}
+          </T>
+          {conds.map((c) => (
+            <CondRow
+              key={c.key}
+              c={c}
+              market={market}
+              onToggle={() => setConds((cs) => cs.map((x) => (x.key === c.key ? { ...x, on: !x.on } : x)))}
+              onPrice={(price) => setConds((cs) => cs.map((x) => (x.key === c.key ? { ...x, params: { ...x.params, price } } : x)))}
+            />
+          ))}
+          {!drafting && (
+            <View style={{ marginTop: space[3] }}>
+              <LinkButton label={s("thesis.addPrice")} onPress={addPriceLine} />
+            </View>
           )}
         </View>
-
-        <View style={{ gap: space[2] }}>
-          <T step="body" weight="medium">
-            {s("thesis.target")}
-          </T>
-          <TextField
-            prefix="$"
-            value={targetPrice}
-            onChangeText={(v) => setTargetPrice(v.replace(/[^0-9.]/g, ""))}
-            inputMode="decimal"
-            keyboardType="decimal-pad"
-            placeholder={priceText(market, target.entry_price).slice(1)}
-            accessibilityLabel={s("thesis.target")}
-          />
-        </View>
-      </View>
+      )}
     </Sheet>
   );
 }
@@ -263,11 +249,6 @@ function CondRow({ c, market, onToggle, onPrice }: { c: Cond; market: string; on
           <T step="body" figures>
             {invalidationLabel(c, market)}
           </T>
-          {c.why && (
-            <T step="small" tone={C.inkSoft}>
-              {c.why}
-            </T>
-          )}
           {status && (
             <T step="small" weight="medium" tone={c.status === "hit" ? C.trough : C.inkSoft}>
               {status}
@@ -275,7 +256,7 @@ function CondRow({ c, market, onToggle, onPrice }: { c: Cond; market: string; on
           )}
         </View>
       </Pressable>
-      {c.type === "price_level" && c.on && (
+      {c.type === "price_level" && c.on && c.mine && (
         <View style={{ paddingLeft: 36 }}>
           <TextField
             prefix="$"

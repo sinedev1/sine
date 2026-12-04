@@ -123,7 +123,7 @@ export function CloseDialog({
   const body =
     hidePnl || p.hidden || pnl === null
       ? s("confirm.closeBodyHidden")
-      : s("confirm.closeBody", { pnl: pnl >= 0 ? s("pos.pnlUp", { amount: money(pnl) }) : s("pos.pnlDown", { amount: money(-pnl) }) });
+      : pnl >= 0 ? s("confirm.closeUp", { amount: money(pnl) }) : s("confirm.closeDown", { amount: money(-pnl) });
   return (
     <ConfirmDialog
       visible

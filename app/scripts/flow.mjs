@@ -128,9 +128,9 @@ try {
   await shot("10-thesis");
   if (full) {
     await type('textarea[aria-label="Why you are riding"]', "SOL held 60 three times this month. I think it climbs back to 75 within a week. Wrong if it closes below 60.");
-    await must("Suggest from my words");
-    await sleep(2500);
     await must("1 week");
+    await must("Next");
+    await sleep(4000);
     await must("Save the plan");
     await waitText("Plan saved");
   } else {
