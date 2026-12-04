@@ -1,0 +1,229 @@
+/**
+ * "Your positions" and "History" tabs with counts, position rows and calm empty states.
+ * Phone layout: market and result on line one, facts in two columns on line two,
+ * Close position on line three.
+ */
+import { Pressable, View } from "react-native";
+import { Icon } from "../brand/Icon";
+import { MarketGlyph } from "../brand/MarketGlyph";
+import { t as s } from "../strings";
+import { color as C, space, typeScale } from "../theme/tokens";
+import { money, pnlText, priceText, sizeText } from "../lib/format";
+import { waveName } from "../lib/markets";
+import type { Side } from "../lib/trading";
+import { Badge, LinkButton, Pill, ring, T } from "./primitives";
+
+export type PositionsTab = "open" | "history";
+
+export type OpenRow = {
+  id: string;
+  symbol: string;
+  side: Side;
+  amplitude: number;
+  margin: number;
+  entry: number;
+  liquidation: number;
+  pnl: number;
+};
+
+export type ClosedRow = {
+  id: string;
+  symbol: string;
+  side: Side;
+  amplitude: number;
+  size: number;
+  entry: number;
+  exit: number;
+  pnl: number;
+  reason: "closed" | "liquidated";
+};
+
+function Pnl({ value, big }: { value: number; big?: boolean }) {
+  const up = value >= 0;
+  const tone = up ? C.crest : C.trough;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={up ? "arrow-up" : "arrow-down"} size={big ? 22 : 16} color={tone} />
+      <T step={big ? "subtitle" : "body"} weight="medium" tone={tone} figures numberOfLines={1}>
+        {pnlText(value)}
+      </T>
+    </View>
+  );
+}
+
+export function SideTag({ side, amplitude }: { side: Side; amplitude: number }) {
+  const tone = side === "crest" ? C.crest : C.trough;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={side} size={18} color={tone} />
+      <T step="small" weight="medium" tone={tone} figures>
+        {side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}, {amplitude}×
+      </T>
+    </View>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={{ width: "50%", paddingRight: space[4], marginBottom: space[3] }} accessible accessibilityLabel={`${label}: ${value}`}>
+      <T step="label" tone={C.inkSoft}>
+        {label}
+      </T>
+      <T step="small" weight="medium" figures style={{ marginTop: 2 }}>
+        {value}
+      </T>
+    </View>
+  );
+}
+
+function Market({ symbol, side, amplitude }: { symbol: string; side: Side; amplitude: number }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexShrink: 1 }}>
+      <MarketGlyph symbol={symbol} size={32} />
+      <View style={{ gap: 2 }}>
+        <T step="body" weight="medium">
+          {waveName(symbol)}
+        </T>
+        <SideTag side={side} amplitude={amplitude} />
+      </View>
+    </View>
+  );
+}
+
+export function EmptyState({ line, action, onAction }: { line: string; action?: string; onAction?: () => void }) {
+  return (
+    <View style={{ paddingTop: space[7], paddingBottom: space[6], gap: space[2] }}>
+      <T step="subtitle" weight="regular" tone={C.inkSoft}>
+        {line}
+      </T>
+      {action && <LinkButton label={action} onPress={onAction} />}
+    </View>
+  );
+}
+
+export function Positions(p: {
+  open: OpenRow[];
+  history: ClosedRow[];
+  tab: PositionsTab;
+  onTab: (t: PositionsTab) => void;
+  sample?: boolean;
+  onClose?: (id: string) => void;
+  onChooseWave?: () => void;
+  onSelectMarket?: (symbol: string) => void;
+}) {
+  const tabs: { id: PositionsTab; label: string; count: number }[] = [
+    { id: "open", label: s("pos.title"), count: p.open.length },
+    { id: "history", label: s("nav.history"), count: p.history.length },
+  ];
+  return (
+    <View style={{ paddingTop: space[5], paddingHorizontal: space[4], paddingBottom: space[9], borderTopWidth: 1, borderTopColor: C.ink }}>
+      <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space[5], alignItems: "center" }}>
+        {tabs.map((x) => {
+          const on = p.tab === x.id;
+          return (
+            <Pressable
+              key={x.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${x.label}, ${x.count}`}
+              onPress={() => p.onTab(x.id)}
+              style={(st) => [
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space[2],
+                  paddingVertical: space[2],
+                  minHeight: 44,
+                  borderBottomWidth: 2,
+                  borderBottomColor: on ? C.ink : "transparent",
+                },
+                ring((st as { focused?: boolean }).focused),
+              ]}
+            >
+              <T step="bodyL" weight="medium" tone={on ? C.ink : C.inkSoft} style={{ letterSpacing: typeScale.subtitle.tracking * 19 }}>
+                {x.label}
+              </T>
+              <View style={{ minWidth: 24, height: 24, paddingHorizontal: space[2], borderRadius: 999, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }}>
+                <T step="label" figures style={{ letterSpacing: 0 }}>
+                  {x.count}
+                </T>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {p.sample && (p.open.length > 0 || p.history.length > 0) && (
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2], marginTop: space[4] }}>
+          <Badge label={s("app.sampleBadge")} />
+          <T step="small" tone={C.inkSoft} style={{ flex: 1 }}>
+            {s("app.sampleNote")}
+          </T>
+        </View>
+      )}
+
+      {p.tab === "open" ? (
+        p.open.length === 0 ? (
+          <EmptyState line={s("empty.positions")} action={s("empty.positionsCta")} onAction={p.onChooseWave} />
+        ) : (
+          <View style={{ marginTop: space[4] }}>
+            {p.open.map((x) => (
+              <View key={x.id} style={{ paddingVertical: space[5], borderTopWidth: 1, borderTopColor: C.stone, gap: space[4] }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: space[4] }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${waveName(x.symbol)}`}
+                    onPress={() => p.onSelectMarket?.(x.symbol)}
+                    style={(st) => [{ flexShrink: 1 }, ring((st as { focused?: boolean }).focused)]}
+                  >
+                    <Market symbol={x.symbol} side={x.side} amplitude={x.amplitude} />
+                  </Pressable>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <T step="label" tone={C.inkSoft}>
+                      {s("pos.pnl")}
+                    </T>
+                    <Pnl value={x.pnl} big />
+                  </View>
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>
+                  <Fact label={s("ticket.margin")} value={money(x.margin)} />
+                  <Fact label={s("ticket.entry")} value={priceText(x.symbol, x.entry)} />
+                  <Fact label={s("ticket.liquidation")} value={priceText(x.symbol, x.liquidation)} />
+                </View>
+                <Pill
+                  label={s("btn.close")}
+                  accessibilityLabel={`${s("btn.close")}: ${waveName(x.symbol)}, ${x.side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}`}
+                  onPress={() => p.onClose?.(x.id)}
+                  style={{ alignSelf: "flex-start" }}
+                />
+              </View>
+            ))}
+          </View>
+        )
+      ) : p.history.length === 0 ? (
+        <EmptyState line={s("empty.history")} />
+      ) : (
+        <View style={{ marginTop: space[4] }}>
+          {p.history.map((x) => (
+            <View key={x.id} style={{ paddingVertical: space[5], borderTopWidth: 1, borderTopColor: C.stone, gap: space[4] }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: space[4] }}>
+                <Market symbol={x.symbol} side={x.side} amplitude={x.amplitude} />
+                <View style={{ alignItems: "flex-end" }}>
+                  <T step="label" tone={C.inkSoft}>
+                    {x.reason === "liquidated" ? s("extra.closedOnItsOwn") : s("extra.closedByYou")}
+                  </T>
+                  <Pnl value={x.pnl} />
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>
+                <Fact label={s("ticket.size")} value={`${sizeText(x.symbol, x.size)} ${x.symbol}`} />
+                <Fact label={s("ticket.entry")} value={priceText(x.symbol, x.entry)} />
+                <Fact label={s("extra.exit")} value={priceText(x.symbol, x.exit)} />
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}

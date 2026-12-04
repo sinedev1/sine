@@ -1,0 +1,289 @@
+/**
+ * Text, pills, buttons, icon buttons, the Mock badge and the text link.
+ * Values from components.css: round radius, flat fills, hairline borders, sine eases.
+ * Touch targets are at least 44pt (hitSlop where the drawn control is smaller).
+ */
+import { forwardRef, type ComponentRef, type ReactNode } from "react";
+import {
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type PressableStateCallbackType,
+  type StyleProp,
+  type TextProps,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import { Icon, type IconName } from "../brand/Icon";
+import { color as C, num, radius, space, text, TOUCH, type TypeStep } from "../theme/tokens";
+
+type State = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
+
+/** The web focus ring: 3px indigo, offset 3px. Native shows the OS focus. */
+export const ring = (focused?: boolean, offset = 3): ViewStyle =>
+  Platform.OS === "web" && focused
+    ? ({ outlineStyle: "solid", outlineWidth: 3, outlineColor: C.hero, outlineOffset: offset } as ViewStyle)
+    : {};
+
+export function T({
+  step = "body",
+  weight,
+  tone,
+  figures,
+  style,
+  ...rest
+}: TextProps & {
+  step?: TypeStep;
+  weight?: "regular" | "medium" | "semibold" | "bold";
+  tone?: string;
+  /** tabular numerals */
+  figures?: boolean;
+  style?: StyleProp<TextStyle>;
+}) {
+  return <Text {...rest} style={[text(step, { weight }), tone ? { color: tone } : null, figures ? num : null, style]} />;
+}
+
+const HIT = (h: number) => {
+  const pad = Math.max(0, Math.ceil((TOUCH - h) / 2));
+  return { top: pad, bottom: pad, left: 0, right: 0 };
+};
+
+export type PillVariant = "plain" | "quiet" | "small";
+
+export function Pill({
+  label,
+  variant = "plain",
+  selected,
+  icon,
+  onPress,
+  accessibilityLabel,
+  style,
+}: {
+  label: string;
+  variant?: PillVariant;
+  selected?: boolean;
+  icon?: IconName;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const h = variant === "small" ? 36 : 40;
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={HIT(h)}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={selected !== undefined ? { selected } : undefined}
+      style={(s: State) => {
+        const hover = s.hovered || s.pressed;
+        let bg: string = "transparent";
+        let border: string = variant === "plain" ? C.ink : "transparent";
+        if (variant === "small") bg = hover ? C.stone : C.sand;
+        else if (hover) bg = C.sand;
+        if (selected) {
+          bg = C.ink;
+          border = C.ink;
+        }
+        return [
+          {
+            minHeight: h,
+            paddingHorizontal: variant === "small" ? space[3] : space[4],
+            borderRadius: radius.round,
+            borderWidth: 1,
+            borderColor: border,
+            backgroundColor: bg,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: space[2],
+          } as ViewStyle,
+          ring(s.focused),
+          style,
+        ];
+      }}
+    >
+      {(s: State) => {
+        const fg = selected ? C.paper : variant === "quiet" && !(s.hovered || s.pressed) ? C.inkSoft : C.ink;
+        return (
+          <>
+            {icon && <Icon name={icon} size={16} color={fg} />}
+            <T step="small" weight="medium" tone={fg} numberOfLines={1}>
+              {label}
+            </T>
+          </>
+        );
+      }}
+    </Pressable>
+  );
+}
+
+export type ButtonTone = "hero" | "crest" | "trough" | "quiet";
+
+const FILL: Record<ButtonTone, string> = { hero: C.hero, crest: C.crest, trough: C.trough, quiet: "transparent" };
+
+export const Button = forwardRef<ComponentRef<typeof View>, {
+  label: string;
+  tone?: ButtonTone;
+  big?: boolean;
+  /** stays pressable so pressing can explain why it will not work */
+  disabled?: boolean;
+  icon?: IconName;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  style?: StyleProp<ViewStyle>;
+}>(function Button({ label, tone = "hero", big, disabled, icon, onPress, accessibilityLabel, accessibilityHint, style }, ref) {
+  return (
+    <Pressable
+      ref={ref}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: !!disabled }}
+      style={(s: State) => {
+        let bg = FILL[tone];
+        if (disabled) bg = C.stone;
+        else if (tone === "hero" && s.pressed) bg = C.heroDeep;
+        else if (tone === "quiet" && (s.hovered || s.pressed)) bg = C.sand;
+        else if (tone !== "quiet" && s.hovered) bg = C.ink;
+        return [
+          {
+            minHeight: big ? 64 : 48,
+            paddingHorizontal: space[5],
+            borderRadius: radius.round,
+            backgroundColor: bg,
+            borderWidth: tone === "quiet" ? 1 : 0,
+            borderColor: C.ink,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: space[3],
+            alignSelf: big ? "stretch" : "flex-start",
+          } as ViewStyle,
+          ring(s.focused),
+          style,
+        ];
+      }}
+    >
+      {() => {
+        const fg = disabled ? C.inkSoft : tone === "quiet" ? C.ink : C.paper;
+        return (
+          <>
+            {icon && <Icon name={icon} size={big ? 24 : 20} color={fg} />}
+            <T step={big ? "subtitle" : "body"} weight="medium" tone={fg} numberOfLines={1}>
+              {label}
+            </T>
+          </>
+        );
+      }}
+    </Pressable>
+  );
+});
+
+export function IconButton({
+  icon,
+  label,
+  size = 40,
+  iconSize = 24,
+  color = C.ink,
+  hoverFill = C.sand,
+  onPress,
+  expanded,
+}: {
+  icon: IconName;
+  /** what the button does, read by screen readers */
+  label: string;
+  size?: number;
+  iconSize?: number;
+  color?: string;
+  hoverFill?: string;
+  onPress?: () => void;
+  expanded?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={Math.max(0, Math.ceil((TOUCH - size) / 2))}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={expanded !== undefined ? { expanded } : undefined}
+      style={(s: State) => [
+        {
+          width: size,
+          height: size,
+          borderRadius: radius.round,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: s.hovered || s.pressed ? hoverFill : "transparent",
+        } as ViewStyle,
+        ring(s.focused),
+      ]}
+    >
+      <Icon name={icon} size={iconSize} color={color} />
+    </Pressable>
+  );
+}
+
+/** Saffron pill: marks sample or not-yet-real things. */
+export function Badge({ label }: { label: string }) {
+  return (
+    <View
+      style={{
+        height: 26,
+        paddingHorizontal: space[3],
+        borderRadius: radius.round,
+        backgroundColor: C.saffron,
+        justifyContent: "center",
+      }}
+    >
+      <T step="label" weight="semibold">
+        {label}
+      </T>
+    </View>
+  );
+}
+
+/** Underlined text link. Hover turns indigo. */
+export function LinkButton({
+  label,
+  onPress,
+  accessibilityRole = "button",
+}: {
+  label: string;
+  onPress?: () => void;
+  accessibilityRole?: "button" | "link";
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+      accessibilityRole={accessibilityRole}
+      style={(s: State) => [{ paddingVertical: space[1], alignSelf: "flex-start" }, ring(s.focused)]}
+    >
+      {(s: State) => (
+        <T
+          step="small"
+          weight="medium"
+          tone={s.hovered ? C.hero : C.ink}
+          style={{ textDecorationLine: "underline", textDecorationColor: s.hovered ? C.hero : C.ink }}
+        >
+          {label}
+        </T>
+      )}
+    </Pressable>
+  );
+}
+
+/** A hairline rule. */
+export function Rule({ tone = C.ink, style }: { tone?: string; style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ height: 1, backgroundColor: tone }, style]} />;
+}
+
+export function Row({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ flexDirection: "row", alignItems: "center" }, style]}>{children}</View>;
+}
+
+export { num };

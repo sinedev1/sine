@@ -1,0 +1,44 @@
+import { useEffect } from "react";
+import { View } from "react-native";
+import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import {
+  BricolageGrotesque_400Regular,
+  BricolageGrotesque_500Medium,
+  BricolageGrotesque_600SemiBold,
+  BricolageGrotesque_700Bold,
+  useFonts,
+} from "@expo-google-fonts/bricolage-grotesque";
+import { ToastLayer, TipLayer } from "../components/overlays";
+import { color as C } from "../theme/tokens";
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+export default function RootLayout() {
+  // Bricolage Grotesque at the weights the design uses (700 is in the tokens, kept for completeness).
+  const [loaded, error] = useFonts({
+    BricolageGrotesque_400Regular,
+    BricolageGrotesque_500Medium,
+    BricolageGrotesque_600SemiBold,
+    BricolageGrotesque_700Bold,
+  });
+  const ready = loaded || !!error;
+  useEffect(() => {
+    if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+  if (!ready) return <View style={{ flex: 1, backgroundColor: C.paper }} />;
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="dark" />
+      <View style={{ flex: 1, backgroundColor: C.paper }}>
+        <ToastLayer>
+          <TipLayer>
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper }, animation: "none" }} />
+          </TipLayer>
+        </ToastLayer>
+      </View>
+    </SafeAreaProvider>
+  );
+}
