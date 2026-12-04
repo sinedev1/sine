@@ -15,6 +15,8 @@ import type {
   MarketStatsRow,
   MarketSummary,
   MoveSummary,
+  HistoryWindow,
+  PriceHistory,
   OpenInterest,
   Source,
   Venue,
@@ -360,6 +362,42 @@ export class MarketService {
     return n;
   }
 
+  // ------------------------------------------------------------------ price history (chart)
+
+  /**
+   * Price line for the chart. CoinGecko market_chart with days=1 returns 5-minute points for the
+   * last 24 hours (auto granularity on every plan), so 1d gets about 288 points, while 1h and 15m
+   * get only the 5-minute points inside the window. The response says so plainly when that is
+   * coarser than requested; points are never interpolated.
+   */
+  async history(symbol: string, window: HistoryWindow): Promise<PriceHistory> {
+    const asset = this.resolve(symbol);
+    const spec = HISTORY_SPEC[window];
+    const chart = await this.cg.marketChart(asset.coingeckoId, 1);
+    const all = (chart.prices ?? []).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])).sort((a, b) => a[0] - b[0]);
+    const end = all.length ? all[all.length - 1]![0] : this.now();
+    const inWindow = all.filter((p) => p[0] >= end - spec.ms);
+    const gaps = inWindow.slice(1).map((p, i) => (p[0] - inWindow[i]![0]) / 1000);
+    const interval = gaps.length ? Math.round(median(gaps)) : null;
+    const requestedInterval = Math.round(spec.ms / 1000 / spec.points);
+    const coarser = inWindow.length < spec.points * 0.9;
+    return {
+      symbol: asset.symbol,
+      window,
+      points: inWindow.map(([t, price]) => ({ t: new Date(t).toISOString(), price, index: null })),
+      requested_points: spec.points,
+      requested_interval_s: requestedInterval,
+      interval_s: interval,
+      coarser_than_requested: coarser,
+      note: coarser
+        ? `CoinGecko's finest price history is about one point every ${Math.round((interval ?? 300) / 60)} minutes, so this ${window} window has ${inWindow.length} points instead of ${spec.points}. The points are real prices, not interpolated.`
+        : null,
+      price_source: `coingecko:/coins/${asset.coingeckoId}/market_chart?days=1`,
+      index_source: null,
+      source: this.source(),
+    };
+  }
+
   // ------------------------------------------------------------------ API shapes
 
   async getMarket(symbol: string): Promise<MarketDetail> {
@@ -490,6 +528,12 @@ export class MarketService {
 
 // -------------------------------------------------------------------- pure helpers
 
+const HISTORY_SPEC: Record<HistoryWindow, { ms: number; points: number }> = {
+  '15m': { ms: 15 * 60_000, points: 180 },
+  '1h': { ms: HOUR_MS, points: 240 },
+  '1d': { ms: DAY_MS, points: 288 },
+};
+
 export function computeAssetStats(
   symbol: string,
   dailyChart: MarketChartResponse,
@@ -598,6 +642,7 @@ function toVenueMarket(v: VenueMarketData): VenueMarket {
     mark_price_usd: v.mark_price_usd,
     funding_rate_pct: v.funding_rate_pct,
     funding_interval_hours: v.funding_interval_hours,
+    next_funding_at: v.next_funding_at,
     funding_rate_8h_pct: v.funding_rate_8h_pct,
     funding_rate_annualized_pct: v.funding_rate_annualized_pct,
     funding_percentile_30d: v.funding_percentile_30d,

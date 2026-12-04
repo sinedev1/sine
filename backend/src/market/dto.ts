@@ -156,7 +156,8 @@ export const VenueMarketSchema = z
     source: z.string().openapi({ description: 'Upstream endpoint these numbers come from' }),
     mark_price_usd: z.number(),
     funding_rate_pct: z.number().openapi({ description: "Venue's current funding, percent per funding interval (Phoenix funds hourly)" }),
-    funding_interval_hours: z.number(),
+    funding_interval_hours: z.number().openapi({ description: 'How often the venue settles funding (Phoenix: every hour)' }),
+    next_funding_at: z.string().openapi({ description: 'When the next funding payment settles (ISO 8601 UTC), from the venue schedule' }),
     funding_rate_8h_pct: z.number(),
     funding_rate_annualized_pct: z.number(),
     funding_percentile_30d: nullableNumber.openapi({
@@ -239,6 +240,34 @@ export const MarketStatsRowSchema = z
   })
   .openapi('MarketStatsRow');
 
+export const HISTORY_WINDOWS = ['15m', '1h', '1d'] as const;
+export type HistoryWindow = (typeof HISTORY_WINDOWS)[number];
+
+export const PricePointSchema = z
+  .object({
+    t: z.string().openapi({ example: '2026-12-04T00:00:00.000Z' }),
+    price: z.number().openapi({ description: 'The line: CoinGecko aggregated spot price, USD' }),
+    index: nullableNumber.openapi({ description: 'The centre (venue oracle or index). null: not available historically; draw it flat at the spot price' }),
+  })
+  .openapi('PricePoint');
+
+export const PriceHistorySchema = z
+  .object({
+    symbol: z.string(),
+    window: z.enum(HISTORY_WINDOWS),
+    points: z.array(PricePointSchema).openapi({ description: 'Oldest first, ending at the latest available point (about now)' }),
+    requested_points: z.number().openapi({ description: 'Points the client asked for: 180 (15m), 240 (1h), 288 (1d)' }),
+    requested_interval_s: z.number().openapi({ description: 'Spacing that would give requested_points over the window' }),
+    interval_s: nullableNumber.openapi({ description: 'Actual median spacing between returned points' }),
+    coarser_than_requested: z.boolean().openapi({ description: 'true when the data available is coarser than asked for (fewer points)' }),
+    note: z.string().nullable().openapi({ description: 'Plain explanation when coarser_than_requested is true' }),
+    price_source: z.string(),
+    index_source: z.string().nullable(),
+    source: SourceSchema,
+  })
+  .openapi('PriceHistory');
+
+export type PriceHistory = z.infer<typeof PriceHistorySchema>;
 export type Source = z.infer<typeof SourceSchema>;
 export type Venue = z.infer<typeof VenueSchema>;
 export type VenueMarket = z.infer<typeof VenueMarketSchema>;

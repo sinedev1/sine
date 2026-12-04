@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { swaggerUI } from '@hono/swagger-ui';
 import { HTTPException } from 'hono/http-exception';
+import { cors } from 'hono/cors';
 import { AuthError } from '../auth/service.js';
 import { InvalidSettingsError } from '../agent/settings.js';
 import type { Db } from '../db/index.js';
@@ -10,7 +11,7 @@ import { registerUserRoutes, type UserRouteDeps } from './user-routes.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
 import { FixtureMissingError } from '../market/coingecko/transport.js';
-import { MarketDetailSchema, MarketListSchema, MarketStatsRowSchema } from '../market/dto.js';
+import { HISTORY_WINDOWS, MarketDetailSchema, MarketListSchema, MarketStatsRowSchema, PriceHistorySchema } from '../market/dto.js';
 import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } from '../market/service.js';
 
 export const API_VERSION = '0.1.0';
@@ -102,6 +103,23 @@ const getMarketStatsRoute = createRoute({
   },
 });
 
+const getMarketHistoryRoute = createRoute({
+  method: 'get',
+  path: '/markets/{symbol}/history',
+  tags: ['Markets'],
+  summary: 'Price line for the chart, oldest first, ending now (CoinGecko)',
+  description:
+    'About 180 points for 15m, 240 for 1h and 288 for 1d were asked for. CoinGecko\'s finest history is 5-minute points, so 1d is full but 15m and 1h come back coarser; coarser_than_requested and note say so. index is null (no historical oracle series): draw the centre flat at the spot price.',
+  request: {
+    params: SymbolParam,
+    query: z.object({ window: z.enum(HISTORY_WINDOWS).default('1d').openapi({ param: { name: 'window', in: 'query' }, example: '1h' }) }),
+  },
+  responses: {
+    200: { description: 'Price history', content: { 'application/json': { schema: PriceHistorySchema } } },
+    ...errorResponses,
+  },
+});
+
 export function createApp(deps: AppDeps) {
   const startedAt = deps.startedAt ?? Date.now();
   const app = new OpenAPIHono({
@@ -112,6 +130,19 @@ export function createApp(deps: AppDeps) {
       }
     },
   });
+
+  // CORS for the app's web build. Bearer tokens, no cookies, so any origin is safe by default;
+  // CORS_ORIGINS (comma-separated) narrows it.
+  const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  app.use(
+    '*',
+    cors({
+      origin: origins.length ? origins : '*',
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Authorization', 'Content-Type'],
+      maxAge: 600,
+    }),
+  );
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
     type: 'http',
@@ -182,6 +213,11 @@ export function createApp(deps: AppDeps) {
   app.openapi(getMarketStatsRoute, async (c) => {
     const { symbol } = c.req.valid('param');
     return c.json({ stats: await deps.market.getStatsRows(symbol) }, 200);
+  });
+
+  app.openapi(getMarketHistoryRoute, async (c) => {
+    const { symbol } = c.req.valid('param');
+    return c.json(await deps.market.history(symbol, c.req.valid('query').window), 200);
   });
 
   registerUserRoutes(app, deps);

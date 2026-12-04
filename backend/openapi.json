@@ -242,7 +242,12 @@
             "description": "Venue's current funding, percent per funding interval (Phoenix funds hourly)"
           },
           "funding_interval_hours": {
-            "type": "number"
+            "type": "number",
+            "description": "How often the venue settles funding (Phoenix: every hour)"
+          },
+          "next_funding_at": {
+            "type": "string",
+            "description": "When the next funding payment settles (ISO 8601 UTC), from the venue schedule"
           },
           "funding_rate_8h_pct": {
             "type": "number"
@@ -286,6 +291,7 @@
           "mark_price_usd",
           "funding_rate_pct",
           "funding_interval_hours",
+          "next_funding_at",
           "funding_rate_8h_pct",
           "funding_rate_annualized_pct",
           "funding_percentile_30d",
@@ -976,6 +982,97 @@
           "data_from",
           "data_to",
           "updated_at"
+        ]
+      },
+      "PriceHistory": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "15m",
+              "1h",
+              "1d"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricePoint"
+            },
+            "description": "Oldest first, ending at the latest available point (about now)"
+          },
+          "requested_points": {
+            "type": "number",
+            "description": "Points the client asked for: 180 (15m), 240 (1h), 288 (1d)"
+          },
+          "requested_interval_s": {
+            "type": "number",
+            "description": "Spacing that would give requested_points over the window"
+          },
+          "interval_s": {
+            "type": "number",
+            "nullable": true,
+            "description": "Actual median spacing between returned points"
+          },
+          "coarser_than_requested": {
+            "type": "boolean",
+            "description": "true when the data available is coarser than asked for (fewer points)"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Plain explanation when coarser_than_requested is true"
+          },
+          "price_source": {
+            "type": "string"
+          },
+          "index_source": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          }
+        },
+        "required": [
+          "symbol",
+          "window",
+          "points",
+          "requested_points",
+          "requested_interval_s",
+          "interval_s",
+          "coarser_than_requested",
+          "note",
+          "price_source",
+          "index_source",
+          "source"
+        ]
+      },
+      "PricePoint": {
+        "type": "object",
+        "properties": {
+          "t": {
+            "type": "string",
+            "example": "2026-12-04T00:00:00.000Z"
+          },
+          "price": {
+            "type": "number",
+            "description": "The line: CoinGecko aggregated spot price, USD"
+          },
+          "index": {
+            "type": "number",
+            "nullable": true,
+            "description": "The centre (venue oracle or index). null: not available historically; draw it flat at the spot price"
+          }
+        },
+        "required": [
+          "t",
+          "price",
+          "index"
         ]
       },
       "NonceResponse": {
@@ -3113,6 +3210,76 @@
                   "required": [
                     "stats"
                   ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown market",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/{symbol}/history": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "Price line for the chart, oldest first, ending now (CoinGecko)",
+        "description": "About 180 points for 15m, 240 for 1h and 288 for 1d were asked for. CoinGecko's finest history is 5-minute points, so 1d is full but 15m and 1h come back coarser; coarser_than_requested and note say so. index is null (no historical oracle series): draw the centre flat at the spot price.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "SOL",
+              "description": "One of SOL, BTC, ETH"
+            },
+            "required": true,
+            "description": "One of SOL, BTC, ETH",
+            "name": "symbol",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "15m",
+                "1h",
+                "1d"
+              ],
+              "default": "1d",
+              "example": "1h"
+            },
+            "required": false,
+            "name": "window",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Price history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceHistory"
                 }
               }
             }

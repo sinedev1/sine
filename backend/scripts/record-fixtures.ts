@@ -3,7 +3,8 @@
  * mode run with no key. Needs COINGECKO_API_KEY in the root .env. The key is sent only
  * as a request header and is never written to the fixture files.
  *
- *   npm run fixtures:record
+ *   npm run fixtures:record              # everything
+ *   npm run fixtures:record -- history   # only the 1-day chart history (5-minute points)
  */
 import path from 'node:path';
 import { BACKEND_ROOT, config } from '../src/config.js';
@@ -33,6 +34,13 @@ async function main() {
   });
 
   const ids = ASSETS.map((a) => a.coingeckoId);
+  if (process.argv[2] === 'history') {
+    for (const a of ASSETS) {
+      await client.marketChart(a.coingeckoId, 1);
+      console.log(`recorded 1-day history for ${a.symbol}`);
+    }
+    return;
+  }
   await client.ping();
   await client.simplePrice(ids);
   if (client.has('derivativesUnderlyings')) await client.derivativesUnderlyings(ids);
@@ -40,6 +48,7 @@ async function main() {
     await client.derivativesTickers(a.coingeckoId);
     await client.marketChart(a.coingeckoId, DAILY_HISTORY_DAYS);
     await client.marketChart(a.coingeckoId, HOURLY_HISTORY_DAYS);
+    await client.marketChart(a.coingeckoId, 1);
     console.log(`recorded ${a.symbol}`);
   }
   console.log(`fixtures written to ${path.relative(process.cwd(), FIXTURES_DIR) || FIXTURES_DIR} (tier: ${tier})`);

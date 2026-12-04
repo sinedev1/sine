@@ -61,6 +61,8 @@ export interface VenueMarketData {
   /** Percent per funding interval (Phoenix funds hourly). */
   funding_rate_pct: number;
   funding_interval_hours: number;
+  /** When the next funding payment settles (ISO), from the venue's funding schedule. */
+  next_funding_at: string;
   funding_rate_8h_pct: number;
   funding_rate_annualized_pct: number;
   /** Percentile (0-100) of current funding within Phoenix's own hourly history for the lookback. */
@@ -75,6 +77,19 @@ export interface VenueMarketData {
   maker_fee_pct: number;
   market_status: string;
   updated_at: string;
+}
+
+/**
+ * Next funding time: the last recorded funding timestamp rolled forward by the venue's interval
+ * until it is in the future. Without history, the next multiple of the interval since the epoch
+ * (Phoenix funds hourly, on the hour).
+ */
+export function nextFundingAt(nowMs: number, intervalSeconds: number, lastFundingTs: number | null): string {
+  const step = Math.max(1, intervalSeconds) * 1000;
+  // Phoenix stamps a funding a second or so after the boundary; snap to the interval grid.
+  const anchor = lastFundingTs !== null ? Math.round((lastFundingTs * 1000) / step) * step : 0;
+  const k = Math.floor((nowMs - anchor) / step) + 1;
+  return new Date(anchor + k * step).toISOString();
 }
 
 const ui = (x: PhoenixUiNumber | undefined | null): number => (x ? Number(x.ui) : 0);
@@ -119,6 +134,7 @@ export class PhoenixAdapter implements PerpAdapter {
       oracle_price_usd: s.oracle_price,
       funding_rate_pct: s.current_funding_rate,
       funding_interval_hours: m.fundingIntervalSeconds / 3600,
+      next_funding_at: nextFundingAt(this.now().getTime(), m.fundingIntervalSeconds, f?.rates[f.rates.length - 1]?.timestamp ?? null),
       funding_rate_8h_pct: s.eight_hour_funding_rate,
       funding_rate_annualized_pct: s.annualized_funding_rate,
       funding_percentile_30d: history.length >= 24 ? percentileRank(s.current_funding_rate, history) : null,
