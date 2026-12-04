@@ -4,54 +4,64 @@ _Updated 4 Dec 2026._
 
 ## Works
 
-- **Expo app** (SDK 58, TypeScript, Expo Router under `src/app/`). Runs on web; bundles for iOS (`npx expo export --platform ios` succeeds). Only Expo Go modules: react-native-svg, expo-font, expo-secure-store, expo-router, safe-area-context, screens. No Reanimated: motion uses React Native's `Animated` with the sine bezier easings, which works the same in Expo Go and on web.
-- **Design system port:** typed tokens, Bricolage Grotesque at 400, 500, 600 and 700 (static TTFs from `@expo-google-fonts/bricolage-grotesque`, loaded with expo-font), `wave.ts` ported verbatim, the 18 icons, the mark from `markPaths()` and the lockup, and the six market glyphs.
-- **Components:** Pill (plain, quiet, small, selected), Button (hero, crest, trough, quiet, big, disabled), IconButton, Mock badge, crest and trough toggle, amplitude slider (drawn sine track, 1x to 20x, draggable, adjustable for screen readers, keys on web), margin well with Max, facts grid, top bar with menu sheet, wave picker, price stage, tabs with counts, position and history rows, empty states, tooltip (a note along the bottom edge, as the phone design), toast, confirm dialog, loading, error and stale states, CoinGecko attribution.
-- **Wired to the backend:** `GET /markets` (picker, every 20 s) and `GET /markets/:symbol` (stage, every 20 s): price, 24 hour change, the API's volatility sentence ("A daily drop of 2.3% or more happens about once every 4 days for SOL."), funding as "Pull to centre: Crest riders pay 0.008% each period", and the `source` attribution with a "Recorded prices, not live" note in offline mode. Failed refreshes keep the last data and show a calm note; a first failure shows "The market data is out of reach" with Try again.
-- **Order ticket:** side, amplitude, margin, size, entry, fee and a local estimate of where the position closes on its own, with the plain liquidation sentence. Submit opens the confirm dialog ("Orders are not connected yet"); confirming shows a toast "Not connected yet. Nothing was sent." Nothing is sent.
-- **Positions and History:** rendered from `src/mock/positions.ts` (sample rows in the brief's data model), marked with a Sample badge. "Close position" shows the not-connected toast.
+- **API client** (`src/api/client.ts`) is the only module that calls the backend. Types are generated from `backend/openapi.json` (`npm run gen:api`), and `npm run check:api` checks that every operation (33 of 33) has a client call. The session token is kept in expo-secure-store, or localStorage on web. A 401 signs the user out.
+- **Sign-in, behind one `Wallet` interface** (`src/wallet/`):
+  - Practice: an ed25519 keypair made on the device. It is labelled as play money and keeps the Mock badge.
+  - Phantom: the deeplink protocol (`connect`, `signMessage`, `signTransaction`, `disconnect`) with the x25519 encrypted handshake. The redirect comes from `Linking.createURL`, so it works from Expo Go (`exp://…/--/phantom/<method>`). The pure protocol code is in `phantomCore.ts`, with 9 unit tests (`npm test`). Phantom state is stored separately from the practice key.
+  - Either wallet runs `GET /auth/nonce`, signs the message, then calls `POST /auth/verify`.
+- **Paper trading for real:**
+  - The ticket quotes with a debounced `POST /orders/quote`.
+  - Submit runs `POST /orders/build`, then a confirm dialog showing the backend's figures, then `POST /tx/confirm`.
+  - Positions and history come from `GET /portfolio` and `GET /positions?status=closed`.
+  - Close runs `close/build`, then the confirm dialog, then `/tx/confirm`.
+  - The top bar shows equity from the portfolio.
+  - Sample rows appear only when the network fails, with a "Sample" badge.
+- **Live Phoenix path** (Phantom only, `src/trading/execute.ts`, `src/app/venue.tsx`):
+  - Before anything is signed, the confirm dialog shows the exact notional, collateral, fee and the "real money on Phoenix" line.
+  - Then Phantom signs (`signTransaction`), the app checks that the fee payer signed, sends the transaction to the RPC, and polls `/tx/confirm` every 2 s for up to 120 s.
+  - `not_registered`, `above_size_cap`, `below_min_size` and the other error codes get plain messages. `not_registered` links to the guided "Live trading on Phoenix" screen, which covers checking the account, registering and depositing.
+  - Nothing is signed or sent without a tap on the confirm button.
+- **Thesis:** after an order confirms, an optional "Why this ride?" sheet uses `POST …/thesis/draft` to suggest a time frame and typed invalidations from your words, then saves with `PUT …/thesis`. The "Your plan" link on a position opens it again to view or edit.
+- **Close check-in:** requested at the same time as `close/build` and shown inside the close confirm. It can be dismissed in one tap and never holds up the close.
+- **Settings:** every switch in `PUT /settings`:
+  - hide numbers (show everything, hide results, hide all money)
+  - recap cadence
+  - agent on/off, check-in on close
+  - each trigger
+  Hidden values show as three calm dots, with a "Show" link that reveals them in one tap (`?reveal=1`).
+- **Agent feed** (`/agent`, with dismiss), **reframed portfolio** (`/portfolio`), **recap** (`/recap`: latest digest plus "Make one now"), and **chart history** (`GET /markets/:symbol/history`, also used for the picker sparklines).
 
 ## Verified (4 Dec)
 
-- `npx tsc --noEmit`: clean. `npx expo-doctor`: 20 of 20 checks passed.
-- Web build against the backend in offline mode (port 8799, in-memory PGlite, through `scripts/dev-proxy.mjs`), screenshotted at 390 by 844 with headless Chrome: `docs/screens/`. Compared with the design's mobile screens: layout, type sizes, hairlines, chart, ticket and toggle match closely.
-- `npx expo export --platform ios`: bundles to Hermes bytecode without errors.
-- Not verified: running on a physical phone in Expo Go (no device here, no simulator).
+- `npx tsc --noEmit`: clean.
+- `npm test`: 9 of 9 pass.
+- `npm run check:api`: 33 of 33.
+- `npx expo-doctor`: 20 of 20 checks pass.
+- `npx expo lint` is not configured; no ESLint config was added.
+- `node scripts/flow.mjs` runs the whole paper flow in headless Chrome at 390 by 844 against the backend (`OFFLINE=1 LLM_MODE=off PERP_ADAPTER=paper`, in-memory PGlite):
+  - practice sign-in, quote, build, confirm, thesis draft and save
+  - a recorded SOL dip (`POST /demo/scenario`)
+  - close with the check-in shown
+  - history, settings with hide all money, the reveal
+  - feed, portfolio, recap
+  It finishes with no console errors or warnings. Screenshots are `docs/screens/13-*.png` to `31-*.png`.
+- `npx expo export --platform ios`: bundles without errors.
+
+## Not verified
+
+- Phantom on a real phone. The protocol is unit tested, but the full round trip with the Phantom app has not run.
+- Live Phoenix end to end. No mainnet transaction was sent, on purpose. The registration body POSTed to the `submit_to` URL sends the signed transaction as base64; that encoding is an assumption.
+- The public RPC used to send signed transactions (`EXPO_PUBLIC_SOLANA_RPC_URL`, default `https://api.mainnet-beta.solana.com`) is rate limited. Use a private RPC URL for anything more than a try.
+- The native iOS simulator build.
 
 ## Known differences between web and native
 
-- Fonts are static instances, so the variable font's optical sizing (tighter cut for huge numerals) is not used. Same on both platforms.
-- Hover colours and the 3px indigo focus ring exist on web only; on a phone, pressed states use the same colours.
-- The amplitude slider's arrow keys are web only; on native it is an `adjustable` control (VoiceOver swipe up and down) and drag.
-- The sparkline stroke scales with the drawing (no `vector-effect` in react-native-svg), so it is set slightly heavier to look like the 1.5px web line.
-- Tooltips open on tap and close on tap (no hover). This also fixes the touch double-toggle noted in the design doc.
+- Phantom sign-in is disabled on web, which shows "works on a phone with Phantom installed".
+- Hover colours and the focus ring are web only. The slider's arrow keys are web only; on native it is an adjustable control.
+- Fonts are static instances (no optical sizing) on both platforms.
 
-## Needs from backend
+## Notes
 
-1. **Price history for the chart.** Nothing in the API gives a series, so the stage draws an illustrative line (true sines scaled by the market's typical move, ending at the real price, and for 1 day starting at the real price 24 hours ago), labelled "Illustrative line. Price history is not connected yet." The sparklines use the same placeholder. Needed:
-   ```
-   GET /markets/{symbol}/history?window=15m|1h|1d
-   200 {
-     "symbol": "SOL",
-     "window": "1h",
-     "points": [ { "t": "2026-12-04T00:00:00Z", "price": 68.71, "index": 68.69 }, ... ],  // oldest first, evenly spaced, ending now
-     "source": DataSource
-   }
-   ```
-   About 180 points for 15m, 240 for 1h, 288 for 1d. `price` is the line (mark, ideally from the venue the user trades on), `index` the centre (spot or oracle). If only one series is available, send `price` and leave `index` null; the app will draw the centre flat at the spot price. CoinGecko `market_chart` (5 minute data for 1 day) would cover 1d; 15m and 1h need the venue or the snapshot job.
-2. **CORS headers** on the API (at least `GET`, and later `Authorization`) so the app works on the web without `scripts/dev-proxy.mjs`. Phones do not need this.
-3. **Funding interval and next funding time** for the venue (for "Next pull to centre in 6h 54m", which the design shows). The API's rate is per each venue's own interval and not normalized, so the app says "each period" for now.
-4. **POST /orders/quote** to replace the local fee and liquidation estimate in the ticket (`src/lib/trading.ts`), and **GET /positions** to replace `src/mock/positions.ts`.
-5. **24 hour series for the picker sparklines** can come from the same history endpoint (`window=1d`, 48 points is enough).
-
-## Seams left for later
-
-- `src/api/client.ts`: `setSessionToken()` adds `Authorization: Bearer` once wallet sign-in exists; add trading, thesis, agent and settings calls there.
-- `src/mock/positions.ts`: `loadPositions()` is the one function to swap for `GET /positions`. `SAMPLE_BALANCE` goes when the wallet balance exists.
-- `TradeScreen.submit()` and the dialog's `onConfirm` are where `POST /orders/build` and the wallet signature go.
-- The top bar's menu sheet is where account, settings and the agent feed will link.
-
-## Not done
-
-- No linter config yet (`npx expo lint` would add ESLint).
-- Desktop layout (two columns from 960px) is not built; the web build is a phone-width layout at any width.
+- After the `/demo/scenario` dip, positions are marked at the dipped price, but the market stage still shows the recorded spot price. That comes from the backend's demo, not the app.
+- The agent's wording comes from the backend and is laid out as is. For example, "SOL is -12.6% since entry" is backend copy.
+- No desktop two-column layout; the web build is phone width at any size.

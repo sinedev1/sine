@@ -27,7 +27,7 @@ export function CheckinCard({ c, onDismiss }: { c: CloseCheckin; onDismiss: () =
         </T>
         <IconButton icon="close" iconSize={18} size={32} label={s("checkin.dismiss")} onPress={onDismiss} hoverFill={C.stone} />
       </View>
-      {words ? (
+      {body ? null : words ? (
         <T step="small" style={{ fontStyle: "italic" }}>
           {s("checkin.yourWords", { words })}
         </T>
@@ -36,7 +36,7 @@ export function CheckinCard({ c, onDismiss }: { c: CloseCheckin; onDismiss: () =
           {s("checkin.noPlan")}
         </T>
       )}
-      {(inv === "hit" || inv === "not_hit") && (
+      {(inv === "hit" || (inv === "not_hit" && !body)) && (
         <T step="small" weight="medium" tone={inv === "hit" ? C.trough : C.ink}>
           {inv === "hit" ? s("checkin.hit") : s("checkin.notHit")}
         </T>

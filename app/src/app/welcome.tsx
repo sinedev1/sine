@@ -62,7 +62,6 @@ export default function Welcome() {
           {s("welcome.practiceHint")}
         </T>
         <Button
-          big
           tone="hero"
           icon="wave"
           label={busy === "practice" ? s("welcome.signingIn") : s("welcome.practice")}
@@ -82,7 +81,6 @@ export default function Welcome() {
           </T>
         )}
         <Button
-          big
           tone="quiet"
           icon="wallet"
           label={busy === "phantom" ? s("welcome.waitingPhantom") : s("welcome.phantom")}
