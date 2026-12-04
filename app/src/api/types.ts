@@ -1,112 +1,62 @@
 /**
- * Response types for the sine backend, written from backend/openapi.json (3 Dec 2026).
+ * API types. Everything here comes from `schema.d.ts`, which is generated from
+ * backend/openapi.json (`npm run gen:api`), so a contract change shows up as a
+ * type error. `npm run check:api` also fails if an endpoint has no client call.
  * The API uses standard trading terms; the UI translates them into sine's words.
  */
+import type { components } from "./schema";
 
-export type DataSource = {
-  provider: "CoinGecko";
-  attribution: string;
-  attribution_url: string;
-  mode: "live" | "offline";
-  generated_at: string;
-};
+type S = components["schemas"];
 
-export type ApiError = { error: { code: string; message: string } };
+export type ApiError = S["Error"];
+export type DataSource = S["DataSource"];
+export type Health = S["Health"];
 
-export type MarketSummary = {
-  symbol: string;
-  name: string;
-  coingecko_id: string;
-  price_usd: number | null;
-  change_24h_pct: number | null;
-  funding_rate_pct: number | null;
-  open_interest_usd: number | null;
-  open_interest_change_24h_pct: number | null;
-  open_interest_sharp: boolean;
-  volatility_30d_annualized_pct: number | null;
-  typical_daily_move_pct: number | null;
-  move_24h_once_every_days: number | null;
-  move_24h_abnormal: boolean;
-};
+// markets
+export type MarketList = S["MarketList"];
+export type MarketSummary = S["MarketSummary"];
+export type MarketDetail = S["MarketDetail"];
+export type Funding = S["Funding"];
+export type OpenInterest = S["OpenInterest"];
+export type VolatilityContext = S["VolatilityContext"];
+export type Move24h = S["Move24h"];
+export type PerpVenue = S["PerpVenue"];
+export type MarketStatsRow = S["MarketStatsRow"];
 
-export type MarketList = { markets: MarketSummary[]; source: DataSource };
+// auth
+export type NonceResponse = S["NonceResponse"];
+export type Session = S["Session"];
+export type Me = S["Me"];
 
-export type FundingPercentile = {
-  value: number | null;
-  lookback_days: number;
-  samples: number;
-  coverage_days: number;
-  full_window: boolean;
-  note: string;
-};
+// trading
+export type OrderSide = "long" | "short";
+export type OrderRequest = S["OrderRequest"];
+export type Quote = S["Quote"];
+export type UnsignedTx = S["UnsignedTx"];
+export type BuildResponse = S["BuildResponse"];
+export type CloseBuildResponse = S["CloseBuildResponse"];
+export type ConfirmResponse = S["ConfirmResponse"];
+export type Position = S["Position"];
+export type Portfolio = S["Portfolio"];
 
-export type Funding = {
-  /** percent per each venue's funding interval, open-interest weighted, not normalized */
-  rate_pct: number | null;
-  source: "derivatives_underlyings" | "derivatives_tickers";
-  interval_note: string;
-  cross_venue: { venues: number; min_pct: number | null; median_pct: number | null; max_pct: number | null };
-  percentile_30d: FundingPercentile;
-} | null;
+// thesis
+export type Thesis = NonNullable<S["Thesis"]>;
+export type Invalidation = S["Invalidation"];
+export type ThesisInput = S["ThesisInput"];
+export type InvalidationInput = S["InvalidationInput"];
+export type InvalidationType = Invalidation["type"];
+export type ThesisDraft = S["ThesisDraft"];
+export type DraftInvalidation = ThesisDraft["draft"]["invalidations"][number];
 
-export type OpenInterest = {
-  usd: number | null;
-  change_1h_pct: number | null;
-  change_24h_pct: number | null;
-  flag_1h: "sharp_rise" | "sharp_drop" | "normal" | null;
-  flag_24h: "sharp_rise" | "sharp_drop" | "normal" | null;
-  sharp: boolean;
-  thresholds: { h1_pct: number; h24_pct: number };
-  source: "derivatives_underlyings" | "derivatives_tickers";
-  note: string | null;
-} | null;
+// settings and triggers
+export type Settings = S["Settings"];
+export type SettingsUpdate = S["SettingsUpdate"];
+export type TriggerSettings = S["TriggerSettings"];
+export type TriggerKind = keyof TriggerSettings;
+export type HidePnl = Settings["hide_pnl"];
+export type Trigger = S["Trigger"];
 
-export type Move24h = {
-  change_pct: number | null;
-  once_every_days: number | null;
-  not_seen_in_days: number | null;
-  z_score: number | null;
-  abnormal: boolean;
-  /** "A daily drop of 2.3% or more happens about once every 4 days for SOL." */
-  sentence: string | null;
-};
-
-export type VolatilityContext = {
-  realized: { window_days: number; n: number; daily_pct: number | null; annualized_pct: number | null }[];
-  typical_daily_move_pct: number | null;
-  move_24h: Move24h;
-  stats_updated_at: string;
-  // daily_moves, hourly_moves and drawdown exist too; the app does not read them yet
-};
-
-export type PerpVenue = {
-  exchange_id: string;
-  exchange: string;
-  symbol: string;
-  price_usd: number | null;
-  funding_rate_pct: number | null;
-  open_interest_usd: number | null;
-  volume_24h_usd: number | null;
-  basis: number | null;
-  spread_pct: number | null;
-  last_traded_at: string | null;
-};
-
-export type MarketDetail = {
-  symbol: string;
-  name: string;
-  coingecko_id: string;
-  price: { usd: number | null; change_24h_pct: number | null; volume_24h_usd: number | null; updated_at: string | null };
-  funding: Funding;
-  open_interest: OpenInterest;
-  volatility: VolatilityContext;
-  venues: PerpVenue[];
-  warnings: string[];
-  source: DataSource;
-};
-
-export type Health = {
-  status: string;
-  version: string;
-  mode: "live" | "offline";
-};
+// venue (Phoenix)
+export type VenueAccount = S["VenueAccount"];
+export type VenueTx = S["VenueTx"];
+export type ChainTxStatus = S["ChainTxStatus"];

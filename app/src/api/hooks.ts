@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { api, ApiRequestError, type ApiFailure } from "./client";
+import { api, toFailure, type ApiFailure } from "./client";
 import type { MarketDetail, MarketList } from "./types";
 
 export type Remote<T> = {
@@ -16,10 +16,7 @@ export type Remote<T> = {
   refresh: () => void;
 };
 
-const toFailure = (e: unknown): ApiFailure =>
-  e instanceof ApiRequestError ? e.failure : { kind: "network", message: e instanceof Error ? e.message : String(e) };
-
-function usePolled<T>(key: string | null, load: () => Promise<T>, everyMs: number): Remote<T> {
+export function usePolled<T>(key: string | null, load: () => Promise<T>, everyMs: number): Remote<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,3 +70,29 @@ export const useMarkets = () => usePolled<MarketList>("markets", api.markets, 20
 /** GET /markets/:symbol, every 20 seconds. */
 export const useMarket = (symbol: string | null) =>
   usePolled<MarketDetail>(symbol, () => api.market(symbol ?? ""), 20_000);
+
+/** GET /portfolio (balance, equity, open positions), every 15 seconds while signed in. */
+export const usePortfolio = (userId: string | null) => usePolled(userId && `portfolio:${userId}`, api.portfolio, 15_000);
+
+/** GET /positions?status=closed, every 60 seconds while signed in (refreshed after each close). */
+export const useClosedPositions = (userId: string | null) =>
+  usePolled(userId && `closed:${userId}`, () => api.positions("closed"), 60_000);
+
+/** GET /markets/:symbol/history for the stage's line, every 60 seconds. */
+export const useHistory = (symbol: string, window: "15m" | "1h" | "1d") =>
+  usePolled(`${symbol}:${window}`, () => api.history(symbol, window), 60_000);
+
+/** 24 hour lines for the picker's sparklines, every 5 minutes. A market that fails is left out. */
+export const useSparklines = (symbols: string[]) =>
+  usePolled<Record<string, number[]>>(
+    symbols.length ? `spark:${symbols.join(",")}` : null,
+    async () => {
+      const res = await Promise.allSettled(symbols.map((s) => api.history(s, "1d")));
+      const out: Record<string, number[]> = {};
+      res.forEach((r, i) => {
+        if (r.status === "fulfilled" && r.value.points.length > 1) out[symbols[i]] = r.value.points.map((p) => p.price);
+      });
+      return out;
+    },
+    300_000,
+  );

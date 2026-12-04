@@ -4,8 +4,10 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
+    "bs58": "^6.0.0",
     "expo": "~58.1.1",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-font": "~58.0.12",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
@@ -18,7 +20,8 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
     "react-native-svg": "15.16.0",
-    "react-native-web": "^0.21.4"
+    "react-native-web": "^0.21.4",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
@@ -33,7 +36,10 @@
     "typecheck": "tsc --noEmit",
     "doctor": "expo-doctor",
     "gen:brand": "node scripts/gen-brand.mjs",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "gen:api": "npx openapi-typescript@7 ../backend/openapi.json -o src/api/schema.d.ts",
+    "check:api": "node scripts/check-api.mjs",
+    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/*.test.mjs\""
   },
   "private": true
 }

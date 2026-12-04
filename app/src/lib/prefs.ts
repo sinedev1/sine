@@ -1,24 +1,10 @@
-/**
- * Tiny persisted flags. expo-secure-store on native (it is what the session
- * token will use later), localStorage on web where secure-store is not available.
- */
-import { Platform } from "react-native";
-import * as SecureStore from "expo-secure-store";
+/** Tiny persisted flags, on top of `storage.ts` (secure-store on native, localStorage on web). */
+import { getItem, setItem } from "./storage";
 
 export async function getFlag(key: string): Promise<boolean> {
-  try {
-    if (Platform.OS === "web") return globalThis.localStorage?.getItem(`sine.${key}`) === "1";
-    return (await SecureStore.getItemAsync(`sine.${key}`)) === "1";
-  } catch {
-    return false;
-  }
+  return (await getItem(key)) === "1";
 }
 
 export async function setFlag(key: string, on: boolean): Promise<void> {
-  try {
-    if (Platform.OS === "web") globalThis.localStorage?.setItem(`sine.${key}`, on ? "1" : "0");
-    else await SecureStore.setItemAsync(`sine.${key}`, on ? "1" : "0");
-  } catch {
-    // a missing flag only means the plain-words pairing shows again
-  }
+  await setItem(key, on ? "1" : "0");
 }
