@@ -1,0 +1,74 @@
+// Response shapes for the CoinGecko endpoints sine uses.
+// Confirmed against https://docs.coingecko.com/llms.txt and the linked reference pages (Dec 2026).
+
+/** GET /simple/price */
+export type SimplePriceResponse = Record<
+  string,
+  {
+    usd?: number;
+    usd_24h_change?: number | null;
+    usd_24h_vol?: number | null;
+    usd_market_cap?: number | null;
+    last_updated_at?: number;
+  }
+>;
+
+/** GET /derivatives (one element). funding_rate is in percent per funding interval (Binance 0.01 = 0.01%). */
+export interface DerivativeTicker {
+  market: string;
+  symbol: string;
+  index_id: string;
+  coin_id: string | null;
+  rwa_id: string | null;
+  exchange_id: string;
+  price: string;
+  price_percentage_change_24h: number;
+  contract_type: string;
+  index: number;
+  basis: number;
+  spread: number;
+  funding_rate: number;
+  open_interest: number;
+  volume_24h: number;
+  last_traded_at: number;
+  expired_at: number | null;
+}
+
+/** GET /derivatives/underlyings (one element). Analyst plan and above. */
+export interface DerivativeUnderlying {
+  id: string;
+  symbol: string;
+  name: string;
+  underlying_type: 'coin' | 'rwa';
+  current_price: number | null;
+  price_change_percentage_24h: number | null;
+  open_interest: number | null;
+  open_interest_change_percentage_1h: number | null;
+  open_interest_change_percentage_24h: number | null;
+  funding_rate: number | null;
+  total_volume: number | null;
+}
+
+/** GET /coins/{id}/market_chart. Each point is [unix ms, value]. */
+export interface MarketChartResponse {
+  prices: Array<[number, number]>;
+  market_caps: Array<[number, number]>;
+  total_volumes: Array<[number, number]>;
+}
+
+/** GET /coins/{id}/ohlc. Each candle is [close time ms, open, high, low, close]. */
+export type OhlcResponse = Array<[number, number, number, number, number]>;
+
+/** GET /key (paid plans only). */
+export interface KeyInfoResponse {
+  plan: string;
+  rate_limit_request_per_minute: number;
+  monthly_call_credit: number;
+  current_total_monthly_calls: number;
+  current_remaining_monthly_calls: number;
+}
+
+/** GET /ping */
+export interface PingResponse {
+  gecko_says: string;
+}
