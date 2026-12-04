@@ -50,3 +50,57 @@ One line of reasoning per choice. Newest at the bottom of each section.
 - **Every market response carries a `source` block with the CoinGecko attribution text and link**, so the app can display attribution.
 - **`GET /markets/:symbol/stats` exposes the raw `market_stats` rows.** The agent and debugging will want the full distributions.
 - **I did not commit `docs/` (the brief and overrides).** It is outside this task's scope; the owner can commit it.
+
+## Milestone 2 (3 to 4 Dec 2026)
+
+### Auth and database
+- **Sign-in message is SIWS-style plain text naming the wallet, a one-time nonce (10 min) and that it is not a transaction.** The wallet signs the exact bytes; the nonce is claimed before the signature check, so a failed attempt burns it.
+- **Signatures accepted as base58 (Solana convention) or base64**, auto-detected or set by `signature_encoding`.
+- **Opaque random bearer tokens, stored only as SHA-256 hashes, valid 7 days.** Simpler than JWTs and revocable (`POST /auth/logout`).
+- **Per-user queries run as a restricted role `sine_app` with `app.user_id` set (`db.asUser`).** The service's own role owns the tables and bypasses RLS, so switching role is the only way the existing policies actually apply. Each query or transaction sets both locally.
+- **Base58 is a small in-repo function, not a dependency.** It is about 40 lines and tested by round trip.
+
+### Paper adapter
+- **Starting play balance: $10,000 per wallet**, created at first sign-in. Large enough to try several positions, small enough to feel real.
+- **Isolated margin, one position per market per wallet.** Same-side orders add (weighted entry); the opposite side must be closed first. This keeps liquidation per position and matches how the app shows positions.
+- **Fees 5 bps taker on open and close, fills 2 bps worse than mark, max 20x.** Close to Phoenix (3.5 bps taker) while keeping round numbers.
+- **Maintenance margin 2.5% of notional**, half the initial margin at max leverage, the same 50% ratio Phoenix uses.
+- **Liquidation loses the whole collateral.** Price P&L is booked at the liquidation price; what is left at that price is recorded as a liquidation penalty in fees.
+- **Funding accrues continuously at the current hourly rate and mark**, settled on each sync (reads, trades, engine tick); longs pay positive funding.
+- **Execution at confirm time, at the then-current price.** Built paper transactions expire after 2 minutes; an optional `slippage_pct` rejects the confirm if the fill moved further from the quote. Confirming twice returns the first result.
+- **Simulated transactions are a base64 JSON payload prefixed `sine-paper-sim:`** with `simulated: true` and `network: "paper"`, so no client can mistake one for a Solana transaction.
+- **`followed_plan` on a close or reduce is true when an invalidation was hit, the horizon passed or the target was reached; false when a thesis exists and none of those holds; null with no thesis or on opens.**
+
+### Market data and Phoenix
+- **Phoenix reads use its public REST API directly, not the `@ellipsis-labs/rise` SDK.** Every read needed is a plain GET verified in VENUE.md, which records cleanly as fixtures; the SDK (bun-first, changing daily) is only needed for transaction building.
+- **Phoenix follows the same offline switch as CoinGecko.** Offline, both serve recorded fixtures.
+- **Market config comes from the single `/v1/view/exchange/markets` list (cached 5 min)**, not per symbol, so a wallet with 100 positions costs one call.
+- **Venue funding is shown in a separate `venue` block, labelled by source, and the CoinGecko `funding` block is unchanged.** CoinGecko's per-ticker funding for Phoenix is a placeholder.
+- **Phoenix funding is percent per hour** (`current_funding_rate` x 8760 = `annualized_funding_rate`); the venue funding percentile ranks it within 30 days of Phoenix's hourly history (720 samples), so it works from the first minute.
+- **The paper adapter and triggers prefer Phoenix funding** (known interval, real venue), falling back to CoinGecko's aggregate assumed per 8 hours.
+- **Phoenix position ids are `phoenix:{subaccount}:{symbol}`**; subaccount 0 is cross margin (collateral shown as that market's initial margin), others are isolated.
+- **Fixtures include a real active Phoenix wallet's trader state** (public on-chain data, found from a public fill) so tests cover a populated account.
+
+### Trigger engine
+- **Rules are pure functions (`agent/triggers.ts`); the engine handles storage, de-duplication and notify decisions.** The harness and tests exercise the same code the service runs.
+- **De-duplication: invalidation, horizon and liquidation fire once per condition; funding_extreme once per 8 h, oi_shift per 4 h, abnormal and normal moves per 24 h, overtrading per 24 h** (all per-user settings).
+- **Liquidation-distance levels re-arm once distance is 2 points above the level again**, so a position that recovers and falls back is warned again. Only the tightest level crossed fires.
+- **Moves are the rolling 24h change in standard deviations of the asset's daily moves (365 days).** Below 1 sd nothing is logged; 1 to 2 sd is `normal_move` (logged, never notifies); 2 sd and over is `abnormal_move`.
+- **`close_in_drawdown` needs a loss of at least 1% of collateral** (setting `min_loss_pct`), so closing a fresh position down only the spread is not a drawdown.
+- **The close check-in is queued in the background with the position as it was when the close was requested**, so it is still evaluated if the client confirms the close first. Tests check the close returns while a slow check-in is still running, and that a failing check-in does not fail the close.
+- **Added trigger kind `liquidated` (high).** The brief's table has none, but the user must hear about it.
+- **`agent_enabled = false` stops all triggers, including `liquidated`**; the position still shows `status: "liquidated"`.
+- **Notify policy:** high severity always notifies (ignores quiet hours and notify level); `normal_move` and `close_in_drawdown` never push; others follow notify level and then quiet hours. Every row records why (`notify_reason`).
+- **Push delivery is a stub `Notifier`.** The decision and the row are real.
+- **The engine runs every 60 s in both live and offline mode, plus on paper events** (trades trigger the overtrading check, liquidations the `liquidated` trigger).
+
+### Thesis
+- **The draft is rule-based regular expressions plus one volatility-based suggestion** (two typical daily moves against entry, kept inside the liquidation price, marked `origin: "suggested"`). `ThesisDrafter` is the seam for the LLM version.
+- **PUT replaces the whole thesis and its conditions.** Simpler for the client than patching conditions.
+- **`horizon_class`: up to 3 days short, up to 30 medium, longer long**, set when the thesis is saved.
+- **`funding_above` is expressed per `per_hours` (default 8)** because traders quote 8-hour funding.
+
+### API and tests
+- **`GET /triggers` exposes raw engine output.** It is not in the brief, but it is the only way to see the engine work before milestone 3's agent feed.
+- **Close requests take `{pct}` (default 100); under 100 is a reduce.**
+- **Tests run one file at a time (`fileParallelism: false`)** to keep load low; each file starts its own in-memory Postgres.

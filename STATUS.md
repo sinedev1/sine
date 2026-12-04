@@ -1,41 +1,47 @@
 # Status
 
-_Updated 3 Dec 2026 (milestone 1 complete)._
+_Updated 4 Dec 2026 (milestone 2 complete)._
 
 ## Run it
 
 ```sh
 cd backend && npm install && npm run dev     # http://localhost:8787, docs at /docs
-OFFLINE=1 npm run dev                         # from recorded fixtures, no keys
-npm test                                      # 45 tests, offline
+OFFLINE=1 npm run dev                         # CoinGecko and Phoenix from recorded fixtures, no keys
+npm test                                      # 112 tests, offline, one file at a time
+npm run harness                               # scripted price paths -> which triggers fire
+npm run phoenix:read -- <wallet>              # Phoenix read calls once, live
 ```
 
-Keys come from the root `.env` (`.env.example` lists the names). With no CoinGecko key the service runs offline automatically.
+Keys come from the root `.env` (`.env.example` lists the names). With no CoinGecko key the service runs offline automatically. Trades run on the paper adapter unless `PERP_ADAPTER=phoenix`.
+
+Git note: on this machine the Xcode license is not accepted, so `git` fails unless run with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 
 ## Works
 
-- **Scaffold:** a Node + TypeScript service on Hono with modules `market`, `perps`, `agent`, `api` and `jobs`.
-- **Database:** migrations for every table in the brief's data model, plus `market_snapshots` and RLS policies. Runs on embedded PGlite, or on Postgres or Supabase through `DATABASE_URL`.
-- **CoinGecko client** (`backend/src/market/coingecko/client.ts`): Pro/Demo detection, per-endpoint TTL cache, a rate-limit queue with backoff, capability flags with fallback, and recorded fixtures with a recorder (`npm run fixtures:record`).
-- **Derived stats in `market_stats`:** 7/30/90/365-day realized volatility, daily and hourly move distributions ("once every N days"), max drawdown with typical recovery time, funding percentile against sine's own recorded history, and open-interest change flags.
-- **API:** `GET /health`, `GET /markets`, `GET /markets/:symbol` (SOL, BTC, ETH: price, funding, open interest, top venues and volatility context), and `GET /markets/:symbol/stats`. OpenAPI at `/openapi.json`, Swagger UI at `/docs`, and a copy committed at `backend/openapi.json` (`npm run openapi`).
-- **Jobs:** in live mode, funding and open interest are snapshotted every 5 minutes.
+- **Milestone 1:** scaffold, schema, CoinGecko client with cache, rate limit and fixtures, derived market stats, `GET /markets` and `/markets/:symbol`.
+- **Wallet sign-in** (`backend/src/auth`): `POST /auth/nonce` and `/auth/verify` verify an ed25519 signature of a one-time message (base58 or base64) and issue a bearer token (hashed at rest, 7 days). Every authenticated query runs as the restricted role `sine_app` with `app.user_id` set, so row-level security is enforced, not bypassed (tested across two wallets).
+- **Paper adapter** (`backend/src/perps/paper`): isolated-margin positions, $10,000 play balance per wallet, 5 bps taker fee, 2 bps spread, max 20x, maintenance margin 2.5% of notional, hourly-normalized funding accrual, liquidation. Every position reports liquidation price, distance to it and margin health. Builds clearly marked simulated transactions (`simulated: true`, `network: "paper"`, payload `sine-paper-sim:...`) that `POST /tx/confirm` executes with no chain call. Open, add (same side), reduce and close; one `decisions` row per action with `followed_plan` on closes.
+- **Trading and portfolio API:** `POST /orders/quote`, `/orders/build`, `/positions/:id/close/build`, `/tx/confirm`, `GET /positions`, `/positions/:id`, `/portfolio` (plain).
+- **Thesis capture:** `PUT` / `GET /positions/:id/thesis` with typed invalidations (`price_level`, `time_elapsed`, `funding_above`, `oi_drop`, `custom_text`). `POST /positions/:id/thesis/draft` returns a rule-based draft with no LLM, behind the `ThesisDrafter` interface; nothing is saved until the PUT. No thesis is fine.
+- **Trigger engine** (`backend/src/agent`): every trigger in the brief plus `liquidated`, in plain code, with per-user thresholds and on/off switches (`GET` / `PUT /settings`), quiet hours (high severity ignores them), notify level, de-duplication, cooldowns and liquidation-distance re-arming. Each firing stores a `triggers` row with a data snapshot and the notify decision. `normal_move` is logged only. `close_in_drawdown` is queued in the background on a close request and never delays the close. Runs every 60 s and on paper events. `GET /triggers` lists them.
+- **Price-path harness** (`backend/src/sim`): 17 synthetic scenarios and a replay of 72 recorded SOL hours, all through the real API, each firing exactly the expected triggers.
+- **Phoenix adapter, read-only** (`backend/src/perps/phoenix`): markets (max leverage, fees, funding, open interest), funding percentile from 30 days of Phoenix's own hourly funding, a wallet's positions and account (liquidation price, health, risk tier). `GET /markets` and `/markets/:symbol` now carry a `venue` block with Phoenix's own funding next to CoinGecko's aggregate. `GET /venue/account` shows the signed-in wallet's real Phoenix account. Fixtures recorded 4 Dec 2026.
 
-Verified on 3 Dec: `GET /markets/SOL` live with the Pro key, the same call offline from fixtures, and the test suite passing in a fresh clone with no `.env`.
+Verified on 4 Dec by hand against the running service (paper adapter, live CoinGecko): sign-in with a throwaway keypair, quote, build, confirm, thesis draft and save, positions, portfolio, settings, close build and confirm, triggers, venue account. Phoenix read calls run once live.
 
 ## Limits to know
 
-- **Funding percentile is null until sine has recorded 24 snapshots** (about 2 hours of live running). It covers less than 30 days until the service has run that long. CoinGecko has no funding history endpoint, and the API response says this.
-- **Funding rates are percent per each venue's own interval and are not normalized** (see DECISIONS.md).
-- **Offline data is frozen at 4 Dec 2026 00:17 UTC.**
-- **No auth yet.** All current endpoints serve public market data.
+- **Funding:** the paper adapter and triggers use Phoenix's hourly rate and its own 30-day history when reachable, otherwise CoinGecko's aggregate (assumed per 8 hours) and sine's own snapshots (null until 24 samples).
+- **Offline data is frozen** at 4 Dec 2026 00:17 UTC (CoinGecko) and 00:45 UTC (Phoenix). Offline prices do not move, so offline triggers only fire in the harness.
+- **One paper position per market per wallet** (adding on the same side merges; the opposite side must be closed first).
+- **With `PERP_ADAPTER=phoenix`** positions and portfolio read the venue; theses and closes need the paper adapter, and order building returns 501.
+- **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later).
 
 ## Stubbed
 
-- `perps`: the `PerpAdapter` interface and types exist (`backend/src/perps/types.ts`); no adapters yet.
-- `agent`: trigger kinds, severities and tool names only.
-- `jobs`: only the snapshot job exists.
+- LLM thesis drafter, agent messages, check-in card, reframed portfolio, hide-numbers, recap, demo scenario endpoint (milestone 3).
+- Push delivery (`Notifier` interface, log-only).
 
-## Next (milestone 2)
+## Next (milestone 3)
 
-The paper adapter, positions, thesis capture, the trigger engine with scripted price-path tests, and a read-only live Solana adapter once the venue is chosen (see docs/VENUE.md).
+Agent messages from fired triggers, the close check-in (`GET /positions/:id/close/checkin` from the stored `close_in_drawdown` snapshot), reframed portfolio, hide-numbers and recap, demo scenario endpoint.

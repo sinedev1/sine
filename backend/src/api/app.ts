@@ -107,7 +107,8 @@ export function createApp(deps: AppDeps) {
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
       if (!result.success) {
-        return c.json({ error: { code: 'invalid_request', message: result.error.message } }, 400);
+        const message = result.error.issues.map((i) => (i.path.length ? i.path.join('.') + ': ' : '') + i.message).join('; ');
+        return c.json({ error: { code: 'invalid_request', message } }, 400);
       }
     },
   });

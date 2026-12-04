@@ -5,10 +5,12 @@ Things the build needs from the owner or Go. Each says what, why, and which plan
 ## Open
 
 1. **Confirm the CoinGecko plan.** `/key` reports plan `"Other"` (500 req/min, 500k credits/month) on the Pro API. All paid REST endpoints in the brief answer. Please confirm whether the plan includes **WebSocket** and **webhooks**. Milestone 5 needs one of them for real-time triggers. Until then sine polls.
-2. **`ANTHROPIC_API_KEY` in the root `.env`.** The agent's messages (milestone 3) need it. Per the brief: a small fast model for routine checks and a stronger one for check-ins and reviews.
-3. **Solana devnet RPC URL.** `HELIUS_RPC_URL` is mainnet and is used for reads only. The live perp adapter (milestone 2) needs a devnet RPC if the chosen venue has a devnet deployment. A Helius devnet URL or the OrbitFlare plan offered by the perps hackathon would work.
-4. **Supabase project (`DATABASE_URL`) and a hosting account (Railway, Fly or Render).** These are needed for the public deployment in milestone 4. Until then the backend runs on embedded PGlite.
-5. **Commit `docs/`.** The brief and overrides are untracked; this milestone's scope didn't include committing them.
+2. **Supabase project (`DATABASE_URL`) and a hosting account (Railway, Fly or Render).** These are needed for the public deployment in milestone 4. Until then the backend runs on embedded PGlite.
+3. **Accept the Xcode license (`sudo xcodebuild -license`).** Until then `git` on this machine only works with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+4. **Confirm the Phoenix fixture wallet is fine to keep.** `backend/fixtures/phoenix` includes the public trader state of one active Phoenix wallet (found from a public fill) so tests cover a populated account. Swap in the owner's own wallet once it has a position (`npm run fixtures:record:phoenix -- <wallet>`).
 
 ## Done
+- `ANTHROPIC_API_KEY` in `.env` (not used until milestone 3).
+- Devnet RPC no longer needed: Phoenix has no devnet; the owner approved a tiny live mainnet demo (OVERRIDES.md).
+- `docs/` committed.
 - CoinGecko key (Pro) present in `.env` and working.
