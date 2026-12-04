@@ -245,7 +245,8 @@ export class TriggerEngine {
 
   async recordLiquidation(userId: string, positionId: string, price: number): Promise<FiredTrigger | null> {
     const settings = await loadSettings(this.db.asUser(userId), userId);
-    // Liquidation is reported even when the agent is off: it is a fact about the account, not advice.
+    // The master switch is honoured here too; the position itself still shows status "liquidated".
+    if (!settings.agent_enabled) return null;
     const pos = await this.paper.getPosition(userId, positionId);
     return this.fire(
       userId,

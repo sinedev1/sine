@@ -15,7 +15,7 @@ export const TRIGGER_DEFAULTS = {
   horizon_reached: { enabled: true },
   abnormal_move: { enabled: true, sigma: 2, cooldown_hours: 24 },
   normal_move: { enabled: true, min_sigma: 1, cooldown_hours: 24 },
-  close_in_drawdown: { enabled: true },
+  close_in_drawdown: { enabled: true, min_loss_pct: 1 },
   overtrading: { enabled: true, window_hours: 24, min_trades: 6, baseline_days: 14, baseline_multiple: 3, cooldown_hours: 24 },
 } as const;
 
@@ -52,7 +52,10 @@ export const TriggerSettingsSchema = z
       min_sigma: z.number().min(0).openapi({ description: 'Moves at least this large (but below abnormal) are logged. Never notifies.' }),
       cooldown_hours: hours,
     }),
-    close_in_drawdown: z.object({ enabled: z.boolean() }),
+    close_in_drawdown: z.object({
+      enabled: z.boolean(),
+      min_loss_pct: pct.openapi({ description: 'Only a loss of at least this percent of collateral counts as drawdown' }),
+    }),
     overtrading: z.object({
       enabled: z.boolean(),
       window_hours: hours,

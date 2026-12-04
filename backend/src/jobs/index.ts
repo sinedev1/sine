@@ -1,8 +1,11 @@
 /**
- * jobs: scheduled work that feeds the agent. Milestone 1 has one job, the market snapshot,
- * which records funding and open interest so sine can build the 30-day funding history
- * CoinGecko does not provide. Trigger evaluation and event consumers arrive in milestone 2+.
+ * jobs: scheduled work that feeds the agent.
+ * - market-snapshot records funding and open interest so sine can build the 30-day funding
+ *   history CoinGecko does not provide (live mode only).
+ * - trigger-engine brings paper positions up to date (funding, liquidations) and runs the
+ *   plain-code trigger rules. It runs on its own timer and never blocks a trade.
  */
+import type { TriggerEngine } from '../agent/engine.js';
 import type { MarketService } from '../market/service.js';
 
 export interface Job {
@@ -22,6 +25,18 @@ export function marketSnapshotJob(market: MarketService, intervalMs: number, log
     async run() {
       const n = await market.snapshotAll();
       if (n) log(`jobs: recorded ${n} market snapshots`);
+    },
+  };
+}
+
+export function triggerEngineJob(engine: TriggerEngine, intervalMs: number, log: (m: string) => void): Job {
+  return {
+    name: 'trigger-engine',
+    intervalMs,
+    async run() {
+      const fired = await engine.tick();
+      await engine.drain();
+      if (fired.length) log(`jobs: trigger engine fired ${fired.length} trigger(s)`);
     },
   };
 }

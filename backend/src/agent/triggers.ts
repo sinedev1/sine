@@ -245,6 +245,8 @@ export function evaluateCloseRequest(ctx: {
   const { position: p, thesis, settings } = ctx;
   if (!settings.agent_enabled || !settings.checkins_enabled || !settings.triggers.close_in_drawdown.enabled) return null;
   if (p.unrealizedPnlUsd === null || p.unrealizedPnlUsd >= 0) return null;
+  const lossPct = p.collateralUsd ? (-p.unrealizedPnlUsd / p.collateralUsd) * 100 : 0;
+  if (lossPct < settings.triggers.close_in_drawdown.min_loss_pct) return null;
   const hitNow = thesis
     ? thesis.invalidations.filter((i) => i.status === 'hit' || (i.status === 'active' && invalidationHit(i, p, ctx.market, ctx.now).hit))
     : [];
@@ -259,6 +261,7 @@ export function evaluateCloseRequest(ctx: {
       position: positionSnapshot(p),
       market: marketSnapshot(ctx.market),
       close_pct: ctx.pct,
+      loss_pct_of_collateral: r(lossPct, 3),
       has_thesis: Boolean(thesis),
       thesis: thesis ? { reasoning: thesis.reasoning, horizon: thesis.horizon, horizon_ends_at: thesis.horizon_ends_at, target: thesis.target } : null,
       invalidations: thesis?.invalidations.map((i) => ({ id: i.id, type: i.type, params: i.params, status: i.status })) ?? [],

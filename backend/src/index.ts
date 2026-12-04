@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './api/app.js';
 import { config } from './config.js';
-import { marketSnapshotJob, startScheduler, type Scheduler } from './jobs/index.js';
+import { marketSnapshotJob, startScheduler, triggerEngineJob, type Job, type Scheduler } from './jobs/index.js';
 import { buildServices } from './services.js';
 
 const log = (msg: string) => console.log(`[sine] ${msg}`);
@@ -12,12 +12,14 @@ async function main() {
   const app = createApp(services);
 
   let scheduler: Scheduler | null = null;
-  if (!config.offline && config.jobsEnabled) {
-    scheduler = startScheduler([marketSnapshotJob(services.market, config.snapshotIntervalMs, log)], log);
+  if (config.jobsEnabled) {
+    const jobs: Job[] = [triggerEngineJob(services.engine, config.triggerIntervalMs, log)];
+    if (!config.offline) jobs.push(marketSnapshotJob(services.market, config.snapshotIntervalMs, log));
+    scheduler = startScheduler(jobs, log);
   }
 
   const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
-    log(`listening on http://localhost:${info.port} (docs at /docs, database: ${services.db.kind})`);
+    log(`listening on http://localhost:${info.port} (docs at /docs, database: ${services.db.kind}, adapter: ${services.execution.id})`);
   });
 
   const shutdown = async () => {
