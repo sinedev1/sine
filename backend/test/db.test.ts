@@ -3,6 +3,11 @@ import { openDb } from '../src/db/index.js';
 import { migrate } from '../src/db/migrate.js';
 
 const TABLES = [
+  'auth_nonces',
+  'sessions',
+  'paper_accounts',
+  'pending_txs',
+  'trigger_state',
   'users',
   'settings',
   'positions',
@@ -20,7 +25,7 @@ const TABLES = [
 describe('migrations', () => {
   it('create every table in the data model and are idempotent', async () => {
     const db = await openDb({ pgliteDir: 'memory' });
-    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql']);
+    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql', '0003_auth_paper_triggers.sql']);
     expect(await migrate(db)).toEqual([]);
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables where table_schema = 'public'`,
@@ -56,6 +61,34 @@ describe('migrations', () => {
     await db.query(`select set_config('app.user_id', $1, false)`, [a.id]);
     expect((await db.query(`select wallet_address from users`)).rows).toEqual([{ wallet_address: 'walletA' }]);
     expect((await db.query(`select value from user_memory`)).rows).toEqual([{ value: 'a' }]);
+    await db.close();
+  });
+
+  it('db.asUser() runs queries as the restricted role, so RLS limits rows to that user', async () => {
+    const db = await openDb({ pgliteDir: 'memory' });
+    await migrate(db);
+    await db.query(`insert into users (wallet_address) values ('walletA'), ('walletB')`);
+    const { rows } = await db.query<{ id: string; wallet_address: string }>(`select id, wallet_address from users`);
+    const a = rows.find((r) => r.wallet_address === 'walletA')!;
+    const b = rows.find((r) => r.wallet_address === 'walletB')!;
+    await db.query(
+      `insert into positions (user_id, market, side, size, entry_price, leverage, adapter) values ($1, 'SOL', 'long', 1, 100, 2, 'paper'), ($2, 'BTC', 'short', 1, 100, 2, 'paper')`,
+      [a.id, b.id],
+    );
+    const asA = db.asUser(a.id);
+    // No WHERE clause: RLS alone filters.
+    expect((await asA.query<{ market: string }>(`select market from positions`)).rows).toEqual([{ market: 'SOL' }]);
+    expect((await asA.query<{ wallet_address: string }>(`select wallet_address from users`)).rows).toEqual([{ wallet_address: 'walletA' }]);
+    // Cannot write rows for another user.
+    await expect(
+      asA.query(`insert into positions (user_id, market, side, size, entry_price, leverage, adapter) values ($1, 'ETH', 'long', 1, 1, 1, 'paper')`, [b.id]),
+    ).rejects.toThrow(/row-level security/);
+    // Transactions on the scoped handle are scoped too, and the root handle is unaffected afterwards.
+    const inTx = await asA.transaction((tx) => tx.query<{ n: number }>(`select count(*)::int as n from positions`));
+    expect(inTx.rows[0]!.n).toBe(1);
+    expect((await db.query<{ n: number }>(`select count(*)::int as n from positions`)).rows[0]!.n).toBe(2);
+    // Pre-login tables are not readable by the restricted role at all.
+    await expect(asA.query(`select * from auth_nonces`)).rejects.toThrow(/permission denied/);
     await db.close();
   });
 });
