@@ -39,6 +39,12 @@ export const config = {
   snapshotIntervalMs: Number(process.env.SNAPSHOT_INTERVAL_MS ?? 5 * 60_000),
   /** How long stored market_stats stay fresh before being recomputed. */
   statsMaxAgeMs: Number(process.env.STATS_MAX_AGE_MS ?? 15 * 60_000),
+  /** Execution adapter for trades: paper (default) or phoenix (read-only: building orders throws). */
+  perpAdapter: (process.env.PERP_ADAPTER?.trim() || 'paper') as 'paper' | 'phoenix',
+  /** How often the trigger engine runs its rules over open positions. */
+  triggerIntervalMs: Number(process.env.TRIGGER_INTERVAL_MS ?? 60_000),
+  /** Shown in the wallet sign-in message. */
+  authDomain: process.env.AUTH_DOMAIN?.trim() || 'sine',
 };
 
 export type AppConfig = typeof config;

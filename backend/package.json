@@ -17,7 +17,9 @@
     "openapi": "tsx scripts/dump-openapi.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "fixtures:record:phoenix": "tsx scripts/record-phoenix-fixtures.ts",
+    "phoenix:read": "tsx scripts/phoenix-read.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

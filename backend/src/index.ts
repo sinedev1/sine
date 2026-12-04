@@ -9,7 +9,7 @@ const log = (msg: string) => console.log(`[sine] ${msg}`);
 async function main() {
   if (config.offline) log(`offline mode (${config.offlineReason}): CoinGecko data served from recorded fixtures`);
   const services = await buildServices(config, { logger: log });
-  const app = createApp({ db: services.db, coingecko: services.coingecko, market: services.market });
+  const app = createApp(services);
 
   let scheduler: Scheduler | null = null;
   if (!config.offline && config.jobsEnabled) {

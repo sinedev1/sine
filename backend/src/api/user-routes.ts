@@ -1,0 +1,620 @@
+/**
+ * Authenticated and auth routes: sign-in, trading on the selected adapter, positions, portfolio,
+ * thesis capture, settings, fired triggers and the venue (Phoenix) read-only account view.
+ *
+ * Trading endpoints never wait on the agent: the close_in_drawdown check and the overtrading
+ * check are queued in the background by the trigger engine.
+ */
+import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
+import type { Context } from 'hono';
+import { loadSettings, SettingsSchema, SettingsUpdateSchema, updateSettings } from '../agent/settings.js';
+import { loadThesis, saveThesis, ThesisInputSchema, ThesisSchema, horizonEndsAt, type ThesisDrafter } from '../agent/thesis.js';
+import type { TriggerEngine } from '../agent/engine.js';
+import { AuthError, type AuthService, type AuthUser } from '../auth/service.js';
+import type { Db } from '../db/index.js';
+import type { MarketFeed } from '../perps/feed.js';
+import type { PaperAdapter, PaperPosition } from '../perps/paper/adapter.js';
+import type { PhoenixAdapter } from '../perps/phoenix/adapter.js';
+import { AdapterNotEnabledError, OrderRejectedError, type PerpAdapter, type Position } from '../perps/types.js';
+import {
+  BuildResponseSchema,
+  CloseBuildResponseSchema,
+  CloseRequestSchema,
+  ConfirmRequestSchema,
+  ConfirmResponseSchema,
+  MeSchema,
+  NonceRequestSchema,
+  NonceResponseSchema,
+  OrderRequestSchema,
+  PortfolioSchema,
+  PositionSchema,
+  QuoteSchema,
+  SessionSchema,
+  TriggerSchema,
+  VerifyRequestSchema,
+  authErrors,
+  errorResponse,
+  positionDto,
+  quoteDto,
+  security,
+  txDto,
+} from './schemas.js';
+
+export interface UserRouteDeps {
+  db: Db;
+  auth: AuthService;
+  paper: PaperAdapter;
+  /** The adapter trades run on (config PERP_ADAPTER; paper by default). */
+  execution: PerpAdapter;
+  phoenix: PhoenixAdapter;
+  engine: TriggerEngine;
+  drafter: ThesisDrafter;
+  feed: MarketFeed;
+  now: () => Date;
+}
+
+const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({
+  description,
+  content: { 'application/json': { schema } },
+});
+const body = <T extends z.ZodTypeAny>(schema: T) => ({ body: { content: { 'application/json': { schema } }, required: true } });
+const IdParam = z.object({ id: z.string().openapi({ param: { name: 'id', in: 'path' } }) });
+
+export async function requireUser(c: Context, deps: UserRouteDeps): Promise<{ user: AuthUser; db: Db }> {
+  const m = (c.req.header('authorization') ?? '').match(/^Bearer\s+(\S+)$/i);
+  if (!m) throw new AuthError('unauthorized', 'Missing Authorization: Bearer <token> header');
+  const user = await deps.auth.authenticate(m[1]!);
+  if (!user) throw new AuthError('unauthorized', 'Session token is invalid or expired');
+  // Every query on this handle runs as the restricted role with app.user_id set (row-level security).
+  return { user, db: deps.db.asUser(user.id) };
+}
+
+async function thesisFlags(db: Db, ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const { rows } = await db.query<{ position_id: string }>(`select position_id from theses where position_id = any($1::uuid[])`, [ids]);
+  return new Set(rows.map((r) => r.position_id));
+}
+
+async function horizonClasses(db: Db, ids: string[]) {
+  if (!ids.length) return new Map<string, 'short' | 'medium' | 'long' | null>();
+  const { rows } = await db.query<{ id: string; horizon_class: 'short' | 'medium' | 'long' | null }>(
+    `select id, horizon_class from positions where id = any($1::uuid[])`,
+    [ids],
+  );
+  return new Map(rows.map((r) => [r.id, r.horizon_class]));
+}
+
+export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
+  const isPaper = deps.execution.id === 'paper';
+
+  async function dtos(db: Db, positions: Array<Position | PaperPosition>) {
+    const ids = isPaper ? positions.map((p) => p.id) : [];
+    const [flags, classes] = await Promise.all([thesisFlags(db, ids), horizonClasses(db, ids)]);
+    return positions.map((p) => positionDto(p, deps.execution.id, { hasThesis: flags.has(p.id), horizonClass: classes.get(p.id) ?? null }));
+  }
+
+  async function ownPaperPosition(userId: string, id: string): Promise<PaperPosition> {
+    if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'positions', 'Theses and closes need the paper adapter in this build');
+    if (!z.string().uuid().safeParse(id).success) throw new OrderRejectedError('not_found', 'Position not found');
+    const p = await deps.paper.getPosition(userId, id);
+    if (!p) throw new OrderRejectedError('not_found', 'Position not found');
+    return p;
+  }
+
+  // ---------------------------------------------------------------- auth
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/auth/nonce',
+      tags: ['Auth'],
+      summary: 'Get a one-time sign-in message for a wallet',
+      request: body(NonceRequestSchema),
+      responses: { 200: json(NonceResponseSchema, 'Message to sign'), 400: errorResponse('Invalid wallet') },
+    }),
+    async (c) => c.json(await deps.auth.createNonce(c.req.valid('json').wallet), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/auth/verify',
+      tags: ['Auth'],
+      summary: 'Verify the signed message and get a session token',
+      description: 'The wallet signs the exact message from /auth/nonce (ed25519 signMessage). This is not a transaction.',
+      request: body(VerifyRequestSchema),
+      responses: { 200: json(SessionSchema, 'Session'), 400: errorResponse('Invalid wallet or signature encoding'), 401: errorResponse('Bad signature or nonce') },
+    }),
+    async (c) => {
+      const b = c.req.valid('json');
+      const s = await deps.auth.verify(b.wallet, b.nonce, b.signature, b.signature_encoding);
+      return c.json({ ...s, token_type: 'Bearer' as const }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/auth/me',
+      tags: ['Auth'],
+      summary: 'The signed-in wallet',
+      security,
+      responses: { 200: json(MeSchema, 'User'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json(user, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/auth/logout',
+      tags: ['Auth'],
+      summary: 'Revoke the current session token',
+      security,
+      responses: { 200: json(z.object({ ok: z.boolean() }), 'Revoked'), ...authErrors },
+    }),
+    async (c) => {
+      await requireUser(c, deps);
+      await deps.auth.revoke(c.req.header('authorization')!.replace(/^Bearer\s+/i, ''));
+      return c.json({ ok: true }, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- trading
+
+  const tradingErrors = {
+    400: errorResponse('Order rejected (code says why)'),
+    ...authErrors,
+    501: errorResponse('Not enabled on the selected adapter (for example Phoenix order building)'),
+  };
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/orders/quote',
+      tags: ['Trading'],
+      summary: 'Quote an order: estimated fill, size, fees, liquidation price and margin health',
+      security,
+      request: body(OrderRequestSchema),
+      responses: { 200: json(QuoteSchema, 'Quote'), ...tradingErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const b = c.req.valid('json');
+      const q = await deps.execution.quoteOrder({ wallet: user.wallet, market: b.market, side: b.side, collateralUsd: b.collateral_usd, leverage: b.leverage });
+      return c.json(quoteDto(q, deps.execution.id, b.collateral_usd), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/orders/build',
+      tags: ['Trading'],
+      summary: 'Build the transaction for an order (paper: a clearly marked simulated transaction)',
+      description:
+        'Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm.',
+      security,
+      request: body(OrderRequestSchema),
+      responses: { 200: json(BuildResponseSchema, 'Built transaction'), ...tradingErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const b = c.req.valid('json');
+      const req = {
+        wallet: user.wallet,
+        market: b.market,
+        side: b.side,
+        collateralUsd: b.collateral_usd,
+        leverage: b.leverage,
+        slippage: b.slippage_pct !== undefined ? b.slippage_pct / 100 : undefined,
+      };
+      const quote = await deps.execution.quoteOrder(req);
+      const tx = (await deps.execution.buildOrderTx(req)) as Parameters<typeof txDto>[0] & { reference: string; kind?: 'open' | 'add' };
+      return c.json({ reference: tx.reference, kind: tx.kind ?? 'open', transaction: txDto(tx), quote: quoteDto(quote, deps.execution.id, b.collateral_usd) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/positions/{id}/close/build',
+      tags: ['Trading'],
+      summary: 'Build the transaction to close (or reduce) a position',
+      description:
+        'Never waits on the agent. If the position is in drawdown and no invalidation is hit, a close_in_drawdown trigger is recorded in the background for the check-in (GET /positions/{id}/close/checkin, milestone 3). The close goes ahead regardless.',
+      security,
+      request: { params: IdParam, body: { content: { 'application/json': { schema: CloseRequestSchema } }, required: false } },
+      responses: { 200: json(CloseBuildResponseSchema, 'Built close transaction'), 404: errorResponse('Position not found'), ...tradingErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      let pct = 100;
+      try {
+        const raw = await c.req.json();
+        pct = CloseRequestSchema.parse(raw ?? {}).pct;
+      } catch (err) {
+        if (err instanceof z.ZodError) throw new OrderRejectedError('invalid_pct', 'pct must be greater than 0 and at most 100');
+      }
+      const pos = await ownPaperPosition(user.id, id);
+      if (pos.status !== 'open') throw new OrderRejectedError('position_not_open', 'This position is not open');
+      const tx = (await deps.execution.buildCloseTx(user.wallet, pos.market, pct)) as Parameters<typeof txDto>[0] & { reference: string };
+      // Fire and forget: the check-in never delays the close.
+      deps.engine.closeRequested(user.id, pos, pct);
+      const frac = pct / 100;
+      const estFill = pos.markPrice;
+      return c.json(
+        {
+          reference: tx.reference,
+          kind: (pct >= 100 ? 'close' : 'reduce') as 'close' | 'reduce',
+          transaction: txDto(tx),
+          quote: null,
+          position: (await dtos(deps.db.asUser(user.id), [pos]))[0]!,
+          estimate: {
+            est_fill_price: estFill,
+            size: pos.size * frac,
+            est_realized_pnl_usd: pos.unrealizedPnlUsd !== null ? pos.unrealizedPnlUsd * frac : null,
+            est_fee_usd: estFill !== null ? pos.size * frac * estFill * deps.paper.config.takerFee : null,
+          },
+        },
+        200,
+      );
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/tx/confirm',
+      tags: ['Trading'],
+      summary: 'Confirm a built transaction (paper: executes the simulated trade, no chain call)',
+      security,
+      request: body(ConfirmRequestSchema),
+      responses: { 200: json(ConfirmResponseSchema, 'Confirmed'), 404: errorResponse('Unknown reference'), ...tradingErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const { reference } = c.req.valid('json');
+      const pending = await deps.paper.pending(user.id, reference);
+      if (!pending) throw new OrderRejectedError('not_found', 'No built transaction with this reference');
+      // Plan context for the decision log (process review later). Plain reads, no agent call.
+      let followedPlan: boolean | null = null;
+      const context: Record<string, unknown> = {};
+      if ((pending.kind === 'close' || pending.kind === 'reduce') && pending.position_id) {
+        const [thesis, pos] = await Promise.all([loadThesis(db, pending.position_id), deps.paper.getPosition(user.id, pending.position_id)]);
+        context.thesis_present = Boolean(thesis);
+        context.unrealized_pnl_before_usd = pos?.unrealizedPnlUsd ?? null;
+        if (thesis && pos) {
+          const now = deps.now();
+          const hit = thesis.invalidations.some((i) => i.status === 'hit');
+          const ends = horizonEndsAt(thesis.horizon, pos.openedAt);
+          const horizon = ends !== null && now.getTime() >= new Date(ends).getTime();
+          const target =
+            thesis.target !== null && pos.markPrice !== null && (pos.side === 'long' ? pos.markPrice >= thesis.target : pos.markPrice <= thesis.target);
+          Object.assign(context, { invalidation_hit: hit, horizon_reached: horizon, target_reached: target });
+          followedPlan = hit || horizon || target;
+        }
+      }
+      const r = await deps.paper.confirm(user.id, reference, { followedPlan, context });
+      const pos = await deps.paper.getPosition(user.id, r.position_id);
+      const { decision_id, ...rest } = r;
+      return c.json(
+        { status: 'confirmed' as const, ...rest, decision_id, position: pos ? (await dtos(db, [pos]))[0]! : null },
+        200,
+      );
+    },
+  );
+
+  // ---------------------------------------------------------------- positions and portfolio
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/positions',
+      tags: ['Portfolio'],
+      summary: 'Positions with liquidation price and margin health',
+      security,
+      request: { query: z.object({ status: z.enum(['open', 'closed', 'all']).default('open') }) },
+      responses: { 200: json(z.object({ adapter: z.string(), positions: z.array(PositionSchema) }), 'Positions'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const { status } = c.req.valid('query');
+      const positions = isPaper ? await deps.paper.listPositions(user.id, status) : status === 'closed' ? [] : await deps.execution.getPositions(user.wallet);
+      return c.json({ adapter: deps.execution.id, positions: await dtos(db, positions) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/positions/{id}',
+      tags: ['Portfolio'],
+      summary: 'One position',
+      security,
+      request: { params: IdParam },
+      responses: { 200: json(PositionSchema, 'Position'), 404: errorResponse('Not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      if (!isPaper) {
+        const p = (await deps.execution.getPositions(user.wallet)).find((x) => x.id === id);
+        if (!p) throw new OrderRejectedError('not_found', 'Position not found');
+        return c.json((await dtos(db, [p]))[0]!, 200);
+      }
+      const p = await ownPaperPosition(user.id, id);
+      return c.json((await dtos(db, [p]))[0]!, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/portfolio',
+      tags: ['Portfolio'],
+      summary: 'Account balance, equity, P&L and open positions (plain view; the reframed view is milestone 3)',
+      security,
+      responses: { 200: json(PortfolioSchema, 'Portfolio'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const now = deps.now().toISOString();
+      if (isPaper) {
+        const a = await deps.paper.accountFor(user.id);
+        const positions = await deps.paper.listPositions(user.id, 'open');
+        const total = a.collateralUsd - a.startingBalanceUsd;
+        return c.json(
+          {
+            adapter: 'paper',
+            simulated: true,
+            as_of: now,
+            account: {
+              starting_balance_usd: a.startingBalanceUsd,
+              cash_balance_usd: a.balanceUsd,
+              equity_usd: a.collateralUsd,
+              margin_used_usd: a.marginUsedUsd,
+              unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+              realized_pnl_usd: a.realizedPnlUsd,
+              fees_paid_usd: a.feesPaidUsd,
+              funding_paid_usd: a.fundingPaidUsd,
+              total_pnl_usd: total,
+              total_pnl_pct: a.startingBalanceUsd ? (total / a.startingBalanceUsd) * 100 : null,
+              margin_health: a.health,
+              risk_tier: null,
+            },
+            open_positions: positions.length,
+            positions: await dtos(db, positions),
+          },
+          200,
+        );
+      }
+      const [a, positions] = await Promise.all([deps.execution.getAccount(user.wallet), deps.execution.getPositions(user.wallet)]);
+      return c.json(
+        {
+          adapter: deps.execution.id,
+          simulated: false,
+          as_of: now,
+          account: {
+            starting_balance_usd: null,
+            cash_balance_usd: a.freeCollateralUsd,
+            equity_usd: a.collateralUsd,
+            margin_used_usd: a.marginUsedUsd,
+            unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+            realized_pnl_usd: null,
+            fees_paid_usd: null,
+            funding_paid_usd: null,
+            total_pnl_usd: null,
+            total_pnl_pct: null,
+            margin_health: a.health,
+            risk_tier: a.riskTier ?? null,
+          },
+          open_positions: positions.length,
+          positions: await dtos(db, positions),
+        },
+        200,
+      );
+    },
+  );
+
+  // ---------------------------------------------------------------- thesis
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/positions/{id}/thesis',
+      tags: ['Thesis'],
+      summary: 'The thesis and invalidation conditions for a position (null when none was recorded)',
+      security,
+      request: { params: IdParam },
+      responses: {
+        200: json(z.object({ position_id: z.string(), thesis: ThesisSchema.nullable() }), 'Thesis or null'),
+        404: errorResponse('Position not found'),
+        ...authErrors,
+      },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      await ownPaperPosition(user.id, id);
+      return c.json({ position_id: id, thesis: await loadThesis(db, id) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'put',
+      path: '/positions/{id}/thesis',
+      tags: ['Thesis'],
+      summary: 'Save (confirm) the thesis: reasoning, horizon, target and typed invalidation conditions',
+      description: 'Replaces any existing thesis and its conditions. This is the only call that saves a thesis.',
+      security,
+      request: { params: IdParam, ...body(ThesisInputSchema) },
+      responses: { 200: json(ThesisSchema, 'Saved thesis'), 400: errorResponse('Invalid thesis'), 404: errorResponse('Position not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      await ownPaperPosition(user.id, id);
+      return c.json(await saveThesis(db, id, c.req.valid('json'), deps.now()), 200);
+    },
+  );
+
+  const DraftSchema = z
+    .object({
+      saved: z.literal(false),
+      drafter: z.string(),
+      draft: z.object({
+        reasoning: z.string(),
+        horizon: z.object({ days: z.number().optional(), until: z.string().optional() }).nullable(),
+        target: z.number().nullable(),
+        invalidations: z.array(
+          z.object({
+            type: z.enum(['price_level', 'time_elapsed', 'funding_above', 'oi_drop', 'custom_text']),
+            params: z.record(z.string(), z.any()),
+            origin: z.enum(['from_text', 'suggested']),
+            why: z.string(),
+          }),
+        ),
+      }),
+      notes: z.array(z.string()),
+    })
+    .openapi('ThesisDraft');
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/positions/{id}/thesis/draft',
+      tags: ['Thesis'],
+      summary: "Structure the user's free text into a draft thesis with suggested invalidations. Saves nothing.",
+      security,
+      request: { params: IdParam, ...body(z.object({ text: z.string().min(1).max(4000) }).openapi('ThesisDraftRequest')) },
+      responses: { 200: json(DraftSchema, 'Draft (not saved)'), 404: errorResponse('Position not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const { id } = c.req.valid('param');
+      const pos = await ownPaperPosition(user.id, id);
+      const point = await deps.feed.point(pos.market).catch(() => null);
+      const d = await deps.drafter.draft({
+        text: c.req.valid('json').text,
+        market: pos.market,
+        side: pos.side,
+        entryPrice: pos.entryPrice,
+        markPrice: pos.markPrice,
+        liqPrice: pos.liqPrice,
+        dailyStdevPct: point?.dailyStdevPct ?? null,
+      });
+      return c.json(
+        { saved: false as const, drafter: d.drafter, draft: { reasoning: d.reasoning, horizon: d.horizon, target: d.target, invalidations: d.invalidations }, notes: d.notes },
+        200,
+      );
+    },
+  );
+
+  // ---------------------------------------------------------------- settings and triggers
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/settings',
+      tags: ['Settings'],
+      summary: 'Agent settings: every switch and trigger threshold',
+      security,
+      responses: { 200: json(SettingsSchema, 'Settings'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      return c.json(await loadSettings(db, user.id), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'put',
+      path: '/settings',
+      tags: ['Settings'],
+      summary: 'Update any subset of settings; trigger thresholds merge per trigger',
+      security,
+      request: body(SettingsUpdateSchema),
+      responses: { 200: json(SettingsSchema, 'Updated settings'), 400: errorResponse('Invalid settings'), ...authErrors },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      return c.json(await updateSettings(db, user.id, c.req.valid('json'), deps.now()), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/triggers',
+      tags: ['Agent'],
+      summary: 'Triggers that fired for you, newest first, with the data snapshot each one used',
+      description: 'Raw engine output. The agent feed with written messages is GET /agent/feed (milestone 3).',
+      security,
+      request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }) },
+      responses: { 200: json(z.object({ triggers: z.array(TriggerSchema) }), 'Triggers'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json({ triggers: await deps.engine.recent(user.id, c.req.valid('query').limit) }, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- venue (Phoenix, read-only)
+
+  const VenuePositionsSchema = z
+    .object({
+      venue: z.literal('phoenix'),
+      read_only: z.literal(true),
+      wallet: z.string(),
+      account: z.object({
+        equity_usd: z.number(),
+        margin_used_usd: z.number(),
+        free_collateral_usd: z.number(),
+        unrealized_pnl_usd: z.number().nullable(),
+        margin_health: z.number(),
+        risk_tier: z.string().nullable(),
+      }),
+      positions: z.array(PositionSchema),
+    })
+    .openapi('VenueAccount');
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/venue/account',
+      tags: ['Venue'],
+      summary: "Your wallet's real Phoenix account and positions (read-only)",
+      security,
+      responses: { 200: json(VenuePositionsSchema, 'Phoenix account'), 502: errorResponse('Phoenix unavailable'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const [a, positions] = await Promise.all([deps.phoenix.getAccount(user.wallet), deps.phoenix.getPositions(user.wallet)]);
+      return c.json(
+        {
+          venue: 'phoenix' as const,
+          read_only: true as const,
+          wallet: user.wallet,
+          account: {
+            equity_usd: a.collateralUsd,
+            margin_used_usd: a.marginUsedUsd,
+            free_collateral_usd: a.freeCollateralUsd,
+            unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+            margin_health: a.health,
+            risk_tier: a.riskTier ?? null,
+          },
+          positions: positions.map((p) => positionDto(p, 'phoenix')),
+        },
+        200,
+      );
+    },
+  );
+}
+

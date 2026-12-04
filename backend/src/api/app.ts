@@ -1,7 +1,12 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { swaggerUI } from '@hono/swagger-ui';
 import { HTTPException } from 'hono/http-exception';
+import { AuthError } from '../auth/service.js';
+import { InvalidSettingsError } from '../agent/settings.js';
 import type { Db } from '../db/index.js';
+import { PhoenixError } from '../perps/phoenix/client.js';
+import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
+import { registerUserRoutes, type UserRouteDeps } from './user-routes.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
 import { FixtureMissingError } from '../market/coingecko/transport.js';
@@ -10,7 +15,7 @@ import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } 
 
 export const API_VERSION = '0.1.0';
 
-export interface AppDeps {
+export interface AppDeps extends UserRouteDeps {
   db: Db;
   coingecko: CoinGeckoClient;
   market: MarketService;
@@ -107,7 +112,28 @@ export function createApp(deps: AppDeps) {
     },
   });
 
+  app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
+    type: 'http',
+    scheme: 'bearer',
+    description: 'Session token from POST /auth/verify',
+  });
+
   app.onError((err, c) => {
+    if (err instanceof AuthError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.code === 'invalid_wallet' ? 400 : 401);
+    }
+    if (err instanceof AdapterNotEnabledError) {
+      return c.json({ error: { code: 'not_enabled', message: err.message } }, 501);
+    }
+    if (err instanceof OrderRejectedError) {
+      return c.json({ error: { code: err.code, message: err.message } }, err.code === 'not_found' ? 404 : 400);
+    }
+    if (err instanceof InvalidSettingsError) {
+      return c.json({ error: { code: 'invalid_settings', message: err.message } }, 400);
+    }
+    if (err instanceof PhoenixError) {
+      return c.json({ error: { code: 'venue_unavailable', message: err.message } }, 502);
+    }
     if (err instanceof UnknownMarketError) {
       return c.json({ error: { code: 'unknown_market', message: err.message } }, 404);
     }
@@ -156,6 +182,8 @@ export function createApp(deps: AppDeps) {
     const { symbol } = c.req.valid('param');
     return c.json({ stats: await deps.market.getStatsRows(symbol) }, 200);
   });
+
+  registerUserRoutes(app, deps);
 
   const openApiConfig = {
     openapi: '3.0.0',
