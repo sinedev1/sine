@@ -12,7 +12,7 @@ import { Icon } from "../brand/Icon";
 import { MarketGlyph } from "../brand/MarketGlyph";
 import { n, seriesPath } from "../brand/wave";
 import { t as s } from "../strings";
-import { color as C, font, space, text as typeText } from "../theme/tokens";
+import { color as C, font, space, svgTnum, text as typeText } from "../theme/tokens";
 import { pctFromPct, pnlText, priceParts, priceText } from "../lib/format";
 import { waveName } from "../lib/markets";
 import { TIMEFRAMES, timeframeById, type SeriesPoint, type TimeframeId } from "../lib/series";
@@ -51,7 +51,7 @@ const PAD = { top: 28, bottom: 40 };
 const TF_LABEL = { "15m": "extra.timeframe.15m", "1h": "extra.timeframe.1h", "1d": "extra.timeframe.1d" } as const;
 
 function Halo({ x, y, label, fill }: { x: number; y: number; label: string; fill: string }) {
-  const common = { x, y, fontSize: 13, fontFamily: font.medium, fontFeatureSettings: "'tnum'" };
+  const common = { x, y, fontSize: 13, fontFamily: font.medium, ...svgTnum };
   return (
     <G>
       <SvgText {...common} stroke={C.paper} strokeWidth={5} strokeLinejoin="round" fill={C.paper}>
@@ -66,7 +66,7 @@ function Halo({ x, y, label, fill }: { x: number; y: number; label: string; fill
 
 function ChartLabel({ x, y, label, anchor = "start" }: { x: number; y: number; label: string; anchor?: "start" | "middle" | "end" }) {
   return (
-    <SvgText x={x} y={y} fontSize={13} fontFamily={font.medium} fill={C.inkSoft} textAnchor={anchor} fontFeatureSettings="'tnum'">
+    <SvgText x={x} y={y} fontSize={13} fontFamily={font.medium} fill={C.inkSoft} textAnchor={anchor} {...svgTnum}>
       {label}
     </SvgText>
   );
@@ -164,7 +164,8 @@ function Chart({
 
   return (
     <View>
-      <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} accessible accessibilityRole="image" accessibilityLabel={aria}>
+      <View accessible accessibilityRole="image" accessibilityLabel={aria}>
+      <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
         {overlay}
         <Path d={centre} fill="none" stroke={C.inkSoft} strokeWidth={1.5} strokeDasharray="6 8" strokeLinecap="round" />
         <ChartLabel x={x1 + 16} y={centreY + 4} label={s("extra.centre")} />
@@ -178,6 +179,7 @@ function Chart({
         <ChartLabel x={x0} y={H - 12} label={tf.ago} />
         <ChartLabel x={x1} y={H - 12} label={s("extra.now")} anchor="middle" />
       </Svg>
+      </View>
       {pos && liq !== null && !liqInside && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginTop: space[2] }}>
           <Icon name={liq < lo ? "arrow-down" : "arrow-up"} size={16} color={C.trough} />

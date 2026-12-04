@@ -103,3 +103,7 @@ export const TOUCH = 44;
 
 /** Native driver is unavailable on web for some props; Animated falls back quietly. */
 export const nativeDriver = Platform.OS !== "web";
+
+/** Tabular numerals for react-native-svg text: a prop on native, CSS on web. */
+export const svgTnum: object =
+  Platform.OS === "web" ? { style: { fontVariantNumeric: "tabular-nums" } } : { fontFeatureSettings: "'tnum'" };

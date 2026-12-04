@@ -71,7 +71,7 @@ const ICONS: Record<IconName, Shape[]> = {
 export function Icon({ name, size = 20, color = C.ink }: { name: IconName; size?: number; color?: string }) {
   const stroke = { stroke: color, strokeWidth: 2.25, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false} pointerEvents="none">
+    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
       {ICONS[name].map((s, i) => {
         if ("p" in s) return <Path key={i} d={s.p} {...stroke} />;
         if ("r" in s) {

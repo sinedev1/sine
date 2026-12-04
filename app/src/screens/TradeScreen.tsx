@@ -149,7 +149,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
       <TopBar balance={SAMPLE_BALANCE} onNav={onNav} />
       {stale && <StaleNote />}
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom }}>
+      <ScrollView ref={scroll} testID="trade-scroll" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom }}>
         {markets.loading && !markets.data ? (
           <Loading />
         ) : failed ? (

@@ -10,7 +10,7 @@ import { PanResponder, Platform, View, type GestureResponderEvent } from "react-
 import Svg, { ClipPath, Circle, Defs, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { sineAt, sinePath } from "../brand/wave";
 import { t as s } from "../strings";
-import { color as C, font, radius } from "../theme/tokens";
+import { color as C, font, radius, svgTnum } from "../theme/tokens";
 import { MAX_AMPLITUDE, MIN_AMPLITUDE, type Side } from "../lib/trading";
 import { useReducedMotion } from "../lib/hooks";
 
@@ -166,7 +166,7 @@ export function AmplitudeSlider({
               fontFamily={on ? font.semibold : font.regular}
               fill={on ? C.ink : C.inkSoft}
               textAnchor={v === 1 ? "start" : v === 20 ? "end" : "middle"}
-              fontFeatureSettings="'tnum'"
+              {...svgTnum}
             >
               {`${v}×`}
             </SvgText>

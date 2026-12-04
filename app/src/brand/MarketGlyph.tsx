@@ -11,14 +11,14 @@ export function MarketGlyph({ symbol, size = 32 }: { symbol: string; size?: numb
   if (!hasGlyph(symbol)) {
     // a market sine has no accent for yet: a stone disc, no letter guessed
     return (
-      <Svg width={size} height={size} viewBox="0 0 64 64" accessible={false}>
+      <Svg width={size} height={size} viewBox="0 0 64 64">
         <Circle cx={32} cy={32} r={32} fill={C.stone} />
       </Svg>
     );
   }
   const g = MARKET_GLYPHS[symbol];
   return (
-    <Svg width={size} height={size} viewBox="0 0 64 64" accessible={false}>
+    <Svg width={size} height={size} viewBox="0 0 64 64">
       <Circle cx={32} cy={32} r={32} fill={g.disc} />
       <Path fill={g.letterFill} transform={`translate(${g.tx} ${g.ty}) scale(${g.sx} ${g.sy})`} d={g.d} />
     </Svg>

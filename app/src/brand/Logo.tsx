@@ -62,7 +62,7 @@ const TONES: Record<LogoTone, { mark: string; word: string }> = {
 export function Mark({ size = 32, color = C.hero, phase = 0 }: { size?: number; color?: string; phase?: number }) {
   const p = useMemo(() => (phase === 0 ? MARK : markPaths(200, phase)), [phase]);
   return (
-    <Svg width={size} height={size} viewBox="0 0 200 200" accessible={false}>
+    <Svg width={size} height={size} viewBox="0 0 200 200">
       <Path d={p.crest} fill={color} />
       <Path d={p.trough} fill={color} />
     </Svg>
@@ -74,7 +74,7 @@ export function Lockup({ height = 30, tone = "hero" }: { height?: number; tone?:
   const t = TONES[tone];
   const width = (height * LOCKUP.width) / LOCKUP.height;
   return (
-    <Svg width={width} height={height} viewBox={`0 0 ${n(LOCKUP.width)} ${n(LOCKUP.height)}`} accessible={false}>
+    <Svg width={width} height={height} viewBox={`0 0 ${n(LOCKUP.width)} ${n(LOCKUP.height)}`}>
       <G transform={LOCKUP.mark}>
         <Path d={MARK.crest} fill={t.mark} />
         <Path d={MARK.trough} fill={t.mark} />
