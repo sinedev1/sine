@@ -17,3 +17,4 @@ These override docs/BUILD-BRIEF.md wherever they disagree.
 - Live perp venue: Phoenix (see docs/VENUE.md). Read-only until the owner decides on real funds.
 - the owner approved a live Phoenix demo with a few dollars of real USDC on mainnet, and is outside the US. Phoenix order and close building may be enabled. The backend still only builds unsigned transactions; the owner signs and sends every one from his own wallet. Keep sizes tiny and show the amount before signing.
 - Pacifica is dropped.
+- `ANTHROPIC_API_KEY` is now in the root `.env`. The budget is 100 dollars of credits in total, so be conservative: call the LLM only on a fired trigger or a user request (never in a loop or on a schedule), use the small fast model by default and the stronger one only for check-ins and reviews, cap output tokens, cache results, and run tests and evals from recorded fixtures. Any live LLM test run must be a handful of calls, not a suite.
