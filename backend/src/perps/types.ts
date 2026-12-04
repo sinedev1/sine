@@ -1,7 +1,7 @@
 /**
  * perps: the protocol adapter interface from the build brief. Everything else in sine talks
  * to perp venues only through PerpAdapter. Implementations: the paper adapter (execution,
- * default) and the Phoenix adapter (read-only until order building is enabled).
+ * default) and the Phoenix adapter (reads, and unsigned mainnet transactions for the wallet).
  *
  * Hard rules: the backend never holds keys or signs. Adapters build unsigned transactions
  * for the user's wallet to sign. No adapter ever places, closes or changes a position on

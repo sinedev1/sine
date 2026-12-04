@@ -1277,11 +1277,52 @@
             "type": "string"
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "What the transaction does, with amounts. Show it before the wallet signs."
           },
           "expires_at": {
             "type": "string",
+            "nullable": true,
+            "description": "Phoenix: the blockhash expires about a minute after building; build again if signing takes longer"
+          },
+          "signers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Accounts that must sign, fee payer (the wallet) first. Empty for paper."
+          },
+          "last_valid_block_height": {
+            "type": "string",
             "nullable": true
+          },
+          "simulation": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "err": {
+                "nullable": true
+              },
+              "units_consumed": {
+                "type": "number",
+                "nullable": true
+              },
+              "logs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "units_consumed",
+              "logs"
+            ],
+            "description": "Read-only simulation of the unsigned transaction at build time (Phoenix). null for paper."
           }
         },
         "required": [
@@ -1290,7 +1331,10 @@
           "network",
           "adapter",
           "description",
-          "expires_at"
+          "expires_at",
+          "signers",
+          "last_valid_block_height",
+          "simulation"
         ]
       },
       "CloseBuildResponse": {
@@ -1517,11 +1561,17 @@
           "status": {
             "type": "string",
             "enum": [
-              "confirmed"
-            ]
+              "confirmed",
+              "pending",
+              "failed"
+            ],
+            "description": "Paper is always confirmed. Phoenix: pending until the transaction is confirmed on chain (call again), failed if it landed with an error."
           },
           "simulated": {
             "type": "boolean"
+          },
+          "adapter": {
+            "type": "string"
           },
           "reference": {
             "type": "string"
@@ -1536,13 +1586,17 @@
             ]
           },
           "fill_price": {
-            "type": "number"
+            "type": "number",
+            "nullable": true,
+            "description": "Paper fill. null on Phoenix (see the position entry price)."
           },
           "size": {
-            "type": "number"
+            "type": "number",
+            "nullable": true
           },
           "fee_usd": {
-            "type": "number"
+            "type": "number",
+            "nullable": true
           },
           "realized_pnl_usd": {
             "type": "number",
@@ -1557,10 +1611,12 @@
             "nullable": true
           },
           "decision_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "confirmed_at": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "position": {
             "allOf": [
@@ -1571,11 +1627,42 @@
                 "nullable": true
               }
             ]
+          },
+          "chain": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "signature": {
+                "type": "string"
+              },
+              "slot": {
+                "type": "number",
+                "nullable": true
+              },
+              "block_time": {
+                "type": "string",
+                "nullable": true
+              },
+              "error": {
+                "nullable": true
+              },
+              "explorer_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "signature",
+              "slot",
+              "block_time",
+              "explorer_url"
+            ],
+            "description": "Phoenix: the transaction as read from chain. null for paper."
           }
         },
         "required": [
           "status",
           "simulated",
+          "adapter",
           "reference",
           "kind",
           "fill_price",
@@ -1586,7 +1673,8 @@
           "returned_usd",
           "decision_id",
           "confirmed_at",
-          "position"
+          "position",
+          "chain"
         ]
       },
       "ConfirmRequest": {
@@ -1598,7 +1686,7 @@
           },
           "signature": {
             "type": "string",
-            "description": "Transaction signature for live adapters. Not used for paper."
+            "description": "Phoenix: the signature the wallet returned after sending. sine reads the transaction from chain. Not used for paper."
           }
         },
         "required": [
@@ -2739,6 +2827,14 @@
           "wallet": {
             "type": "string"
           },
+          "registered": {
+            "type": "boolean",
+            "description": "Whether the wallet has a Phoenix trader account"
+          },
+          "building_enabled": {
+            "type": "boolean",
+            "description": "Whether this server builds Phoenix transactions (needs a Solana RPC; off offline)"
+          },
           "account": {
             "type": "object",
             "properties": {
@@ -2783,8 +2879,92 @@
           "venue",
           "read_only",
           "wallet",
+          "registered",
+          "building_enabled",
           "account",
           "positions"
+        ]
+      },
+      "VenueTx": {
+        "type": "object",
+        "properties": {
+          "transaction": {
+            "$ref": "#/components/schemas/UnsignedTx"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          "submit_to": {
+            "type": "string",
+            "nullable": true,
+            "description": "null: the wallet sends it to Solana itself. Registration: POST the wallet-signed transaction here (Phoenix adds its signature and sends it). sine never sends."
+          }
+        },
+        "required": [
+          "transaction",
+          "details",
+          "submit_to"
+        ]
+      },
+      "DepositRequest": {
+        "type": "object",
+        "properties": {
+          "amount_usd": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "example": 5
+          }
+        },
+        "required": [
+          "amount_usd"
+        ]
+      },
+      "ChainTxStatus": {
+        "type": "object",
+        "properties": {
+          "signature": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_found",
+              "processed",
+              "confirmed",
+              "finalized",
+              "failed"
+            ]
+          },
+          "slot": {
+            "type": "number",
+            "nullable": true
+          },
+          "block_time": {
+            "type": "string",
+            "nullable": true
+          },
+          "error": {
+            "nullable": true
+          },
+          "fee_payer_is_wallet": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "explorer_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature",
+          "status",
+          "slot",
+          "block_time",
+          "fee_payer_is_wallet",
+          "explorer_url"
         ]
       }
     },
@@ -3182,7 +3362,7 @@
             }
           },
           "501": {
-            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "description": "Not enabled on the selected adapter (for example Phoenix building when offline)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3199,8 +3379,8 @@
         "tags": [
           "Trading"
         ],
-        "summary": "Build the transaction for an order (paper: a clearly marked simulated transaction)",
-        "description": "Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm.",
+        "summary": "Build the transaction for an order (paper: simulated; Phoenix: unsigned mainnet transaction)",
+        "description": "Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm. With PERP_ADAPTER=phoenix it is an unsigned Solana mainnet transaction (real funds, size-capped) on the wallet's Phoenix cross-margin account: show transaction.description, have the wallet sign and send it, then POST /tx/confirm with the signature. sine never signs or sends.",
         "security": [
           {
             "bearerAuth": []
@@ -3248,7 +3428,7 @@
             }
           },
           "501": {
-            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "description": "Not enabled on the selected adapter (for example Phoenix building when offline)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3334,7 +3514,7 @@
             }
           },
           "501": {
-            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "description": "Not enabled on the selected adapter (for example Phoenix building when offline)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3351,7 +3531,7 @@
         "tags": [
           "Trading"
         ],
-        "summary": "Confirm a built transaction (paper: executes the simulated trade, no chain call)",
+        "summary": "Confirm a built transaction (paper: executes the simulated trade; Phoenix: reads the reported signature from chain)",
         "security": [
           {
             "bearerAuth": []
@@ -3409,7 +3589,7 @@
             }
           },
           "501": {
-            "description": "Not enabled on the selected adapter (for example Phoenix order building)",
+            "description": "Not enabled on the selected adapter (for example Phoenix building when offline)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3955,6 +4135,223 @@
           },
           "401": {
             "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Phoenix unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/venue/register/build": {
+      "post": {
+        "tags": [
+          "Venue"
+        ],
+        "summary": "Build the unsigned Phoenix registration transaction for a new wallet",
+        "description": "Phoenix's no-referral onboarding. The wallet signs as fee payer; Phoenix's onboarder signs too, which Phoenix's API does when the client submits the wallet-signed transaction to submit_to. Most users can simply register at phoenix.trade instead.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned registration transaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueTx"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Phoenix building is off (offline or no Solana RPC)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Phoenix unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/venue/deposit/build": {
+      "post": {
+        "tags": [
+          "Venue"
+        ],
+        "summary": "Build an unsigned USDC deposit into your Phoenix cross-margin account",
+        "description": "Real funds on Solana mainnet. Capped by PHOENIX_MAX_DEPOSIT_USD. The wallet signs and sends it; check it with GET /venue/tx/{signature}.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepositRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unsigned deposit transaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueTx"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Phoenix building is off (offline or no Solana RPC)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Phoenix unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/venue/tx/{signature}": {
+      "get": {
+        "tags": [
+          "Venue"
+        ],
+        "summary": "Read a transaction your wallet sent (deposit, registration) from chain",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "signature",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainTxStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Phoenix building is off (offline or no Solana RPC)",
             "content": {
               "application/json": {
                 "schema": {

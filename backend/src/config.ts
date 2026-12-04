@@ -39,8 +39,18 @@ export const config = {
   snapshotIntervalMs: Number(process.env.SNAPSHOT_INTERVAL_MS ?? 5 * 60_000),
   /** How long stored market_stats stay fresh before being recomputed. */
   statsMaxAgeMs: Number(process.env.STATS_MAX_AGE_MS ?? 15 * 60_000),
-  /** Execution adapter for trades: paper (default) or phoenix (read-only: building orders throws). */
+  /** Execution adapter for trades: paper (default) or phoenix (builds unsigned mainnet transactions for the wallet). */
   perpAdapter: (process.env.PERP_ADAPTER?.trim() || 'paper') as 'paper' | 'phoenix',
+  /**
+   * Solana RPC for Phoenix transaction building: blockhash, read-only simulation and reading back
+   * reported signatures. Never used to send. Without it (or offline) Phoenix building is off.
+   */
+  solanaRpcUrl: process.env.HELIUS_RPC_URL?.trim() || process.env.SOLANA_RPC_URL?.trim() || undefined,
+  /** Size caps for live Phoenix building (mainnet, real funds): keep the demo tiny. */
+  phoenixMaxNotionalUsd: Number(process.env.PHOENIX_MAX_NOTIONAL_USD ?? 50),
+  phoenixMaxDepositUsd: Number(process.env.PHOENIX_MAX_DEPOSIT_USD ?? 25),
+  /** Default worst-price limit on Phoenix market orders, percent from mark. */
+  phoenixDefaultSlippagePct: Number(process.env.PHOENIX_DEFAULT_SLIPPAGE_PCT ?? 1),
   /** How often the trigger engine runs its rules over open positions. */
   triggerIntervalMs: Number(process.env.TRIGGER_INTERVAL_MS ?? 60_000),
   /** Shown in the wallet sign-in message. */

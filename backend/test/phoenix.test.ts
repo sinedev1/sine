@@ -56,9 +56,9 @@ describe('Phoenix adapter (read-only, from recorded fixtures)', () => {
     expect(await phoenix.getAccount(EMPTY)).toMatchObject({ collateralUsd: 0, health: 1 });
   });
 
-  it('refuses to build transactions in read-only mode', async () => {
+  it('does not build transactions without a Solana RPC (offline)', async () => {
     await expect(phoenix.buildOrderTx({ wallet: EMPTY, market: 'SOL', side: 'long', collateralUsd: 5, leverage: 2 })).rejects.toBeInstanceOf(AdapterNotEnabledError);
-    await expect(phoenix.buildCloseTx(EMPTY, 'SOL', 100)).rejects.toThrow(/not enabled/);
+    await expect(phoenix.buildCloseTx(EMPTY, 'SOL', 100)).rejects.toThrow(/needs a Solana RPC/);
   });
 });
 
@@ -84,11 +84,12 @@ describe('markets carry the venue funding next to CoinGecko, labelled by source'
     for (const m of body.markets) expect(m.venue.venue).toBe('phoenix');
   });
 
-  it('with PERP_ADAPTER=phoenix, building an order returns 501 not_enabled', async () => {
+  it('with PERP_ADAPTER=phoenix and offline, building is off (501 not_enabled)', async () => {
     const s = await buildServices({ ...config, offline: true, pgliteDir: 'memory', perpAdapter: 'phoenix' });
     try {
       expect(s.execution.id).toBe('phoenix');
-      await expect(s.execution.buildOrderTx({ wallet: EMPTY, market: 'SOL', side: 'long', collateralUsd: 5, leverage: 2 })).rejects.toThrow(/not enabled/);
+      await expect(s.execution.buildOrderTx({ wallet: EMPTY, market: 'SOL', side: 'long', collateralUsd: 5, leverage: 2 })).rejects.toThrow(/needs a Solana RPC/);
+      expect(s.solana).toBeNull();
     } finally {
       await s.close();
     }

@@ -20,13 +20,16 @@
     "test:watch": "vitest",
     "fixtures:record:phoenix": "tsx scripts/record-phoenix-fixtures.ts",
     "phoenix:read": "tsx scripts/phoenix-read.ts",
-    "harness": "tsx scripts/harness.ts"
+    "harness": "tsx scripts/harness.ts",
+    "phoenix:build-check": "tsx scripts/phoenix-build-check.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
+    "@ellipsis-labs/rise": "0.12.1",
     "@hono/node-server": "^2.1.11",
     "@hono/swagger-ui": "^0.6.2",
     "@hono/zod-openapi": "^1.6.3",
+    "@solana/kit": "8.6.0",
     "dotenv": "^18.0.10",
     "hono": "^4.13.23",
     "pg": "^8.23.1",

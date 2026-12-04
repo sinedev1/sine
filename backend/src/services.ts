@@ -12,7 +12,10 @@ import { MarketService } from './market/service.js';
 import { LiveMarketFeed, type MarketFeed } from './perps/feed.js';
 import { PaperAdapter } from './perps/paper/adapter.js';
 import { PhoenixAdapter } from './perps/phoenix/adapter.js';
+import { RpcSolanaReader, type SolanaReader } from './perps/phoenix/chain.js';
 import { PhoenixClient } from './perps/phoenix/client.js';
+import { PhoenixTrading } from './perps/phoenix/trading.js';
+import { PhoenixTxBuilder } from './perps/phoenix/tx.js';
 import type { PerpAdapter } from './perps/types.js';
 
 export const FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'coingecko');
@@ -25,6 +28,10 @@ export interface Services {
   market: MarketService;
   phoenixClient: PhoenixClient;
   phoenix: PhoenixAdapter;
+  /** Read-only Solana RPC (blockhash, simulation, reading reported signatures). null offline or without an RPC URL. */
+  solana: SolanaReader | null;
+  /** Pending rows and chain-read confirmation for Phoenix transactions. */
+  phoenixTrading: PhoenixTrading;
   feed: MarketFeed;
   paper: PaperAdapter;
   /** The adapter trades run on, chosen by PERP_ADAPTER (paper by default). */
@@ -43,6 +50,12 @@ export interface BuildOptions {
   feed?: MarketFeed;
   now?: () => Date;
   notifier?: Notifier;
+  /** Override the read-only Solana RPC (tests). null turns Phoenix building off. */
+  solana?: SolanaReader | null;
+  /** Phoenix REST base URL for the transaction builder (tests). */
+  phoenixApiUrl?: string;
+  /** Phoenix fixtures directory for offline mode (tests). */
+  phoenixFixturesDir?: string;
   logger?: (msg: string) => void;
 }
 
@@ -67,10 +80,16 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
   // Phoenix reads follow the same offline switch as CoinGecko: fixtures when offline.
   const phoenixClient = new PhoenixClient({
     mode: config.offline ? 'fixture' : 'live',
-    fixturesDir: PHOENIX_FIXTURES_DIR,
+    fixturesDir: opts.phoenixFixturesDir ?? PHOENIX_FIXTURES_DIR,
     logger: log,
   });
-  const phoenix = new PhoenixAdapter(phoenixClient, now);
+  const solana: SolanaReader | null =
+    opts.solana !== undefined ? opts.solana : !config.offline && config.solanaRpcUrl ? new RpcSolanaReader(config.solanaRpcUrl) : null;
+  const phoenix = new PhoenixAdapter(phoenixClient, now, solana ? new PhoenixTxBuilder(solana, opts.phoenixApiUrl) : null, {
+    maxNotionalUsd: config.phoenixMaxNotionalUsd,
+    maxDepositUsd: config.phoenixMaxDepositUsd,
+    defaultSlippagePct: config.phoenixDefaultSlippagePct,
+  });
 
   const market = new MarketService(db, coingecko, {
     statsMaxAgeMs: config.statsMaxAgeMs,
@@ -102,6 +121,8 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     market,
     phoenixClient,
     phoenix,
+    solana,
+    phoenixTrading: new PhoenixTrading(db, solana, now),
     feed,
     paper,
     execution,

@@ -100,8 +100,14 @@ export const UnsignedTxSchema = z
     simulated: z.boolean(),
     network: z.enum(['paper', 'solana-devnet', 'solana-mainnet']),
     adapter: z.string(),
-    description: z.string(),
-    expires_at: z.string().nullable(),
+    description: z.string().openapi({ description: 'What the transaction does, with amounts. Show it before the wallet signs.' }),
+    expires_at: z.string().nullable().openapi({ description: 'Phoenix: the blockhash expires about a minute after building; build again if signing takes longer' }),
+    signers: z.array(z.string()).openapi({ description: 'Accounts that must sign, fee payer (the wallet) first. Empty for paper.' }),
+    last_valid_block_height: z.string().nullable(),
+    simulation: z
+      .object({ ok: z.boolean(), err: z.any(), units_consumed: nnum, logs: z.array(z.string()) })
+      .nullable()
+      .openapi({ description: 'Read-only simulation of the unsigned transaction at build time (Phoenix). null for paper.' }),
   })
   .openapi('UnsignedTx');
 
@@ -165,25 +171,35 @@ export const CloseBuildResponseSchema = BuildResponseSchema.extend({
 export const ConfirmRequestSchema = z
   .object({
     reference: z.string().uuid(),
-    signature: z.string().optional().openapi({ description: 'Transaction signature for live adapters. Not used for paper.' }),
+    signature: z
+      .string()
+      .optional()
+      .openapi({ description: 'Phoenix: the signature the wallet returned after sending. sine reads the transaction from chain. Not used for paper.' }),
   })
   .openapi('ConfirmRequest');
 
 export const ConfirmResponseSchema = z
   .object({
-    status: z.literal('confirmed'),
+    status: z.enum(['confirmed', 'pending', 'failed']).openapi({
+      description: 'Paper is always confirmed. Phoenix: pending until the transaction is confirmed on chain (call again), failed if it landed with an error.',
+    }),
     simulated: z.boolean(),
+    adapter: z.string(),
     reference: z.string(),
     kind: z.enum(['open', 'add', 'close', 'reduce']),
-    fill_price: num,
-    size: num,
-    fee_usd: num,
+    fill_price: nnum.openapi({ description: 'Paper fill. null on Phoenix (see the position entry price).' }),
+    size: nnum,
+    fee_usd: nnum,
     realized_pnl_usd: nnum,
     funding_settled_usd: nnum,
     returned_usd: nnum,
-    decision_id: z.string(),
-    confirmed_at: z.string(),
+    decision_id: z.string().nullable(),
+    confirmed_at: z.string().nullable(),
     position: PositionSchema.nullable(),
+    chain: z
+      .object({ signature: z.string(), slot: z.number().nullable(), block_time: z.string().nullable(), error: z.any(), explorer_url: z.string() })
+      .nullable()
+      .openapi({ description: 'Phoenix: the transaction as read from chain. null for paper.' }),
   })
   .openapi('ConfirmResponse');
 
@@ -266,14 +282,18 @@ export function positionDto(
   };
 }
 
-export function quoteDto(q: Quote & Partial<{ maintenanceMarginUsd: number; liqDistancePct: number; marginHealth: number; markPrice: number }>, adapter: string, collateralUsd: number) {
+export function quoteDto(
+  q: Quote & Partial<{ maintenanceMarginUsd: number; liqDistancePct: number; marginHealth: number; markPrice: number; collateralUsd: number }>,
+  adapter: string,
+  collateralUsd: number,
+) {
   return {
     adapter,
     simulated: adapter === 'paper',
     market: q.market,
     side: q.side,
     leverage: q.leverage,
-    collateral_usd: collateralUsd,
+    collateral_usd: q.collateralUsd ?? collateralUsd,
     mark_price: q.markPrice ?? null,
     est_fill_price: q.estFillPrice,
     size: q.sizeBase,
@@ -286,7 +306,7 @@ export function quoteDto(q: Quote & Partial<{ maintenanceMarginUsd: number; liqD
   };
 }
 
-export function txDto(t: UnsignedTx) {
+export function txDto(t: UnsignedTx & Partial<{ signers: string[]; lastValidBlockHeight: string; simulation: { ok: boolean; err: unknown; units_consumed: number | null; logs: string[] } }>) {
   return {
     transaction: t.transaction,
     simulated: t.simulated,
@@ -294,5 +314,8 @@ export function txDto(t: UnsignedTx) {
     adapter: t.adapter,
     description: t.description,
     expires_at: t.expiresAt,
+    signers: t.signers ?? [],
+    last_valid_block_height: t.lastValidBlockHeight ?? null,
+    simulation: t.simulation ?? null,
   };
 }

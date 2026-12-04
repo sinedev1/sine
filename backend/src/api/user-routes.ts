@@ -1,6 +1,6 @@
 /**
  * Authenticated and auth routes: sign-in, trading on the selected adapter, positions, portfolio,
- * thesis capture, settings, fired triggers and the venue (Phoenix) read-only account view.
+ * thesis capture, settings, fired triggers, and the venue (Phoenix) account view plus unsigned deposit and registration building.
  *
  * Trading endpoints never wait on the agent: the close_in_drawdown check and the overtrading
  * check are queued in the background by the trigger engine.
@@ -15,9 +15,12 @@ import type { Db } from '../db/index.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter, PaperPosition } from '../perps/paper/adapter.js';
 import type { PhoenixAdapter } from '../perps/phoenix/adapter.js';
+import type { SolanaReader } from '../perps/phoenix/chain.js';
+import { explorerUrl, isSignature, type PhoenixConfirmResult, type PhoenixTrading } from '../perps/phoenix/trading.js';
 import { AdapterNotEnabledError, OrderRejectedError, type PerpAdapter, type Position } from '../perps/types.js';
 import {
   BuildResponseSchema,
+  UnsignedTxSchema,
   CloseBuildResponseSchema,
   CloseRequestSchema,
   ConfirmRequestSchema,
@@ -47,6 +50,8 @@ export interface UserRouteDeps {
   /** The adapter trades run on (config PERP_ADAPTER; paper by default). */
   execution: PerpAdapter;
   phoenix: PhoenixAdapter;
+  phoenixTrading: PhoenixTrading;
+  solana: SolanaReader | null;
   engine: TriggerEngine;
   drafter: ThesisDrafter;
   feed: MarketFeed;
@@ -168,7 +173,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
   const tradingErrors = {
     400: errorResponse('Order rejected (code says why)'),
     ...authErrors,
-    501: errorResponse('Not enabled on the selected adapter (for example Phoenix order building)'),
+    501: errorResponse('Not enabled on the selected adapter (for example Phoenix building when offline)'),
   };
 
   app.openapi(
@@ -194,9 +199,9 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       method: 'post',
       path: '/orders/build',
       tags: ['Trading'],
-      summary: 'Build the transaction for an order (paper: a clearly marked simulated transaction)',
+      summary: 'Build the transaction for an order (paper: simulated; Phoenix: unsigned mainnet transaction)',
       description:
-        'Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm.',
+        'Opens a position, or adds to an open one on the same side. On the paper adapter the transaction is simulated: do not sign or send it, confirm it with POST /tx/confirm. With PERP_ADAPTER=phoenix it is an unsigned Solana mainnet transaction (real funds, size-capped) on the wallet\'s Phoenix cross-margin account: show transaction.description, have the wallet sign and send it, then POST /tx/confirm with the signature. sine never signs or sends.',
       security,
       request: body(OrderRequestSchema),
       responses: { 200: json(BuildResponseSchema, 'Built transaction'), ...tradingErrors },
@@ -213,6 +218,12 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
         slippage: b.slippage_pct !== undefined ? b.slippage_pct / 100 : undefined,
       };
       const quote = await deps.execution.quoteOrder(req);
+      if (!isPaper) {
+        // Phoenix: an unsigned mainnet transaction for the wallet to sign and send. sine sends nothing.
+        const tx = await deps.phoenix.buildOrderTx(req);
+        const { reference, kind } = await deps.phoenixTrading.record(user.id, user.wallet, tx);
+        return c.json({ reference, kind, transaction: txDto(tx), quote: quoteDto(quote, deps.execution.id, b.collateral_usd) }, 200);
+      }
       const tx = (await deps.execution.buildOrderTx(req)) as Parameters<typeof txDto>[0] & { reference: string; kind?: 'open' | 'add' };
       return c.json({ reference: tx.reference, kind: tx.kind ?? 'open', transaction: txDto(tx), quote: quoteDto(quote, deps.execution.id, b.collateral_usd) }, 200);
     },
@@ -239,6 +250,31 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
         pct = CloseRequestSchema.parse(raw ?? {}).pct;
       } catch (err) {
         if (err instanceof z.ZodError) throw new OrderRejectedError('invalid_pct', 'pct must be greater than 0 and at most 100');
+      }
+      if (!isPaper) {
+        // Phoenix positions have ids like phoenix:0:SOL. The close_in_drawdown check-in runs on paper positions only for now.
+        const vpos = (await deps.phoenix.getPositions(user.wallet)).find((p) => p.id === id);
+        if (!vpos) throw new OrderRejectedError('not_found', 'Position not found');
+        const tx = await deps.phoenix.buildCloseTx(user.wallet, vpos.market, pct, vpos.id);
+        const { reference, kind } = await deps.phoenixTrading.record(user.id, user.wallet, tx);
+        const d = tx.details as { size: number; mark_price: number };
+        const taker = (await deps.phoenix.listMarkets()).find((m) => m.symbol === vpos.market)?.takerFee ?? 0;
+        return c.json(
+          {
+            reference,
+            kind,
+            transaction: txDto(tx),
+            quote: null,
+            position: positionDto(vpos, 'phoenix'),
+            estimate: {
+              est_fill_price: d.mark_price,
+              size: d.size,
+              est_realized_pnl_usd: vpos.unrealizedPnlUsd !== null && vpos.size ? (vpos.unrealizedPnlUsd * d.size) / vpos.size : null,
+              est_fee_usd: d.size * d.mark_price * taker,
+            },
+          },
+          200,
+        );
       }
       const pos = await ownPaperPosition(user.id, id);
       if (pos.status !== 'open') throw new OrderRejectedError('position_not_open', 'This position is not open');
@@ -271,16 +307,49 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       method: 'post',
       path: '/tx/confirm',
       tags: ['Trading'],
-      summary: 'Confirm a built transaction (paper: executes the simulated trade, no chain call)',
+      summary: 'Confirm a built transaction (paper: executes the simulated trade; Phoenix: reads the reported signature from chain)',
       security,
       request: body(ConfirmRequestSchema),
       responses: { 200: json(ConfirmResponseSchema, 'Confirmed'), 404: errorResponse('Unknown reference'), ...tradingErrors },
     }),
     async (c) => {
       const { user, db } = await requireUser(c, deps);
-      const { reference } = c.req.valid('json');
+      const { reference, signature } = c.req.valid('json');
       const pending = await deps.paper.pending(user.id, reference);
       if (!pending) throw new OrderRejectedError('not_found', 'No built transaction with this reference');
+      if ((pending as { adapter?: string }).adapter === 'phoenix') {
+        const r = await deps.phoenixTrading.confirm(
+          user.id,
+          user.wallet,
+          { ...pending, result: pending.result as unknown as PhoenixConfirmResult | null },
+          signature,
+        );
+        const req = pending.request as { position_id?: string; market: string };
+        const pos =
+          r.status === 'confirmed'
+            ? ((await deps.phoenix.getPositions(user.wallet).catch(() => [])).find((p) => p.id === req.position_id || p.market === req.market) ?? null)
+            : null;
+        return c.json(
+          {
+            status: r.status,
+            simulated: false,
+            adapter: 'phoenix',
+            reference: r.reference,
+            kind: r.kind,
+            fill_price: null,
+            size: r.size,
+            fee_usd: null,
+            realized_pnl_usd: null,
+            funding_settled_usd: null,
+            returned_usd: null,
+            decision_id: r.decision_id,
+            confirmed_at: r.confirmed_at,
+            position: pos ? positionDto(pos, 'phoenix') : null,
+            chain: { signature: r.signature, slot: r.slot, block_time: r.block_time, error: r.chain_error ?? null, explorer_url: r.explorer_url },
+          },
+          200,
+        );
+      }
       // Plan context for the decision log (process review later). Plain reads, no agent call.
       let followedPlan: boolean | null = null;
       const context: Record<string, unknown> = {};
@@ -303,7 +372,14 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       const pos = await deps.paper.getPosition(user.id, r.position_id);
       const { decision_id, ...rest } = r;
       return c.json(
-        { status: 'confirmed' as const, ...rest, decision_id, position: pos ? (await dtos(db, [pos]))[0]! : null },
+        {
+          status: 'confirmed' as const,
+          adapter: 'paper',
+          ...rest,
+          decision_id,
+          position: pos ? (await dtos(db, [pos]))[0]! : null,
+          chain: null,
+        },
         200,
       );
     },
@@ -566,13 +642,15 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     },
   );
 
-  // ---------------------------------------------------------------- venue (Phoenix, read-only)
+  // ---------------------------------------------------------------- venue (Phoenix)
 
   const VenuePositionsSchema = z
     .object({
       venue: z.literal('phoenix'),
       read_only: z.literal(true),
       wallet: z.string(),
+      registered: z.boolean().openapi({ description: 'Whether the wallet has a Phoenix trader account' }),
+      building_enabled: z.boolean().openapi({ description: 'Whether this server builds Phoenix transactions (needs a Solana RPC; off offline)' }),
       account: z.object({
         equity_usd: z.number(),
         margin_used_usd: z.number(),
@@ -596,12 +674,18 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     }),
     async (c) => {
       const { user } = await requireUser(c, deps);
-      const [a, positions] = await Promise.all([deps.phoenix.getAccount(user.wallet), deps.phoenix.getPositions(user.wallet)]);
+      const [a, positions, st] = await Promise.all([
+        deps.phoenix.getAccount(user.wallet),
+        deps.phoenix.getPositions(user.wallet),
+        deps.phoenix.accountState(user.wallet),
+      ]);
       return c.json(
         {
           venue: 'phoenix' as const,
           read_only: true as const,
           wallet: user.wallet,
+          registered: st.registered,
+          building_enabled: deps.phoenix.buildingEnabled,
           account: {
             equity_usd: a.collateralUsd,
             margin_used_usd: a.marginUsedUsd,
@@ -616,5 +700,106 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       );
     },
   );
-}
 
+  const VenueTxSchema = z
+    .object({
+      transaction: UnsignedTxSchema,
+      details: z.record(z.string(), z.any()),
+      submit_to: z
+        .string()
+        .nullable()
+        .openapi({ description: 'null: the wallet sends it to Solana itself. Registration: POST the wallet-signed transaction here (Phoenix adds its signature and sends it). sine never sends.' }),
+    })
+    .openapi('VenueTx');
+  const venueErrors = { 400: errorResponse('Rejected (code says why)'), ...authErrors, 501: errorResponse('Phoenix building is off (offline or no Solana RPC)'), 502: errorResponse('Phoenix unavailable') };
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/venue/register/build',
+      tags: ['Venue'],
+      summary: 'Build the unsigned Phoenix registration transaction for a new wallet',
+      description:
+        "Phoenix's no-referral onboarding. The wallet signs as fee payer; Phoenix's onboarder signs too, which Phoenix's API does when the client submits the wallet-signed transaction to submit_to. Most users can simply register at phoenix.trade instead.",
+      security,
+      responses: { 200: json(VenueTxSchema, 'Unsigned registration transaction'), ...venueErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const tx = await deps.phoenix.buildRegisterTx(user.wallet);
+      return c.json({ transaction: txDto(tx), details: tx.details, submit_to: tx.submitTo }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/venue/deposit/build',
+      tags: ['Venue'],
+      summary: 'Build an unsigned USDC deposit into your Phoenix cross-margin account',
+      description: 'Real funds on Solana mainnet. Capped by PHOENIX_MAX_DEPOSIT_USD. The wallet signs and sends it; check it with GET /venue/tx/{signature}.',
+      security,
+      request: body(z.object({ amount_usd: z.number().positive().openapi({ example: 5 }) }).openapi('DepositRequest')),
+      responses: { 200: json(VenueTxSchema, 'Unsigned deposit transaction'), ...venueErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const tx = await deps.phoenix.buildDepositTx(user.wallet, c.req.valid('json').amount_usd);
+      return c.json({ transaction: txDto(tx), details: tx.details, submit_to: null }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/venue/tx/{signature}',
+      tags: ['Venue'],
+      summary: 'Read a transaction your wallet sent (deposit, registration) from chain',
+      security,
+      request: { params: z.object({ signature: z.string().openapi({ param: { name: 'signature', in: 'path' } }) }) },
+      responses: {
+        200: json(
+          z
+            .object({
+              signature: z.string(),
+              status: z.enum(['not_found', 'processed', 'confirmed', 'finalized', 'failed']),
+              slot: z.number().nullable(),
+              block_time: z.string().nullable(),
+              error: z.any(),
+              fee_payer_is_wallet: z.boolean().nullable(),
+              explorer_url: z.string(),
+            })
+            .openapi('ChainTxStatus'),
+          'Status',
+        ),
+        ...venueErrors,
+      },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      const { signature } = c.req.valid('param');
+      if (!isSignature(signature)) throw new OrderRejectedError('invalid_signature', 'signature must be a base58 transaction signature');
+      if (!deps.solana) throw new AdapterNotEnabledError('phoenix', 'readTransaction', 'No Solana RPC configured (or offline)');
+      const tx = await deps.solana.getTransaction(signature);
+      if (tx) {
+        return c.json(
+          {
+            signature,
+            status: tx.err === null ? ('confirmed' as const) : ('failed' as const),
+            slot: tx.slot,
+            block_time: tx.block_time,
+            error: tx.err,
+            fee_payer_is_wallet: tx.fee_payer === user.wallet,
+            explorer_url: explorerUrl(signature),
+          },
+          200,
+        );
+      }
+      const st = await deps.solana.signatureState(signature);
+      return c.json(
+        { signature, status: st.err ? ('failed' as const) : st.state, slot: null, block_time: null, error: st.err, fee_payer_is_wallet: null, explorer_url: explorerUrl(signature) },
+        200,
+      );
+    },
+  );
+}

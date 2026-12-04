@@ -103,7 +103,8 @@ export interface PhoenixTraderState {
   traderPdaIndex: number;
   slot: number;
   snapshot: {
-    capabilities?: { state?: string };
+    /** state "uninitialized" = no Phoenix trader account yet (needs registration). */
+    capabilities?: { state?: string; capabilities?: Record<string, { immediate?: boolean; viaColdActivation?: boolean }> };
     subaccounts: PhoenixSubaccount[];
   };
 }
