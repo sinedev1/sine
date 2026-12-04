@@ -1,6 +1,13 @@
 # App status
 
-_Updated 4 Dec 2026._
+_Updated 4 Dec 2026 (phone layout rebuild)._
+
+## Layout
+
+- Bottom tabs (Markets, Agent, You) are the only navigation; the hamburger menu and the web-style top bar are gone.
+- The market screen is pushed from a row and fits one phone screen: price, candle chart, position card, one funding line, More sheet, and a Crest/Trough (or Add/Close) bar.
+- The order is a modal with an on-screen number pad, so no system keyboard opens while trading. Amplitude and the order figures are bottom sheets.
+- Candles come from `GET /markets/:symbol/candles` (one DEX pool per market, attribution in the More sheet). `src/api/candles.ts` reads the body in one place. If the endpoint is missing (older backend), the screen draws the wave line from `/history`.
 
 ## Works
 
@@ -29,22 +36,22 @@ _Updated 4 Dec 2026._
   - agent on/off, check-in on close
   - each trigger
   Hidden values show as three calm dots, with a "Show" link that reveals them in one tap (`?reveal=1`).
-- **Agent feed** (`/agent`, with dismiss), **reframed portfolio** (`/portfolio`), **recap** (`/recap`: latest digest plus "Make one now"), and **chart history** (`GET /markets/:symbol/history`, also used for the picker sparklines).
+- **Agent tab** (the feed as cards, with dismiss), **You tab** (reframed portfolio, hide numbers switch, history, latest recap row), **recap** (`/recap`: latest digest plus "Make one now"), **candles** (`GET /markets/:symbol/candles`, 1m to 1d, hold to read one), and the **wave line** (`GET /markets/:symbol/history`) as the fallback.
+- The offline "Sample" positions were removed with the old trade screen. When the backend cannot be reached, the screens show the calm error state.
 
-## Verified (4 Dec)
+## Verified (4 Dec, after the rebuild)
 
 - `npx tsc --noEmit`: clean.
 - `npm test`: 9 of 9 pass.
-- `npm run check:api`: 33 of 33.
-- `npx expo-doctor`: 20 of 20 checks pass.
+- `npm run check:api`: 34 of 34.
 - `npx expo lint` is not configured; no ESLint config was added.
-- `node scripts/flow.mjs` runs the whole paper flow in headless Chrome at 390 by 844 against the backend (`OFFLINE=1 LLM_MODE=off PERP_ADAPTER=paper`, in-memory PGlite):
-  - practice sign-in, quote, build, confirm, thesis draft and save
-  - a recorded SOL dip (`POST /demo/scenario`)
-  - close with the check-in shown
-  - history, settings with hide all money, the reveal
-  - feed, portfolio, recap
-  It finishes with no console errors or warnings. Screenshots are `docs/screens/13-*.png` to `31-*.png`.
+- `node scripts/flow.mjs` walks the paper flow in headless Chrome at 402 by 874 against the backend (paper adapter, live data); `FLOW_FULL=1` adds the steps that can reach the model:
+  - practice sign-in, Markets, the SOL market screen and its More sheet
+  - the order modal: number pad, amplitude sheet, details sheet, quote, build, confirm
+  - thesis draft and save, the position card and its sheet
+  - a recorded SOL dip (`POST /demo/scenario`), then close
+  - Agent, You, recap, settings with hide all money, Markets and You with numbers hidden
+  It finishes with no console errors or warnings. Screenshots are `docs/screens/01-*.png` to `19-*.png`.
 - `npx expo export --platform ios`: bundles without errors.
 
 ## Not verified
@@ -52,7 +59,9 @@ _Updated 4 Dec 2026._
 - Phantom on a real phone. The protocol is unit tested, but the full round trip with the Phantom app has not run.
 - Live Phoenix end to end. No mainnet transaction was sent, on purpose. The registration body POSTed to the `submit_to` URL sends the signed transaction as base64; that encoding is an assumption.
 - The public RPC used to send signed transactions (`EXPO_PUBLIC_SOLANA_RPC_URL`, default `https://api.mainnet-beta.solana.com`) is rate limited. Use a private RPC URL for anything more than a try.
-- The native iOS simulator build.
+- The native iOS simulator build of the new layout (only the iOS bundle export and the web build were checked here).
+- The close check-in did not show in the last flow run: the backend answered `show: false` for that close.
+- Holding the candle chart to read one candle was not exercised by the flow.
 
 ## Known differences between web and native
 
