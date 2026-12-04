@@ -1,8 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
-import { TradeScreen } from "../../screens/TradeScreen";
+import { MarketScreen } from "../../screens/MarketScreen";
 import { DEFAULT_MARKET } from "../../lib/markets";
 
-export default function Trade() {
+export default function Market() {
   const { symbol } = useLocalSearchParams<{ symbol?: string }>();
-  return <TradeScreen symbol={(symbol ?? DEFAULT_MARKET).toUpperCase()} />;
+  return <MarketScreen symbol={(symbol ?? DEFAULT_MARKET).toUpperCase()} />;
 }

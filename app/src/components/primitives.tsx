@@ -173,7 +173,7 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
         return (
           <>
             {icon && <Icon name={icon} size={big ? 24 : 20} color={fg} />}
-            <T step={big ? "subtitle" : "body"} weight="medium" tone={fg} numberOfLines={1}>
+            <T step={big ? (label.length > 16 ? "bodyL" : "subtitle") : "body"} weight="medium" tone={fg} numberOfLines={1}>
               {label}
             </T>
           </>
@@ -239,6 +239,17 @@ export function Badge({ label }: { label: string }) {
         justifyContent: "center",
       }}
     >
+      <T step="label" weight="semibold">
+        {label}
+      </T>
+    </View>
+  );
+}
+
+/** Real funds: an ink outline pill, so it never reads as the saffron Mock badge. */
+export function LiveBadge({ label }: { label: string }) {
+  return (
+    <View style={{ height: 26, paddingHorizontal: space[3], borderRadius: radius.round, borderWidth: 1, borderColor: C.ink, justifyContent: "center" }}>
       <T step="label" weight="semibold">
         {label}
       </T>

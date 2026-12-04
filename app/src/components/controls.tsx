@@ -2,6 +2,7 @@
  * Controls for the account screens: switch, choice row, text field, hidden
  * value, section header, setting row and the sub-page scaffold. Built from the
  * same tokens as the ticket: flat fills, hairlines, round radius, 44pt targets.
+ * Also the screen scaffolds: the pushed page, the tab page and the list row.
  */
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, TextInput, View, type TextInputProps, type ViewStyle } from "react-native";
@@ -10,8 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t as s } from "../strings";
 import { color as C, duration, font, num, radius, space, text } from "../theme/tokens";
 import { useSession } from "../session/SessionProvider";
-import { IconButton, LinkButton, ring, T } from "./primitives";
-import { TopBar } from "./TopBar";
+import { IconButton, ring, T } from "./primitives";
 
 type St = { hovered?: boolean; focused?: boolean; pressed?: boolean };
 
@@ -223,26 +223,137 @@ export function Stepper({ value, onChange, step, min, max, format, label }: { va
   );
 }
 
-/** A sub-page: the top bar, a back link and a title, then scrolling content. */
-export function Page({ title, line, children, testID }: { title: string; line?: string; children: ReactNode; testID?: string }) {
+/** The bar at the top of a pushed screen: a back arrow, the title, an optional control on the right. */
+export function ScreenHeader({ title, right, onBack, backIcon = "arrow-left", backLabel = s("page.back") }: { title?: ReactNode; right?: ReactNode; onBack?: () => void; backIcon?: "arrow-left" | "close"; backLabel?: string }) {
+  return (
+    <View accessibilityRole="header" style={{ height: 56, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[2] }}>
+      <IconButton icon={backIcon} label={backLabel} size={44} onPress={onBack ?? goBack} />
+      <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        {typeof title === "string" ? (
+          <T step="bodyL" weight="medium" numberOfLines={1}>
+            {title}
+          </T>
+        ) : (
+          title
+        )}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+export const goBack = () => (router.canGoBack() ? router.back() : router.replace("/"));
+
+/** A pushed sub-page: the header with a back arrow and title, an optional line, then scrolling content. */
+export function Page({ title, line, children, testID, right }: { title: string; line?: string; children: ReactNode; testID?: string; right?: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
-      <TopBar />
-      <ScrollView testID={testID ?? "page-scroll"} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[9] + insets.bottom }}>
-        <View style={{ paddingTop: space[4] }}>
-          <LinkButton label={s("page.back")} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
-        </View>
-        <T step="title" accessibilityRole="header" style={{ marginTop: space[4] }}>
-          {title}
-        </T>
+      <ScreenHeader title={title} right={right} />
+      <ScrollView testID={testID ?? "page-scroll"} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[8] + insets.bottom }}>
         {line && (
-          <T step="bodyL" tone={C.inkSoft} style={{ marginTop: space[3] }}>
+          <T step="body" tone={C.inkSoft} style={{ marginTop: space[2] }}>
             {line}
           </T>
         )}
         {children}
       </ScrollView>
+    </View>
+  );
+}
+
+/** A tab's own screen: a large title with an optional control, then scrolling content. The tab bar sits below. */
+export function TabPage({ title, right, children, testID, top }: { title?: string; right?: ReactNode; children: ReactNode; testID?: string; top?: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
+      {top}
+      <ScrollView testID={testID ?? "tab-scroll"} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
+        {title !== undefined && (
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[4], paddingBottom: space[2] }}>
+            <T step="title" accessibilityRole="header">
+              {title}
+            </T>
+            {right}
+          </View>
+        )}
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** A tappable list row: an optional lead (glyph), a title and one sub-line, something on the right. 64pt tall. */
+export function ListRow({
+  lead,
+  title,
+  sub,
+  right,
+  onPress,
+  accessibilityLabel,
+  first,
+  testID,
+}: {
+  lead?: ReactNode;
+  title: ReactNode;
+  sub?: ReactNode;
+  right?: ReactNode;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  first?: boolean;
+  testID?: string;
+}) {
+  return (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={accessibilityLabel}
+      style={(st) => [
+        {
+          minHeight: 68,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space[3],
+          paddingVertical: space[3],
+          borderTopWidth: first ? 0 : 1,
+          borderTopColor: C.sand,
+          opacity: (st as St).pressed ? 0.6 : 1,
+        } as ViewStyle,
+        ring((st as St).focused),
+      ]}
+    >
+      {lead}
+      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+        {typeof title === "string" ? (
+          <T step="body" weight="medium" numberOfLines={1}>
+            {title}
+          </T>
+        ) : (
+          title
+        )}
+        {typeof sub === "string" ? (
+          <T step="small" tone={C.inkSoft} numberOfLines={1}>
+            {sub}
+          </T>
+        ) : (
+          sub
+        )}
+      </View>
+      {right}
+    </Pressable>
+  );
+}
+
+/** A small muted heading above a list. */
+export function ListLabel({ label, right }: { label: string; right?: ReactNode }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[6], paddingBottom: space[1] }}>
+      <T step="small" weight="medium" tone={C.inkSoft} accessibilityRole="header">
+        {label}
+      </T>
+      {right}
     </View>
   );
 }

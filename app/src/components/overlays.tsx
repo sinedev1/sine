@@ -129,7 +129,7 @@ export const useToast = () => useContext(ToastContext);
 const TOAST_DISC: Record<ToastTone, string> = { plain: C.hero, crest: C.crest, trough: C.trough };
 
 function ToastView({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
-  const anim = useArrival(true, 12, duration.slow);
+  const anim = useArrival(true, -12, duration.slow);
   useEffect(() => {
     const id = setTimeout(onDismiss, 5200);
     return () => clearTimeout(id);
@@ -188,8 +188,10 @@ export function ToastLayer({ children }: { children: ReactNode }) {
           position: "absolute",
           left: space[4],
           right: space[4],
-          bottom: space[4] + insets.bottom,
+          // at the top: the bottom edge holds the tab bar and the trade buttons
+          top: space[2] + insets.top,
           maxWidth: 440,
+          alignSelf: "center",
           gap: space[2],
           zIndex: 60,
         }}

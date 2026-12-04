@@ -1,25 +1,18 @@
 /**
- * The price stage: market head, timeframe pills, the big price with small cents,
- * the position result, the meta lines (24 hour change, how common the move is,
- * the pull to centre) and the chart. One smooth line, a dashed centre line, an
- * entry line, a closing line and the tint between entry and price. No axis,
- * no grid, no scrubbing. Geometry from the design's "The chart" section.
+ * The wave chart and its timeframe pills. One smooth line, a dashed centre
+ * line, an entry line, a closing line and the tint between entry and price.
+ * No axis, no grid, no scrubbing. Geometry from the design's "The chart" section.
  */
-import { useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 import Svg, { ClipPath, Circle, Defs, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { Icon } from "../brand/Icon";
-import { MarketGlyph } from "../brand/MarketGlyph";
 import { n, seriesPath } from "../brand/wave";
 import { t as s } from "../strings";
-import { color as C, font, space, svgTnum, text as typeText } from "../theme/tokens";
-import { pctFromPct, pnlText, priceParts, priceText } from "../lib/format";
-import { waveName } from "../lib/markets";
-import { TIMEFRAMES, timeframeById, type SeriesPoint, type TimeframeId } from "../lib/series";
+import { color as C, font, space, svgTnum } from "../theme/tokens";
+import { priceText } from "../lib/format";
+import { timeframeById, type SeriesPoint, type TimeframeId } from "../lib/series";
 import type { Side } from "../lib/trading";
-import { Badge, Pill, T } from "./primitives";
-import { Tip } from "./overlays";
-import { HiddenValue } from "./controls";
+import { T } from "./primitives";
 
 export type StagePosition = {
   side: Side;
@@ -30,30 +23,9 @@ export type StagePosition = {
   pnl: number | null;
   /** hide numbers: show the calm hidden state instead of the result */
   pnlHidden?: boolean;
-  sample?: boolean;
-};
-
-export type PriceStageProps = {
-  symbol: string;
-  price: number;
-  change24hPct: number | null;
-  /** the API's own sentence: "A daily drop of 2.3% or more happens about once every 4 days for SOL." */
-  moveSentence: string | null;
-  fundingRatePct: number | null;
-  firstView: boolean;
-  timeframe: TimeframeId;
-  onTimeframe: (id: TimeframeId) => void;
-  series: SeriesPoint[];
-  /** true while the line is the placeholder */
-  illustrative: boolean;
-  /** a plain note about the line (e.g. the history is coarser than asked for) */
-  seriesNote?: string | null;
-  now: number;
-  position?: StagePosition | null;
 };
 
 const PAD = { top: 28, bottom: 40 };
-const TF_LABEL = { "15m": "extra.timeframe.15m", "1h": "extra.timeframe.1h", "1d": "extra.timeframe.1d" } as const;
 
 function Halo({ x, y, label, fill }: { x: number; y: number; label: string; fill: string }) {
   const common = { x, y, fontSize: 13, fontFamily: font.medium, ...svgTnum };
@@ -77,8 +49,9 @@ function ChartLabel({ x, y, label, anchor = "start" }: { x: number; y: number; l
   );
 }
 
-function Chart({
+export function WaveChart({
   width,
+  height,
   symbol,
   series,
   timeframe,
@@ -87,6 +60,8 @@ function Chart({
   aria,
 }: {
   width: number;
+  /** drawn height; the phone layout passes what fits one screen */
+  height?: number;
   symbol: string;
   series: SeriesPoint[];
   timeframe: TimeframeId;
@@ -97,7 +72,7 @@ function Chart({
   const tf = timeframeById(timeframe);
   const W = Math.max(280, width);
   const narrow = W < 640;
-  const H = narrow ? 280 : 440;
+  const H = height ?? (narrow ? 280 : 440);
   const padR = narrow ? 72 : 104;
   const x0 = 0;
   const x1 = W - padR;
@@ -191,153 +166,8 @@ function Chart({
           <T step="small" weight="medium" tone={C.trough} figures style={{ flexShrink: 1 }}>
             {s("ticket.liquidation")} {priceText(symbol, liq)}, {liq < lo ? s("extra.belowChart") : s("extra.aboveChart")}
           </T>
-          <Tip label={s("ticket.liquidation")} text={s("tip.liquidation")} />
         </View>
       )}
-    </View>
-  );
-}
-
-export function PriceStage(p: PriceStageProps) {
-  const { width: winW } = useWindowDimensions();
-  const [width, setWidth] = useState(0);
-  const rising = (p.change24hPct ?? 0) >= 0;
-  const parts = priceParts(p.symbol, p.price);
-  // the big price: clamp(3.25rem, 16vw, 4.5rem) on a phone
-  const bigSize = Math.max(52, Math.min(72, winW * 0.16));
-  const pos = p.position ?? null;
-  const posUp = pos?.pnl != null ? pos.pnl >= 0 : true;
-  const rate = p.fundingRatePct;
-  const pullValue =
-    rate === null
-      ? s("app.pullUnknown")
-      : rate === 0
-        ? s("app.pullFlat")
-        : s(rate > 0 ? "app.pullCrestPays" : "app.pullTroughPays", { rate: pctFromPct(Math.abs(rate), 3) });
-  const pullLabel = p.firstView ? s("app.pullFirst") : s("app.pull");
-  const aria =
-    `${waveName(p.symbol)}, ${priceText(p.symbol, p.price)}` +
-    (p.change24hPct === null
-      ? ""
-      : `, ${rising ? s("extra.rising") : s("extra.falling")} ${pctFromPct(Math.abs(p.change24hPct))} over the last 24 hours`) +
-    `. Line shows ${s(TF_LABEL[p.timeframe])}` +
-    (p.illustrative ? ", illustrative." : ".");
-
-  return (
-    <View style={{ paddingTop: space[5], paddingHorizontal: space[4], paddingBottom: space[4] }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-        <MarketGlyph symbol={p.symbol} size={32} />
-        <T step="subtitle" accessibilityRole="header">
-          {waveName(p.symbol)}
-        </T>
-      </View>
-      <View style={{ flexDirection: "row", gap: space[1], marginTop: space[4] }} accessibilityLabel={s("extra.timeframe.label")}>
-        {TIMEFRAMES.map((x) => (
-          <Pill
-            key={x.id}
-            variant="quiet"
-            selected={x.id === p.timeframe}
-            label={s(TF_LABEL[x.id])}
-            onPress={() => p.onTimeframe(x.id)}
-          />
-        ))}
-      </View>
-
-      <View style={{ marginTop: space[4], gap: space[3] }}>
-        <T
-          accessibilityLabel={`${s("market.price")} ${priceText(p.symbol, p.price)}`}
-          numberOfLines={1}
-          style={[typeText("displayXl", { size: bigSize }), { fontVariant: ["tabular-nums"] }]}
-        >
-          {parts.whole}
-          <T
-            style={{
-              fontSize: bigSize * 0.42,
-              letterSpacing: bigSize * 0.42 * -0.02,
-              color: C.inkSoft,
-              fontFamily: font.medium,
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {" ".repeat(0)}
-            {parts.fraction}
-          </T>
-        </T>
-        {pos && (
-          <View style={{ gap: space[1] }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-              <Icon name={pos.side} size={20} color={pos.side === "crest" ? C.crest : C.trough} />
-              <T step="small" weight="medium" tone={pos.side === "crest" ? C.crest : C.trough} figures>
-                {pos.side === "crest" ? s("pos.onCrest") : s("pos.inTrough")}, {pos.amplitude}×
-              </T>
-              {pos.sample && <Badge label={s("app.sampleBadge")} />}
-            </View>
-            {pos.pnlHidden ? (
-              <HiddenValue step="subtitle" />
-            ) : pos.pnl !== null ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                <Icon name={posUp ? "arrow-up" : "arrow-down"} size={28} color={posUp ? C.crest : C.trough} />
-                <T
-                  figures
-                  numberOfLines={1}
-                  style={[typeText("headline", { size: 28 }), { color: posUp ? C.crest : C.trough, lineHeight: 30 }]}
-                >
-                  {pnlText(pos.pnl)}
-                </T>
-              </View>
-            ) : null}
-          </View>
-        )}
-      </View>
-
-      <View style={{ marginTop: space[4], gap: space[1] }}>
-        {p.change24hPct !== null && (
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space[3], rowGap: space[1] }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-              <Icon name={rising ? "arrow-up" : "arrow-down"} size={18} color={rising ? C.crest : C.trough} />
-              <T step="small" weight="medium" tone={rising ? C.crest : C.trough} figures>
-                {rising ? s("extra.rising") : s("extra.falling")} {pctFromPct(Math.abs(p.change24hPct))}
-              </T>
-            </View>
-            <T step="small" tone={C.inkSoft}>
-              {s("market.change24h")}
-            </T>
-          </View>
-        )}
-        {p.moveSentence && (
-          <T step="small" tone={C.inkSoft} figures>
-            {p.moveSentence}
-          </T>
-        )}
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[1] }}>
-          <T step="small" weight="medium">
-            {pullLabel}
-          </T>
-          <Tip label={s("market.funding")} text={s("app.tipPull")} />
-          <T step="small" weight="medium" figures>
-            {pullValue}
-          </T>
-        </View>
-      </View>
-
-      <View style={{ marginTop: space[4] }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-        {width > 0 && p.series.length > 1 && (
-          <Chart
-            width={width}
-            symbol={p.symbol}
-            series={p.series}
-            timeframe={p.timeframe}
-            now={p.now}
-            position={pos}
-            aria={aria}
-          />
-        )}
-        {(p.illustrative || p.seriesNote) && (
-          <T step="small" tone={C.inkSoft} style={{ marginTop: space[2] }}>
-            {p.illustrative ? s("app.illustrativeLine") : p.seriesNote}
-          </T>
-        )}
-      </View>
     </View>
   );
 }

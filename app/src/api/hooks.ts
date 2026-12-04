@@ -96,21 +96,6 @@ export const usePortfolio = (userId: string | null, reveal = false) =>
 export const useClosedPositions = (userId: string | null, reveal = false) =>
   usePolled(userId && `closed:${userId}:${reveal}`, () => api.positions("closed", reveal), 60_000);
 
-/** GET /markets/:symbol/history for the stage's line, every 60 seconds. */
-export const useHistory = (symbol: string, window: "15m" | "1h" | "1d") =>
-  usePolled(`${symbol}:${window}`, () => api.history(symbol, window), 60_000);
-
-/** 24 hour lines for the picker's sparklines, every 5 minutes. A market that fails is left out. */
-export const useSparklines = (symbols: string[]) =>
-  usePolled<Record<string, number[]>>(
-    symbols.length ? `spark:${symbols.join(",")}` : null,
-    async () => {
-      const res = await Promise.allSettled(symbols.map((s) => api.history(s, "1d")));
-      const out: Record<string, number[]> = {};
-      res.forEach((r, i) => {
-        if (r.status === "fulfilled" && r.value.points.length > 1) out[symbols[i]] = r.value.points.map((p) => p.price);
-      });
-      return out;
-    },
-    300_000,
-  );
+/** GET /markets/:symbol/history for the wave line (the fallback when candles are not served), every 60 seconds. */
+export const useHistory = (symbol: string, window: "15m" | "1h" | "1d", enabled = true) =>
+  usePolled(enabled ? `${symbol}:${window}` : null, () => api.history(symbol, window), 60_000);

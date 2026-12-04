@@ -1,13 +1,12 @@
 /** Loading, error, stale and attribution pieces. Calm, one sentence each. */
 import { useEffect, useRef } from "react";
-import { Animated, Linking, View } from "react-native";
+import { Animated, View } from "react-native";
 import { Mark } from "../brand/Logo";
 import type { ApiFailure } from "../api/client";
-import type { DataSource } from "../api/types";
 import { t as s } from "../strings";
 import { color as C, duration, ease, nativeDriver, space } from "../theme/tokens";
 import { useReducedMotion } from "../lib/hooks";
-import { Button, LinkButton, T } from "./primitives";
+import { Button, T } from "./primitives";
 
 /** The mark rolls its wave slowly while we wait; still with reduced motion. */
 export function Loading({ line = s("app.loading") }: { line?: string }) {
@@ -60,22 +59,6 @@ export function StaleNote() {
       <T step="small" weight="medium">
         {s("app.stale")}
       </T>
-    </View>
-  );
-}
-
-/** CoinGecko attribution, as the API returns it, plus a note when prices are recorded. */
-export function Attribution({ source }: { source: DataSource | null }) {
-  const text = source?.attribution ?? s("app.attribution");
-  const url = source?.attribution_url ?? "https://www.coingecko.com";
-  return (
-    <View style={{ paddingHorizontal: space[4], paddingTop: space[5], paddingBottom: space[6], gap: space[1], borderTopWidth: 1, borderTopColor: C.ink }}>
-      <LinkButton label={text} accessibilityRole="link" onPress={() => Linking.openURL(url)} />
-      {source?.mode === "offline" && (
-        <T step="small" tone={C.inkSoft}>
-          {s("app.recorded")}
-        </T>
-      )}
     </View>
   );
 }

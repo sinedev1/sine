@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
-import { getFlag, setFlag } from "./prefs";
 
 /** The OS reduced-motion setting, live. */
 export function useReducedMotion(): boolean {
@@ -17,21 +16,6 @@ export function useReducedMotion(): boolean {
     };
   }, []);
   return reduced;
-}
-
-/**
- * True on the first visit, so the sine word is paired with the usual one:
- * "Crest (long)". Marked as seen for the next launch.
- */
-export function useFirstView(): boolean {
-  const [first, setFirst] = useState(true);
-  useEffect(() => {
-    getFlag("vocabSeen").then((seen) => {
-      if (seen) setFirst(false);
-      else setFlag("vocabSeen", true);
-    });
-  }, []);
-  return first;
 }
 
 /** A clock that ticks every `ms`. */

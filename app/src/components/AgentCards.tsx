@@ -4,14 +4,13 @@
  * The words come from the backend (template or model, checked there for
  * advice language); the app only lays them out.
  */
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { messageMarket, type CheckinCardData } from "../api/cards";
 import type { AgentMessage, CloseCheckin } from "../api/types";
 import { Icon } from "../brand/Icon";
 import { t as s } from "../strings";
 import { color as C, radius, space } from "../theme/tokens";
-import { waveName } from "../lib/markets";
-import { Badge, IconButton, LinkButton, T } from "./primitives";
+import { Badge, IconButton, ring, T } from "./primitives";
 
 export function CheckinCard({ c, onDismiss }: { c: CloseCheckin; onDismiss: () => void }) {
   const card = (c.card ?? {}) as CheckinCardData;
@@ -69,32 +68,52 @@ export function CheckinCard({ c, onDismiss }: { c: CloseCheckin; onDismiss: () =
 const SEV_TONE: Record<string, string> = { high: C.trough, medium: C.hero, low: C.inkSoft };
 const SEV_KEY = { high: "feed.sev.high", medium: "feed.sev.medium", low: "feed.sev.low" } as const;
 
+/** One note as one card: what it is about and when, the title, the body. Tap opens the wave; the cross dismisses it. */
 export function FeedMessage({ m, onDismiss, onOpen }: { m: AgentMessage; onDismiss?: () => void; onOpen?: (market: string) => void }) {
   const when = new Date(m.created_at);
   const market = messageMarket(m);
   const sev = (m.severity ?? "low") as keyof typeof SEV_KEY;
   const dismissed = !!m.dismissed_at;
+  const open = onOpen && market ? () => onOpen(market) : undefined;
   return (
-    <View testID="feed-message" style={{ paddingVertical: space[5], borderTopWidth: 1, borderTopColor: C.stone, gap: space[2], opacity: dismissed ? 0.6 : 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[3] }}>
-        <View style={{ width: 8, height: 8, borderRadius: 8, marginTop: 8, backgroundColor: SEV_TONE[sev] ?? C.inkSoft }} accessible={false} />
-        <View style={{ flex: 1, gap: space[1] }}>
-          <T step="label" tone={C.inkSoft} figures>
-            {[market ? waveName(market) : null, SEV_KEY[sev] ? s(SEV_KEY[sev]) : null, when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]
+    <Pressable
+      testID="feed-message"
+      onPress={open}
+      disabled={!open}
+      accessibilityRole={open ? "button" : undefined}
+      accessibilityHint={open ? s("feed.open") : undefined}
+      style={(st) => [
+        {
+          padding: space[4],
+          paddingRight: space[2],
+          borderRadius: radius.lg,
+          backgroundColor: st.pressed ? C.stone : C.sand,
+          opacity: dismissed ? 0.6 : 1,
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: space[2],
+        },
+        ring((st as { focused?: boolean }).focused),
+      ]}
+    >
+      <View style={{ flex: 1, gap: space[1] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <View style={{ width: 8, height: 8, borderRadius: 8, backgroundColor: SEV_TONE[sev] ?? C.inkSoft }} accessible={false} />
+          <T step="label" tone={C.inkSoft} figures numberOfLines={1} style={{ flexShrink: 1 }}>
+            {[market, SEV_KEY[sev] ? s(SEV_KEY[sev]) : null, when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })]
               .filter(Boolean)
               .join(" · ")}
           </T>
-          <T step="body" weight="medium">
-            {m.title}
-          </T>
-          <T step="small" tone={C.inkSoft} figures>
-            {m.body}
-          </T>
-          {onOpen && market && <LinkButton label={s("feed.open")} onPress={() => onOpen(market)} />}
         </View>
-        {onDismiss && !dismissed && <IconButton icon="close" iconSize={18} size={36} label={s("feed.dismiss")} onPress={onDismiss} />}
-        {dismissed && <Badge label={s("feed.dismissed")} />}
+        <T step="body" weight="medium">
+          {m.title}
+        </T>
+        <T step="small" tone={C.inkSoft} figures>
+          {m.body}
+        </T>
       </View>
-    </View>
+      {onDismiss && !dismissed && <IconButton icon="close" iconSize={18} size={36} label={s("feed.dismiss")} hoverFill={C.stone} onPress={onDismiss} />}
+      {dismissed && <Badge label={s("feed.dismissed")} />}
+    </Pressable>
   );
 }

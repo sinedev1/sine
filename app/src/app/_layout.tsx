@@ -18,6 +18,9 @@ import { color as C } from "../theme/tokens";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+/** The tabs sit under everything else, so a deep link to a market or the order still has Markets behind it. */
+export const unstable_settings = { anchor: "(tabs)" };
+
 export default function RootLayout() {
   // Bricolage Grotesque at the weights the design uses (700 is in the tokens, kept for completeness).
   const [loaded, error] = useFonts({
@@ -39,7 +42,16 @@ export default function RootLayout() {
           <AccountProvider>
             <ToastLayer>
               <TipLayer>
-                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper }, animation: "none" }} />
+                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper } }}>
+                  <Stack.Screen name="(tabs)" />
+                  <Stack.Screen name="welcome" options={{ animation: "fade" }} />
+                  <Stack.Screen name="market/[symbol]" />
+                  <Stack.Screen name="order/[symbol]" options={{ presentation: "modal" }} />
+                  <Stack.Screen name="settings" />
+                  <Stack.Screen name="venue" />
+                  <Stack.Screen name="recap" />
+                  <Stack.Screen name="phantom/[method]" options={{ animation: "none" }} />
+                </Stack>
               </TipLayer>
             </ToastLayer>
           </AccountProvider>
