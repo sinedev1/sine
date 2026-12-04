@@ -263,6 +263,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/markets/{symbol}/candles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OHLC candles for the chart, oldest first (CoinGecko onchain pool OHLCV)
+         * @description Real candles from trades in one deep DEX pool per market (SOL/USDC and cbBTC/USDC on Orca, Solana; WETH/USDC on Uniswap v3, Ethereum), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    interval?: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+                    /** @description Candles to return (default 60, max 200) */
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    /** @description One of SOL, BTC, ETH */
+                    symbol: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Candles */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Candles"];
+                    };
+                };
+                /** @description Unknown market */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Market data provider unavailable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/nonce": {
         parameters: {
             query?: never;
@@ -2186,6 +2250,58 @@ export interface components {
             price: number;
             /** @description The centre (venue oracle or index). null: not available historically; draw it flat at the spot price */
             index: number | null;
+        };
+        Candles: {
+            symbol: string;
+            /** @enum {string} */
+            interval: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            interval_s: number;
+            /** @description Oldest first. Only intervals with at least one trade; never filled or interpolated */
+            candles: components["schemas"]["Candle"][];
+            /** @description Candles asked for (limit) */
+            requested: number;
+            returned: number;
+            /** @description true when the newest candle's interval has not ended yet, so it will still change */
+            last_candle_forming: boolean;
+            /** @description Intervals inside the returned span (and up to the current interval) with no trade, so no candle. Usually 0 */
+            missing_intervals: number;
+            /** @description Plain explanation when fewer candles came back than asked for, or intervals are missing */
+            note: string | null;
+            /**
+             * @description Prices are trades in one deep DEX pool against USDC, not CoinGecko's cross-exchange aggregate
+             * @enum {string}
+             */
+            price_basis: "dex_pool_trades";
+            pool: components["schemas"]["CandlePool"];
+            /** @description CoinGecko endpoint the candles came from */
+            price_source: string;
+            source: components["schemas"]["DataSource"];
+        };
+        Candle: {
+            /**
+             * @description Candle open time (UTC, ISO 8601)
+             * @example 2026-12-04T12:00:00.000Z
+             */
+            t: string;
+            /** @description Candle open time, unix seconds */
+            t_unix: number;
+            /** @description First trade price in the interval, USD */
+            o: number;
+            h: number;
+            l: number;
+            /** @description Last trade price in the interval, USD (latest trade when the candle is forming) */
+            c: number;
+            /** @description Traded volume in the pool during the interval, USD */
+            v: number | null;
+        };
+        CandlePool: {
+            /** @example solana */
+            network: string;
+            /** @example Orca */
+            dex: string;
+            /** @example SOL/USDC */
+            pair: string;
+            address: string;
         };
         NonceResponse: {
             nonce: string;

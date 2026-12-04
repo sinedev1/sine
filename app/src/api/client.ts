@@ -113,6 +113,8 @@ export const api = {
   market: (symbol: string) => get<Ok<"/markets/{symbol}", "get">>(`/markets/${seg(symbol)}`),
   history: (symbol: string, window: "15m" | "1h" | "1d") =>
     get<Ok<"/markets/{symbol}/history", "get">>(`/markets/${seg(symbol)}/history?window=${window}`),
+  candles: (symbol: string, interval: string, limit = 60) =>
+    get<Ok<"/markets/{symbol}/candles", "get">>(`/markets/${seg(symbol)}/candles?interval=${seg(interval)}&limit=${limit}`),
   marketStats: (symbol: string) => get<Ok<"/markets/{symbol}/stats", "get">>(`/markets/${seg(symbol)}/stats`),
 
   // auth

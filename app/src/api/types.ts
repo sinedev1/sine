@@ -65,6 +65,8 @@ export type ReframedPosition = S["ReframedPosition"];
 export type Digest = S["Digest"];
 export type DemoScenarioRequest = S["DemoScenarioRequest"];
 export type PriceHistory = S["PriceHistory"];
+export type CandleSeries = S["Candles"];
+export type CandlePool = S["CandlePool"];
 
 // venue (Phoenix)
 export type VenueAccount = S["VenueAccount"];
