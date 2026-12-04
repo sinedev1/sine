@@ -3,6 +3,7 @@
  * API serves. All CoinGecko access goes through CoinGeckoClient.
  */
 import type { Db } from '../db/index.js';
+import type { VenueMarketData } from '../perps/phoenix/adapter.js';
 import { ASSETS, DAILY_HISTORY_DAYS, HOURLY_HISTORY_DAYS, findAsset, type AssetDef } from './assets.js';
 import type { CoinGeckoClient } from './coingecko/client.js';
 import type { DerivativeTicker, DerivativeUnderlying, MarketChartResponse } from './coingecko/types.js';
@@ -17,6 +18,7 @@ import type {
   OpenInterest,
   Source,
   Venue,
+  VenueMarket,
   VolatilityContext,
 } from './dto.js';
 import {
@@ -80,7 +82,7 @@ export interface AssetStats {
   windows: Record<WindowKey, WindowStats>;
 }
 
-interface PerpAggregate {
+export interface PerpAggregate {
   fundingRatePct: number | null;
   openInterestUsd: number | null;
   oiChange1hPct: number | null;
@@ -95,6 +97,8 @@ export interface MarketServiceOptions {
   recordSnapshots: boolean;
   now?: () => number;
   logger?: (msg: string) => void;
+  /** The live venue's own market numbers (Phoenix), shown next to CoinGecko's and labelled by source. */
+  venue?: { venueMarket(symbol: string): Promise<VenueMarketData> };
 }
 
 const isoOrNull = (ms: number | undefined | null) => (ms ? new Date(ms).toISOString() : null);
@@ -230,6 +234,36 @@ export class MarketService {
     }));
   }
 
+  // ------------------------------------------------------------------ spot price (used by the paper adapter)
+
+  /** Current price and rolling 24h change for one market (one batched, cached CoinGecko call). */
+  async spot(symbol: string): Promise<{ price: number | null; change24hPct: number | null; updatedAt: string | null }> {
+    const asset = this.resolve(symbol);
+    const prices = await this.cg.simplePrice(ASSETS.map((a) => a.coingeckoId));
+    const p = prices[asset.coingeckoId];
+    return {
+      price: p?.usd ?? null,
+      change24hPct: p?.usd_24h_change ?? null,
+      updatedAt: isoOrNull(p?.last_updated_at ? p.last_updated_at * 1000 : null),
+    };
+  }
+
+  /** Aggregate funding and open interest for one market. */
+  async perpAggregate(symbol: string): Promise<PerpAggregate | undefined> {
+    const asset = this.resolve(symbol);
+    return (await this.perpAggregates()).get(asset.coingeckoId);
+  }
+
+  private async venueData(symbol: string, warnings?: string[]): Promise<VenueMarket | null> {
+    if (!this.opts.venue) return null;
+    try {
+      return toVenueMarket(await this.opts.venue.venueMarket(symbol));
+    } catch (err) {
+      warnings?.push(`Venue (Phoenix) data unavailable: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
   // ------------------------------------------------------------------ perps: funding and open interest
 
   private async perpAggregates(): Promise<Map<string, PerpAggregate>> {
@@ -331,7 +365,7 @@ export class MarketService {
   async getMarket(symbol: string): Promise<MarketDetail> {
     const asset = this.resolve(symbol);
     const warnings: string[] = [];
-    const [prices, aggs, tickers, stats] = await Promise.all([
+    const [prices, aggs, tickers, stats, venue] = await Promise.all([
       this.cg.simplePrice(ASSETS.map((a) => a.coingeckoId)),
       this.perpAggregates().catch((err: Error) => {
         warnings.push(`Funding and open interest unavailable: ${err.message}`);
@@ -342,6 +376,7 @@ export class MarketService {
         return [] as DerivativeTicker[];
       }),
       this.getStats(asset.symbol),
+      this.venueData(asset.symbol, warnings),
     ]);
     const p = prices[asset.coingeckoId];
     const price = p?.usd ?? null;
@@ -413,6 +448,7 @@ export class MarketService {
       open_interest: openInterest,
       volatility: volatilityContext(asset.symbol, stats, change24h),
       venues: tickers.slice(0, 5).map(toVenue),
+      venue,
       warnings,
       source: this.source(),
     };
@@ -425,7 +461,7 @@ export class MarketService {
     ]);
     const markets: MarketSummary[] = [];
     for (const a of ASSETS) {
-      const stats = await this.getStats(a.symbol);
+      const [stats, venue] = await Promise.all([this.getStats(a.symbol), this.venueData(a.symbol)]);
       const p = prices[a.coingeckoId];
       const agg = aggs.get(a.coingeckoId);
       await this.recordSnapshot(a.symbol, p?.usd ?? null, agg).catch(() => false);
@@ -445,6 +481,7 @@ export class MarketService {
         typical_daily_move_pct: vol.typical_daily_move_pct,
         move_24h_once_every_days: vol.move_24h.once_every_days,
         move_24h_abnormal: vol.move_24h.abnormal,
+        venue,
       });
     }
     return { markets, source: this.source() };
@@ -551,6 +588,27 @@ export function volatilityContext(symbol: string, stats: AssetStats, change24hPc
       typical_recovery_days: dd.typical_recovery_days,
     },
     stats_updated_at: stats.updatedAt,
+  };
+}
+
+function toVenueMarket(v: VenueMarketData): VenueMarket {
+  return {
+    venue: v.venue,
+    source: 'phoenix:/v1/market/{symbol}/stats/latest',
+    mark_price_usd: v.mark_price_usd,
+    funding_rate_pct: v.funding_rate_pct,
+    funding_interval_hours: v.funding_interval_hours,
+    funding_rate_8h_pct: v.funding_rate_8h_pct,
+    funding_rate_annualized_pct: v.funding_rate_annualized_pct,
+    funding_percentile_30d: v.funding_percentile_30d,
+    funding_history_samples: v.funding_history_samples,
+    funding_history_days: v.funding_history_days,
+    open_interest_usd: v.open_interest_usd,
+    volume_24h_usd: v.volume_24h_usd,
+    max_leverage: v.max_leverage,
+    taker_fee_pct: v.taker_fee_pct,
+    market_status: v.market_status,
+    updated_at: v.updated_at,
   };
 }
 

@@ -1,7 +1,7 @@
 /**
  * perps: the protocol adapter interface from the build brief. Everything else in sine talks
- * to perp venues only through PerpAdapter. Milestone 1 defines the types; the paper adapter
- * and the live Solana adapter arrive in milestone 2.
+ * to perp venues only through PerpAdapter. Implementations: the paper adapter (execution,
+ * default) and the Phoenix adapter (read-only until order building is enabled).
  *
  * Hard rules: the backend never holds keys or signs. Adapters build unsigned transactions
  * for the user's wallet to sign. No adapter ever places, closes or changes a position on
@@ -21,6 +21,10 @@ export interface Market {
   fundingRatePct: number | null;
   fundingIntervalHours: number | null;
   markPrice: number | null;
+  /** Open interest in USD, when the venue reports it. */
+  openInterestUsd?: number | null;
+  /** Where these numbers come from, e.g. "paper (CoinGecko prices)" or "phoenix". */
+  source?: string;
 }
 
 export interface Position {
@@ -39,16 +43,30 @@ export interface Position {
   liqPrice: number | null;
   /** 0 = liquidatable, 1 = no margin used. */
   marginHealth: number | null;
-  openedAt: string;
+  /** null when the venue does not report it. */
+  openedAt: string | null;
+  /** Percent the price must move against the position to reach liqPrice. */
+  liqDistancePct?: number | null;
+  notionalUsd?: number | null;
+  maintenanceMarginUsd?: number | null;
+  /** Funding paid so far (negative = received), USD. */
+  fundingPaidUsd?: number | null;
+  feesPaidUsd?: number | null;
+  /** Venue-specific risk label, e.g. Phoenix riskTier. */
+  riskTier?: string | null;
 }
 
 export interface Account {
   wallet: string;
+  /** Total account equity: free cash plus position collateral and unrealized P&L, USD. */
   collateralUsd: number;
   marginUsedUsd: number;
   freeCollateralUsd: number;
   /** 0 = liquidatable, 1 = no margin used. */
   health: number;
+  unrealizedPnlUsd?: number | null;
+  /** Venue-specific risk label, e.g. Phoenix riskTier. */
+  riskTier?: string | null;
 }
 
 export interface OrderRequest {
@@ -74,9 +92,14 @@ export interface Quote {
 }
 
 export interface UnsignedTx {
-  /** Base64-encoded unsigned transaction for the wallet to sign. Paper adapter uses a sentinel. */
+  /**
+   * Base64-encoded unsigned transaction for the wallet to sign. The paper adapter returns a
+   * clearly marked simulated payload ("sine-paper-sim:" + base64 JSON) that is never sent anywhere.
+   */
   transaction: string;
-  network: 'devnet' | 'paper';
+  /** true for paper: nothing to sign or send; confirm it with POST /tx/confirm. */
+  simulated: boolean;
+  network: 'paper' | 'solana-devnet' | 'solana-mainnet';
   adapter: string;
   /** What the transaction does, for display before signing. */
   description: string;
@@ -101,4 +124,27 @@ export interface PerpAdapter {
   buildOrderTx(req: OrderRequest): Promise<UnsignedTx>;
   buildCloseTx(wallet: string, market: string, pct: number): Promise<UnsignedTx>;
   subscribe(wallet: string, cb: (e: PositionEvent) => void): Unsubscribe;
+}
+
+/** Thrown by adapters for operations that exist in the interface but are switched off. */
+export class AdapterNotEnabledError extends Error {
+  constructor(
+    public readonly adapter: string,
+    public readonly operation: string,
+    message?: string,
+  ) {
+    super(message ?? `${operation} is not enabled on the ${adapter} adapter`);
+    this.name = 'AdapterNotEnabledError';
+  }
+}
+
+/** A request the adapter cannot fill (bad leverage, not enough balance, unknown market...). */
+export class OrderRejectedError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'OrderRejectedError';
+  }
 }

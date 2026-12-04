@@ -150,6 +150,32 @@ export const VolatilityContextSchema = z
   })
   .openapi('VolatilityContext');
 
+export const VenueMarketSchema = z
+  .object({
+    venue: z.literal('phoenix'),
+    source: z.string().openapi({ description: 'Upstream endpoint these numbers come from' }),
+    mark_price_usd: z.number(),
+    funding_rate_pct: z.number().openapi({ description: "Venue's current funding, percent per funding interval (Phoenix funds hourly)" }),
+    funding_interval_hours: z.number(),
+    funding_rate_8h_pct: z.number(),
+    funding_rate_annualized_pct: z.number(),
+    funding_percentile_30d: nullableNumber.openapi({
+      description: "Percentile (0-100) of current funding within the venue's own hourly funding history (up to 30 days)",
+    }),
+    funding_history_samples: z.number(),
+    funding_history_days: z.number(),
+    open_interest_usd: z.number(),
+    volume_24h_usd: z.number(),
+    max_leverage: z.number(),
+    taker_fee_pct: z.number(),
+    market_status: z.string(),
+    updated_at: z.string(),
+  })
+  .openapi('VenueMarket', {
+    description:
+      "The live venue's (Phoenix) own numbers for this market. Use these for venue funding: CoinGecko's per-ticker funding for Phoenix is a placeholder value. The CoinGecko figures in `funding` are a cross-venue aggregate.",
+  });
+
 export const MarketDetailSchema = z
   .object({
     symbol: z.string().openapi({ example: 'SOL' }),
@@ -164,7 +190,8 @@ export const MarketDetailSchema = z
     funding: FundingSchema.nullable(),
     open_interest: OpenInterestSchema.nullable(),
     volatility: VolatilityContextSchema,
-    venues: z.array(VenueSchema).openapi({ description: 'Largest perp venues by open interest' }),
+    venues: z.array(VenueSchema).openapi({ description: 'Largest perp venues by open interest (CoinGecko)' }),
+    venue: VenueMarketSchema.nullable(),
     warnings: z.array(z.string()),
     source: SourceSchema,
   })
@@ -177,7 +204,9 @@ export const MarketSummarySchema = z
     coingecko_id: z.string(),
     price_usd: nullableNumber,
     change_24h_pct: nullableNumber,
-    funding_rate_pct: nullableNumber,
+    funding_rate_pct: nullableNumber.openapi({
+      description: 'CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. Venue (Phoenix) funding is in `venue`.',
+    }),
     open_interest_usd: nullableNumber,
     open_interest_change_24h_pct: nullableNumber,
     open_interest_sharp: z.boolean(),
@@ -185,6 +214,7 @@ export const MarketSummarySchema = z
     typical_daily_move_pct: nullableNumber,
     move_24h_once_every_days: nullableNumber,
     move_24h_abnormal: z.boolean(),
+    venue: VenueMarketSchema.nullable(),
   })
   .openapi('MarketSummary');
 
@@ -211,6 +241,7 @@ export const MarketStatsRowSchema = z
 
 export type Source = z.infer<typeof SourceSchema>;
 export type Venue = z.infer<typeof VenueSchema>;
+export type VenueMarket = z.infer<typeof VenueMarketSchema>;
 export type Funding = z.infer<typeof FundingSchema>;
 export type FundingPercentile = z.infer<typeof FundingPercentileSchema>;
 export type OpenInterest = z.infer<typeof OpenInterestSchema>;
