@@ -80,99 +80,65 @@ export interface AlertContext {
   frequencySentence: string | null;
 }
 
-function thesisLine(ctx: AlertContext, market: string, price: number | null): string {
-  if (!ctx.thesis) return 'You did not record a thesis for this position.';
-  const q = quoteThesis(ctx.thesis.reasoning);
-  const active = ctx.thesis.invalidations.filter((i) => i.status === 'active' && i.type !== 'custom_text');
+/** One short sentence tying the event to the user's own plan, or nothing when there is nothing checkable. */
+function planLine(ctx: AlertContext, price: number | null): string | null {
+  if (!ctx.thesis) return 'No plan on this position yet.';
+  if (ctx.thesis.invalidations.some((i) => i.status === 'hit')) return 'A line in your plan has been reached.';
   const near = nearestPriceLevel(ctx.thesis.invalidations, price);
-  let inv: string;
-  if (ctx.thesis.invalidations.some((i) => i.status === 'hit')) inv = 'One of your invalidation conditions has been hit.';
-  else if (near) inv = `None of your invalidation conditions has been hit; the nearest, ${market} ${near.direction} ${fmtPrice(near.level)}, is ${fmtAbsPct(near.distancePct)} away.`;
-  else if (active.length) inv = 'None of your invalidation conditions has been hit.';
-  else inv = 'You set no condition the agent can check.';
-  return `Your thesis: ${quoted(q ?? '')} ${inv}`;
+  if (near) return `Your line at ${fmtPrice(near.level)} is ${fmtAbsPct(near.distancePct)} away.`;
+  if (ctx.thesis.invalidations.some((i) => i.status === 'active' && i.type !== 'custom_text')) return 'Nothing in your plan has been reached.';
+  return null;
 }
 
-/** Two to four sentences: what happened, how it relates to the thesis, the facts. */
+/** One or two short sentences in the app's words: what happened, then how it sits against the plan. */
 export function alertTemplate(ctx: AlertContext): string {
   const s = ctx.snapshot;
   const pos = s.position ?? {};
   const m = s.market ?? {};
   const market: string = pos.market ?? s.market?.symbol ?? 'The market';
-  const side: string = pos.side ?? '';
+  const side: string = pos.side ?? 'position';
+  const mine = `${market} ${side}`;
   const price: number | null = m.price ?? pos.mark_price ?? null;
   const fromEntry = pos.entry_price && price ? ((price - pos.entry_price) / pos.entry_price) * 100 : null;
-  const liq = pos.liq_distance_pct != null ? `${fmtAbsPct(pos.liq_distance_pct)} from its liquidation price of ${fmtPrice(pos.liq_price)}` : null;
+  const join = (parts: Array<string | null | undefined>) => parts.filter(Boolean).join(' ');
 
   switch (ctx.kind) {
     case 'invalidation_hit': {
       const inv = s.invalidation ?? {};
       const cond = describeInvalidation({ type: inv.type, params: inv.params ?? {}, status: 'hit' }, market);
-      const q = quoteThesis(s.thesis?.reasoning ?? ctx.thesis?.reasoning);
-      return [
-        `An invalidation condition you set for your ${market} ${side} has been met: ${cond}.`,
-        q ? `You wrote: ${quoted(q)}` : null,
-        `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry${liq ? `, and the position is ${liq}` : ''}.`,
-      ]
-        .filter(Boolean)
-        .join(' ');
+      const q = quoteThesis(s.thesis?.reasoning ?? ctx.thesis?.reasoning, 90);
+      return join([`A line you set for your ${mine} was reached: ${cond}.`, q ? `You wrote: ${quoted(q)}` : null]);
     }
     case 'liq_distance':
-      return [
-        `Your ${market} ${side} is now ${liq ?? 'close to liquidation'} (${market} at ${fmtPrice(price)}).`,
-        `That crossed your ${s.level === 'critical' ? 'critical' : 'warning'} level of ${s.level_pct}%.`,
-        ctx.frequencySentence,
-        thesisLine(ctx, market, price),
-      ]
-        .filter(Boolean)
-        .join(' ');
+      return join([
+        pos.liq_distance_pct != null ? `Your ${mine} is ${fmtAbsPct(pos.liq_distance_pct)} from its closing line at ${fmtPrice(pos.liq_price)}.` : `Your ${mine} is near its closing line.`,
+        planLine(ctx, price),
+      ]);
     case 'abnormal_move':
-      return [
-        `${market} moved ${fmtPct(m.change_24h_pct)} in 24 hours, about ${Math.abs(Number(s.z_score ?? 0)).toFixed(1)} times its typical daily move of ${fmtAbsPct(m.daily_stdev_pct)}${s.move_against_position ? `, against your ${side}` : `, in favour of your ${side}`}${liq && !ctx.frequencySentence ? `; the position is ${liq}` : ''}.`,
-        ctx.frequencySentence,
-        thesisLine(ctx, market, price),
-      ]
-        .filter(Boolean)
-        .join(' ');
+      return join([
+        `${market} moved ${fmtPct(m.change_24h_pct)} in a day, about ${Math.abs(Number(s.z_score ?? 0)).toFixed(1)} times its usual, ${s.move_against_position ? 'against' : 'with'} your ${side}.`,
+        planLine(ctx, price),
+      ]);
     case 'funding_extreme': {
       const perHour = m.funding_rate_pct_per_hour;
       const pays = s.position_pays_funding;
-      return [
-        `Funding on ${market} is at the ${Math.round(m.funding_percentile ?? 0)}th percentile of its own recent range (${perHour != null ? `${Number(perHour).toFixed(4)}% per hour` : 'rate n/a'}).`,
-        pays === true ? `At this rate your ${side} pays funding.` : pays === false ? `At this rate your ${side} receives funding.` : null,
-        thesisLine(ctx, market, price),
-      ]
-        .filter(Boolean)
-        .join(' ');
+      return join([
+        `The pull to centre on ${market} is unusually strong${perHour != null ? `, ${Number(perHour).toFixed(4)}% per hour` : ''}.`,
+        pays === true ? `Your ${side} pays it.` : pays === false ? `Your ${side} receives it.` : null,
+      ]);
     }
     case 'oi_shift':
-      return [
-        `Open interest in ${market} ${s.direction === 'drop' ? 'fell' : 'rose'} ${fmtAbsPct(m.oi_change_1h_pct)} in the last hour, more than your ${s.threshold_1h_pct}% threshold.`,
-        `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry.`,
-        thesisLine(ctx, market, price),
-      ].join(' ');
-    case 'horizon_reached': {
-      const q = quoteThesis(s.thesis?.reasoning ?? ctx.thesis?.reasoning);
-      return [
-        `The time horizon you set for your ${market} ${side} ended ${s.horizon_ends_at ? `on ${new Date(s.horizon_ends_at).toUTCString().slice(5, 16)}` : 'now'}.`,
+      return join([`Open interest in ${market} ${s.direction === 'drop' ? 'fell' : 'rose'} ${fmtAbsPct(m.oi_change_1h_pct)} in the last hour.`, planLine(ctx, price)]);
+    case 'horizon_reached':
+      return join([
+        `The time you gave your ${mine} is up.`,
         `${market} is at ${fmtPrice(price)}, ${fmtPct(fromEntry)} from your entry${s.thesis?.target ? `; your target was ${fmtPrice(s.thesis.target)}` : ''}.`,
-        q ? `You wrote: ${quoted(q)}` : null,
-      ]
-        .filter(Boolean)
-        .join(' ');
-    }
+      ]);
     case 'overtrading':
-      return [
-        `You have made ${s.trades_in_window} trades in the last ${s.window_hours} hours.`,
-        `Your own average over the previous ${s.baseline_days} days was ${Number(s.baseline_trades_per_day ?? 0).toFixed(1)} a day.`,
-        'This is a note on pace, for your own records.',
-      ].join(' ');
+      return `${s.trades_in_window} trades in the last ${s.window_hours} hours. Your usual is ${Number(s.baseline_trades_per_day ?? 0).toFixed(1)} a day.`;
     case 'liquidated': {
       const p = s.position ?? {};
-      return [
-        `Your ${p.market ?? ''} ${p.side ?? ''} was liquidated at ${fmtPrice(s.liquidation_price)}.`,
-        `It was opened at ${fmtPrice(p.entry_price)} with ${p.leverage ?? '?'}x leverage, and its collateral is gone.`,
-      ].join(' ');
+      return `Your ${p.market ?? ''} ${p.side ?? 'position'} reached its closing line at ${fmtPrice(s.liquidation_price)} and closed on its own. The margin on it is gone.`;
     }
     case 'normal_move':
       return `${market} moved ${fmtPct(m.change_24h_pct)} in 24 hours, inside its typical range.`;
@@ -182,13 +148,13 @@ export function alertTemplate(ctx: AlertContext): string {
 }
 
 export const ALERT_TITLES: Record<string, string> = {
-  invalidation_hit: 'Invalidation condition met',
-  liq_distance: 'Close to liquidation',
-  funding_extreme: 'Funding at an extreme',
-  oi_shift: 'Sharp open interest change',
-  horizon_reached: 'Your time horizon has ended',
-  abnormal_move: 'Unusually large move',
+  invalidation_hit: 'A line in your plan was reached',
+  liq_distance: 'Near the closing line',
+  funding_extreme: 'Strong pull to centre',
+  oi_shift: 'Open interest moved fast',
+  horizon_reached: 'Your set time is up',
+  abnormal_move: 'A bigger move than usual',
   overtrading: 'Trading pace',
-  liquidated: 'Position liquidated',
+  liquidated: 'Closed on its own',
   close_checkin: 'Before you close',
 };

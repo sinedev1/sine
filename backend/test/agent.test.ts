@@ -42,8 +42,9 @@ describe('alerts, feed and dismiss (templates, LLM off)', () => {
     const m = feed.body.messages.find((x: any) => x.kind === 'abnormal_move');
     expect(m).toBeTruthy();
     expect(m).toMatchObject({ type: 'alert', generator: 'template', severity: 'medium', notified: true, position_id: pid });
-    expect(m.body).toMatch(/SOL moved -10\.0% in 24 hours/);
-    expect(m.body).toContain('Your thesis: "SOL holds the range');
+    expect(m.body).toMatch(/SOL moved -10\.0% in a day/);
+    expect(m.body).toContain('Your line at 80.00 is');
+    expect(m.body.length).toBeLessThanOrEqual(280);
     expect(m.body).not.toMatch(/\$/);
     expect(checkAdvice(m.body, [THESIS.reasoning]).ok).toBe(true);
     const sentences = m.body.replace(/"[^"]*"/g, 'Q').split(/(?<=[.!?])\s+/).length;
@@ -84,7 +85,7 @@ describe('alerts, feed and dismiss (templates, LLM off)', () => {
     expect(liq).toMatchObject({ severity: 'high', notified: true, notify_reason: 'high_severity' });
     const inv = msgs.find((x: any) => x.kind === 'invalidation_hit');
     expect(inv).toMatchObject({ severity: 'high', notified: true });
-    expect(inv.body).toMatch(/invalidation condition you set/);
+    expect(inv.body).toMatch(/A line you set for your SOL long was reached/);
   });
 });
 

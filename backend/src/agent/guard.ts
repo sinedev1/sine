@@ -47,13 +47,13 @@ export function checkAdvice(text: string, userWords: string[] = []): GuardResult
   return { ok: violations.length === 0, violations };
 }
 
-/** Light structural checks for alert text: 1 to 5 sentences, not empty, not too long. */
 /** Alerts carry no profit or loss figures (the user may hide numbers): no dollar amounts, no percent of collateral. */
 export function mentionsPnl(text: string): boolean {
   return /\$\s?\d|\d\s?%\s+of (your |the )?collateral|\b(profit|loss|p&l|pnl)\b[^.]{0,25}\d/i.test(text);
 }
 
+/** Alerts are read on a phone card: one to three sentences, 280 characters at most. Longer text falls back to the template. */
 export function checkAlertShape(text: string): boolean {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
-  return text.length > 20 && text.length <= 900 && sentences.length >= 1 && sentences.length <= 5;
+  return text.length > 20 && text.length <= 280 && sentences.length >= 1 && sentences.length <= 3;
 }
