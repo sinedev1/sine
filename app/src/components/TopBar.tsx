@@ -26,6 +26,7 @@ export function TopBar({ onNav }: { onNav?: (to: NavTarget) => void }) {
   const hidden = useHidden();
   const signedIn = status === "signedIn";
   const equity = portfolio.data?.account.equity_usd ?? null;
+  const balanceHidden = hidden.balances || (!!portfolio.data?.hidden && equity === null);
   const live = simulated === false;
 
   const inTrade = (to: NavTarget): Item["action"] => () => (onNav ? onNav(to) : router.navigate("/"));
@@ -66,14 +67,14 @@ export function TopBar({ onNav }: { onNav?: (to: NavTarget) => void }) {
         </Pressable>
         <View style={{ flex: 1 }} />
         {live ? <LiveBadge /> : <Badge label={s("nav.mockBadge")} />}
-        {signedIn && equity !== null && (
+        {signedIn && (equity !== null || balanceHidden) && (
           <View
             accessible
-            accessibilityLabel={`${live ? s("acct.liveBalance") : s("extra.balance")}: ${hidden.balances ? s("hide.hiddenLabel") : money(equity)}`}
+            accessibilityLabel={`${live ? s("acct.liveBalance") : s("extra.balance")}: ${balanceHidden || equity === null ? s("hide.hiddenLabel") : money(equity)}`}
             style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}
           >
             <Icon name="wallet" size={20} />
-            {hidden.balances ? (
+            {balanceHidden || equity === null ? (
               <View style={{ flexDirection: "row", gap: 3 }}>
                 {[0, 1, 2].map((i) => (
                   <View key={i} style={{ width: 6, height: 6, borderRadius: 6, backgroundColor: C.stone }} />

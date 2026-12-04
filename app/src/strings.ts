@@ -344,11 +344,9 @@ export const strings = {
   "feed.showDismissed": "Show dismissed notes",
   "feed.hideDismissed": "Hide dismissed notes",
   "feed.open": "Show the wave",
-  "feed.stubNote": "Built from the agent's triggers until the feed is connected. Dismissals are kept on this phone.",
   "feed.sev.high": "Important",
   "feed.sev.medium": "Worth a look",
   "feed.sev.low": "For the record",
-  "stub.badge": "Preview",
 
   // portfolio
   "pf.line": "The whole account first, then each position over the time you gave it.",
@@ -365,7 +363,7 @@ export const strings = {
   "pf.horizonPassed": "The time in your plan has passed.",
   "pf.dayVsTypical": "{market} moved {move} in 24 hours. A usual day is {typical}.",
   "pf.liqDistance": "{pct} from the closing line.",
-  "pf.stubNote": "Assembled from your positions and plans until the reframed view is connected.",
+  "pf.nearLine": "{market}: {pct} from the closing line.",
 
   // recap
   "recap.lineDaily": "Your day in one place.",
@@ -378,7 +376,15 @@ export const strings = {
   "recap.plans": "Your plans",
   "recap.plansLine": "Each open position against what you said at entry.",
   "recap.toFeed": "Read the agent's notes",
-  "recap.stubNote": "Built from your positions and plans until recaps are connected.",
+  "recap.none": "No recap yet. One is made on the cadence you chose, or make one now.",
+  "recap.range": "{from} to {to}",
+  "recap.makeNow": "Make one now",
+  "recap.making": "Making the recap",
+  "recap.intact": "Nothing in your plan has happened yet.",
+  "recap.invalidated": "A condition you set has happened.",
+  "recap.horizon": "The time you gave it has passed.",
+  "recap.noConditions": "A plan, but no conditions to watch.",
+  "recap.noPlan": "No plan recorded.",
 
   // settings
   "settings.line": "How sine watches for you. Changes save as you make them.",

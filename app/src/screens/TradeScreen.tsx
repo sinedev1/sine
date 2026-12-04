@@ -18,8 +18,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { useHistory, useMarket, useMarkets, useSparklines } from "../api/hooks";
-import { closeCheckin, type CloseCheckin } from "../api/stubs";
-import type { BuildResponse, CloseBuildResponse, OrderRequest, Position } from "../api/types";
+import type { BuildResponse, CloseBuildResponse, CloseCheckin, OrderRequest, Position } from "../api/types";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
 import { money, parseAmount, pctFromPct, priceText, sizeText } from "../lib/format";
@@ -101,6 +100,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
   const d = detail.data && detail.data.symbol === symbol ? detail.data : null;
   const price = d?.price.usd ?? summary?.price_usd ?? null;
   const free = account.portfolio.data?.account.cash_balance_usd ?? null;
+  const balanceHidden = hidden.balances || (!!account.portfolio.data?.hidden && free === null);
 
   /* ---------------------------------------------------------------- positions */
 
@@ -147,6 +147,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
       entry: p.entry_price,
       liquidation: p.liquidation_price,
       pnl: p.unrealized_pnl_usd,
+      hidden: !!p.hidden,
       liqDistancePct: p.liquidation_distance_pct,
       hasPlan: p.has_thesis,
     }));
@@ -159,6 +160,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
       entry: p.entry_price,
       exit: p.close_price,
       pnl: p.realized_pnl_usd,
+      hidden: !!p.hidden,
       reason: p.close_reason === "liquidation" || p.status === "liquidated" ? "liquidated" : "closed",
     }));
   }
@@ -173,7 +175,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
           liquidation: newestHere.liquidation_price,
           openedAt: newestHere.opened_at ? Date.parse(newestHere.opened_at) : now,
           pnl: newestHere.unrealized_pnl_usd,
-          pnlHidden: hidden.pnl,
+          pnlHidden: hidden.pnl || !!newestHere.hidden,
         }
       : null;
 
@@ -290,8 +292,9 @@ export function TradeScreen({ symbol }: { symbol: string }) {
       .then((b) => mine === flowSeq.current && setCloseFlow((f) => (f ? { ...f, build: b } : f)))
       .catch((e) => mine === flowSeq.current && setCloseFlow((f) => (f ? { ...f, error: tradeMessage(e) } : f)));
     if (session.settings?.agent_enabled !== false && session.settings?.checkins_enabled !== false) {
-      closeCheckin(position)
-        .then((c) => mine === flowSeq.current && c && setCloseFlow((f) => (f && !f.stage ? { ...f, checkin: c } : f)))
+      api
+        .closeCheckin(id, session.revealed)
+        .then((c) => mine === flowSeq.current && c.show && setCloseFlow((f) => (f && !f.stage ? { ...f, checkin: c } : f)))
         .catch(() => {});
     }
   };
@@ -388,7 +391,7 @@ export function TradeScreen({ symbol }: { symbol: string }) {
                     symbol={symbol}
                     price={price}
                     balance={signedIn ? free : null}
-                    balanceHidden={hidden.balances}
+                    balanceHidden={balanceHidden}
                     serverQuote={q.quote}
                     quoteLoading={q.loading}
                     serverError={quoteRefused}
@@ -568,7 +571,7 @@ function CloseDialog({
   const can = b ? canExecute(b.transaction, wallet) : { ok: true as const };
   const pnl = b?.estimate.est_realized_pnl_usd ?? p.unrealized_pnl_usd;
   const body =
-    hidePnl || pnl === null
+    hidePnl || p.hidden || pnl === null
       ? s("confirm.closeBodyHidden")
       : s("confirm.closeBody", { pnl: pnl >= 0 ? s("pos.pnlUp", { amount: money(pnl) }) : s("pos.pnlDown", { amount: money(-pnl) }) });
   return (

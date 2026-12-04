@@ -267,14 +267,14 @@ export function OrderTicket(p: OrderTicketProps) {
           label={s("ticket.margin")}
           tip={{ label: s("ticket.margin"), text: s("tip.margin") }}
           right={
-            p.balance === null ? undefined : p.balanceHidden ? (
+            p.balanceHidden ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <T step="small" tone={C.inkSoft}>
                   {s("ticket.available")}
                 </T>
                 <HiddenValue step="small" compact />
               </View>
-            ) : (
+            ) : p.balance === null ? undefined : (
               <T step="small" tone={C.inkSoft} figures>
                 {s("ticket.available")} {money(p.balance)}
               </T>

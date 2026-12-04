@@ -32,10 +32,12 @@ export function useAccount(): Ctx {
 const newest = (a: Position, b: Position) => (b.closed_at ?? b.opened_at ?? "").localeCompare(a.closed_at ?? a.opened_at ?? "");
 
 export function AccountProvider({ children }: { children: ReactNode }) {
-  const { userId, status } = useSession();
+  const { userId, status, revealed, hide } = useSession();
   const key = status === "signedIn" ? userId : null;
-  const portfolio = usePortfolio(key);
-  const closed = useClosedPositions(key);
+  // one-tap reveal: ask the server for the hidden figures (hide_pnl stays as set)
+  const reveal = revealed && hide !== "show";
+  const portfolio = usePortfolio(key, reveal);
+  const closed = useClosedPositions(key, reveal);
   const refreshP = portfolio.refresh;
   const refreshC = closed.refresh;
   const refresh = useCallback(() => {

@@ -21,9 +21,12 @@ export type OpenRow = {
   symbol: string;
   side: Side;
   amplitude: number;
-  margin: number;
+  /** null when hidden (hide numbers: all) */
+  margin: number | null;
   entry: number;
   liquidation: number | null;
+  /** the server hid this row's money figures */
+  hidden?: boolean;
   /** null when the venue has no mark price yet */
   pnl: number | null;
   /** distance to the closing line, percent */
@@ -40,6 +43,7 @@ export type ClosedRow = {
   entry: number;
   exit: number | null;
   pnl: number | null;
+  hidden?: boolean;
   reason: "closed" | "liquidated";
 };
 
@@ -199,11 +203,11 @@ export function Positions(p: {
                     <T step="label" tone={C.inkSoft}>
                       {s("pos.pnl")}
                     </T>
-                    <Pnl value={x.pnl} big hidden={p.hidePnl} />
+                    <Pnl value={x.pnl} big hidden={p.hidePnl || x.hidden} />
                   </View>
                 </View>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>
-                  <Fact label={s("ticket.margin")} value={money(x.margin)} />
+                  <Fact label={s("ticket.margin")} value={x.margin !== null ? money(x.margin) : s("hide.hiddenLabel")} />
                   <Fact label={s("ticket.entry")} value={priceText(x.symbol, x.entry)} />
                   <Fact label={s("ticket.liquidation")} value={x.liquidation !== null ? priceText(x.symbol, x.liquidation) : s("pos.notReported")} />
                   {x.liqDistancePct != null && <Fact label={s("pos.room")} value={s("pos.roomValue", { pct: pctFromPct(x.liqDistancePct, 1) })} />}
@@ -238,7 +242,7 @@ export function Positions(p: {
                   <T step="label" tone={C.inkSoft}>
                     {x.reason === "liquidated" ? s("extra.closedOnItsOwn") : s("extra.closedByYou")}
                   </T>
-                  <Pnl value={x.pnl} hidden={p.hidePnl} />
+                  <Pnl value={x.pnl} hidden={p.hidePnl || x.hidden} />
                 </View>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: -space[3] }}>

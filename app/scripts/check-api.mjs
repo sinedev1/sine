@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
-const specPath = process.argv[2] ?? path.join(here, "../../backend/openapi.json");
+const specPath = process.argv[2] || path.join(here, "../../backend/openapi.json");
 const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
 const client = fs.readFileSync(path.join(here, "../src/api/client.ts"), "utf8");
 

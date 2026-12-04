@@ -11,7 +11,7 @@
  * POST /auth/verify and kept in secure storage there, not here.
  */
 import type { paths } from "./schema";
-import type { ApiError, OrderRequest, SettingsUpdate, ThesisInput } from "./types";
+import type { ApiError, DemoScenarioRequest, OrderRequest, SettingsUpdate, ThesisInput } from "./types";
 
 /** The 200 body of an endpoint, straight from the generated contract. */
 type Ok<P extends keyof paths, M extends "get" | "post" | "put"> = paths[P][M] extends {
@@ -130,10 +130,13 @@ export const api = {
   confirm: (reference: string, signature?: string) =>
     post<Ok<"/tx/confirm", "post">>("/tx/confirm", signature ? { reference, signature } : { reference }),
 
-  // portfolio
-  positions: (status: "open" | "closed" | "all" = "open") => get<Ok<"/positions", "get">>(`/positions?status=${status}`),
-  position: (id: string) => get<Ok<"/positions/{id}", "get">>(`/positions/${seg(id)}`),
-  portfolio: () => get<Ok<"/portfolio", "get">>("/portfolio"),
+  // portfolio. With hide numbers on, money fields come back null with hidden: true;
+  // reveal asks for them for this one call (the setting stays as it is).
+  positions: (status: "open" | "closed" | "all" = "open", reveal = false) =>
+    get<Ok<"/positions", "get">>(`/positions?status=${status}${reveal ? "&reveal=1" : ""}`),
+  position: (id: string, reveal = false) => get<Ok<"/positions/{id}", "get">>(`/positions/${seg(id)}${reveal ? "?reveal=1" : ""}`),
+  /** includes the reframed view (portfolio, positions over their horizon, risk that is never hidden) */
+  portfolio: (reveal = false) => get<Ok<"/portfolio", "get">>(`/portfolio${reveal ? "?reveal=1" : ""}`),
 
   // thesis
   thesis: (positionId: string) => get<Ok<"/positions/{id}/thesis", "get">>(`/positions/${seg(positionId)}/thesis`),
@@ -141,6 +144,25 @@ export const api = {
     put<Ok<"/positions/{id}/thesis", "put">>(`/positions/${seg(positionId)}/thesis`, t),
   draftThesis: (positionId: string, text: string) =>
     post<Ok<"/positions/{id}/thesis/draft", "post">>(`/positions/${seg(positionId)}/thesis/draft`, { text }),
+
+  // agent
+  agentFeed: (o: { limit?: number; includeDismissed?: boolean; positionId?: string } = {}) =>
+    get<Ok<"/agent/feed", "get">>(
+      `/agent/feed?limit=${o.limit ?? 50}&include_dismissed=${o.includeDismissed ? "true" : "false"}${o.positionId ? `&position_id=${seg(o.positionId)}` : ""}`,
+    ),
+  dismissMessage: (id: string) => post<Ok<"/agent/messages/{id}/dismiss", "post">>(`/agent/messages/${seg(id)}/dismiss`),
+  /** Requested in parallel with the close build; never awaited by the close. */
+  closeCheckin: (positionId: string, reveal = false) =>
+    get<Ok<"/positions/{id}/close/checkin", "get">>(`/positions/${seg(positionId)}/close/checkin${reveal ? "?reveal=1" : ""}`),
+
+  // recaps
+  digests: (limit = 20, reveal = false) => get<Ok<"/digests", "get">>(`/digests?limit=${limit}${reveal ? "&reveal=1" : ""}`),
+  latestDigest: (reveal = false) => get<Ok<"/digests/latest", "get">>(`/digests/latest${reveal ? "?reveal=1" : ""}`),
+  /** Make a recap for the current period now (the user asked for it). */
+  createDigest: () => post<Ok<"/digests", "post">>("/digests"),
+
+  // dev only: replay a recorded market scenario against the paper adapter
+  demoScenario: (r: DemoScenarioRequest) => post<Ok<"/demo/scenario", "post">>("/demo/scenario", r),
 
   // settings and triggers
   settings: () => get<Ok<"/settings", "get">>("/settings"),

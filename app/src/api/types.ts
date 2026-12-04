@@ -56,6 +56,16 @@ export type TriggerKind = keyof TriggerSettings;
 export type HidePnl = Settings["hide_pnl"];
 export type Trigger = S["Trigger"];
 
+// agent, check-in, reframed portfolio, recaps
+export type AgentFeed = S["AgentFeed"];
+export type AgentMessage = S["AgentMessage"];
+export type CloseCheckin = S["CloseCheckin"];
+export type ReframedPortfolio = S["ReframedPortfolio"];
+export type ReframedPosition = S["ReframedPosition"];
+export type Digest = S["Digest"];
+export type DemoScenarioRequest = S["DemoScenarioRequest"];
+export type PriceHistory = S["PriceHistory"];
+
 // venue (Phoenix)
 export type VenueAccount = S["VenueAccount"];
 export type VenueTx = S["VenueTx"];

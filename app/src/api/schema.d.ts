@@ -766,11 +766,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Positions with liquidation price and margin health */
+        /**
+         * Positions with liquidation price and margin health
+         * @description Money fields follow the hide_pnl setting (null with hidden: true); ?reveal=true shows them for this call. Liquidation price, distance and margin health are always shown.
+         */
         get: {
             parameters: {
                 query?: {
                     status?: "open" | "closed" | "all";
+                    /** @description Show hidden numbers for this one call (hide_pnl stays as set) */
+                    reveal?: "0" | "1" | "true" | "false";
                 };
                 header?: never;
                 path?: never;
@@ -819,7 +824,10 @@ export interface paths {
         /** One position */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Show hidden numbers for this one call (hide_pnl stays as set) */
+                    reveal?: "0" | "1" | "true" | "false";
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -872,10 +880,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Account balance, equity, P&L and open positions (plain view; the reframed view is milestone 3) */
+        /**
+         * Reframed portfolio: P&L over each thesis horizon, portfolio-level result, moves against typical volatility, liquidation distance
+         * @description Account and positions as before, plus `reframed`. Money fields follow hide_pnl (show | positions | all): hidden ones are null and `hidden` is true; ?reveal=true shows them for this one call. Long-horizon positions are grouped in reframed.long_term and their per-position P&L stays hidden. Risk is never hidden: liquidation price and distance, margin health and high-severity alerts always come back.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Show hidden numbers for this one call (hide_pnl stays as set) */
+                    reveal?: "0" | "1" | "true" | "false";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -1506,6 +1520,382 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent messages (alerts and check-ins), newest first, with the evidence each relied on */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    include_dismissed?: "true" | "false";
+                    position_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Feed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentFeed"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/messages/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a message (one tap). Optional body {action: dismissed | read | acted} records the response instead.
+         * @description No body needed. To record a different response, send {"action": "read"} or {"action": "acted"}.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Updated message */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMessage"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Message not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/close/checkin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Close check-in card: thesis in your words, invalidation status, how common this move is, what changed since entry
+         * @description Separate from close/build: call both in parallel and never wait on this one. Shown (show: true) when the position is at a loss and no invalidation condition is hit. Answers in under about 2 seconds: if the model is slower, the template card comes back and the model text replaces it for later reads. Dismissible; the close proceeds regardless. Works for paper and Phoenix positions (Phoenix positions have no thesis in this build).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Check-in */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CloseCheckin"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recap digests, newest first */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Digests */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            digests: components["schemas"]["Digest"][];
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Generate a recap now (on demand), covering the time since the last one */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description New digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Digest"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Recap needs the paper adapter in this build */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/digests/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest recap digest (null when none yet) */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Latest digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            digest: components["schemas"]["Digest"] & unknown;
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/demo/scenario": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dev only, paper adapter only: replay a market scenario so a dip, an alert and a check-in can be shown on demand
+         * @description dip replays the largest 24-hour SOL drop in the recorded 90 days (CoinGecko fixture), scaled to the current price. invalidation moves price just through your nearest price-level invalidation; near_liquidation to about 6% from liquidation; recover and reset remove the overlay. Applies a price overlay in this process only, runs the trigger engine for you and waits for the alerts. Not available in production.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DemoScenarioRequest"];
+                };
+            };
+            responses: {
+                /** @description Scenario applied */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DemoScenarioResult"];
+                    };
+                };
+                /** @description Scenario needs an open position or condition */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Paper adapter only */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1538,6 +1928,19 @@ export interface components {
             attribution: {
                 text: string;
                 url: string;
+            };
+            /** @description Claude API use by this process. off: every agent message comes from templates. */
+            llm: {
+                /** @enum {string} */
+                mode: "off" | "live" | "fixture";
+                models: {
+                    fast: string;
+                    strong: string;
+                };
+                requests: number;
+                input_tokens: number;
+                output_tokens: number;
+                cost_usd: number;
             };
         };
         MarketList: {
@@ -1908,7 +2311,8 @@ export interface components {
             entry_price: number;
             mark_price: number | null;
             leverage: number;
-            collateral_usd: number;
+            /** @description null when numbers are hidden (hide_pnl = all) */
+            collateral_usd: number | null;
             notional_usd: number | null;
             unrealized_pnl_usd: number | null;
             /** @description Unrealized P&L as percent of collateral */
@@ -1932,6 +2336,8 @@ export interface components {
             close_price: number | null;
             /** @enum {string|null} */
             close_reason: "user" | "liquidation" | null;
+            /** @description true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call. */
+            hidden: boolean;
         };
         CloseRequest: {
             /**
@@ -1982,11 +2388,11 @@ export interface components {
             as_of: string;
             account: {
                 starting_balance_usd: number | null;
-                /** @description Free collateral not locked in positions */
-                cash_balance_usd: number;
-                /** @description Cash plus position collateral, unrealized P&L and funding */
-                equity_usd: number;
-                margin_used_usd: number;
+                /** @description Free collateral not locked in positions. null when hidden (hide_pnl = all) */
+                cash_balance_usd: number | null;
+                /** @description Cash plus position collateral, unrealized P&L and funding. null when hidden */
+                equity_usd: number | null;
+                margin_used_usd: number | null;
                 unrealized_pnl_usd: number | null;
                 realized_pnl_usd: number | null;
                 fees_paid_usd: number | null;
@@ -1999,6 +2405,94 @@ export interface components {
             };
             open_positions: number;
             positions: components["schemas"]["Position"][];
+            /**
+             * @description The setting in force
+             * @enum {string}
+             */
+            hide_pnl: "show" | "positions" | "all";
+            /** @description true when any money field in this response is hidden */
+            hidden: boolean;
+            /** @description true when ?reveal=true was passed */
+            revealed: boolean;
+            reframed: components["schemas"]["ReframedPortfolio"];
+        };
+        ReframedPortfolio: {
+            portfolio: {
+                equity_usd: number | null;
+                total_pnl_usd: number | null;
+                total_pnl_pct: number | null;
+                open_pnl_usd: number | null;
+                open_pnl_pct_of_margin: number | null;
+                hidden: boolean;
+                sentence: string;
+            };
+            positions: components["schemas"]["ReframedPosition"][];
+            long_term: {
+                count: number;
+                open_pnl_usd: number | null;
+                open_pnl_pct_of_margin: number | null;
+                hidden: boolean;
+                note: string;
+            };
+            /** @description Shown whatever hide_pnl says */
+            risk: {
+                /** @enum {boolean} */
+                never_hidden: true;
+                positions_near_liquidation: {
+                    position_id: string;
+                    market: string;
+                    distance_pct: number | null;
+                    /** @enum {string} */
+                    level: "warn" | "critical";
+                }[];
+                high_severity_alerts: {
+                    message_id: string;
+                    kind: string;
+                    position_id: string | null;
+                    created_at: string;
+                    body: string;
+                }[];
+            };
+        };
+        ReframedPosition: {
+            position_id: string;
+            market: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            /** @enum {string} */
+            group: "active" | "long_term";
+            hidden: boolean;
+            /** @description From the thesis; null when no horizon was recorded */
+            horizon: {
+                /** @enum {string|null} */
+                class: "short" | "medium" | "long" | null;
+                ends_at: string | null;
+                elapsed_days: number | null;
+                total_days: number | null;
+                elapsed_pct: number | null;
+                reached: boolean;
+            } | null;
+            pnl_over_horizon: {
+                usd: number | null;
+                pct_of_collateral: number | null;
+                sentence: string | null;
+            };
+            move: {
+                since_entry_pct: number | null;
+                daily_stdev_pct: number | null;
+                /** @description Move since entry in typical moves for the holding period (stdev x sqrt(days)) */
+                in_daily_stdevs: number | null;
+                within_typical_range: boolean | null;
+                sentence: string | null;
+            };
+            liquidation: {
+                price: number | null;
+                distance_pct: number | null;
+                distance_in_daily_stdevs: number | null;
+                /** @enum {string} */
+                level: "ok" | "warn" | "critical" | "unknown";
+                sentence: string;
+            };
         };
         Thesis: {
             id: string;
@@ -2333,6 +2827,107 @@ export interface components {
             error?: unknown;
             fee_payer_is_wallet: boolean | null;
             explorer_url: string;
+        };
+        AgentFeed: {
+            agent_enabled: boolean;
+            messages: components["schemas"]["AgentMessage"][];
+        };
+        AgentMessage: {
+            id: string;
+            /** @description Trigger kind (abnormal_move, liq_distance, invalidation_hit, ...) or close_checkin */
+            kind: string;
+            /** @enum {string} */
+            type: "alert" | "checkin";
+            title: string;
+            severity: string | null;
+            position_id: string | null;
+            trigger_id: string | null;
+            /** @description Two to four sentences. Information, not advice. */
+            body: string;
+            /**
+             * @description llm: written by Claude; template: built from stored data (no key, offline, slow or rejected)
+             * @enum {string}
+             */
+            generator: "llm" | "template";
+            model: string | null;
+            /** @description Whether the trigger behind it notified (push). The feed shows every message. */
+            notified: boolean;
+            notify_reason: string | null;
+            created_at: string;
+            delivered_at: string | null;
+            dismissed_at: string | null;
+            user_action: string | null;
+            card: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The data the message relied on: trigger snapshot, every tool call and result, model and tokens */
+            evidence: {
+                [key: string]: unknown;
+            };
+        };
+        CloseCheckin: {
+            position_id: string;
+            adapter: string;
+            /** @description true when the position is in drawdown and no invalidation condition is hit */
+            show: boolean;
+            /** @enum {string} */
+            reason: "in_drawdown_no_invalidation" | "not_in_drawdown" | "invalidation_hit" | "checkins_off" | "position_not_open";
+            /** @enum {boolean} */
+            dismissible: true;
+            /** @enum {boolean} */
+            close_proceeds_regardless: true;
+            message: components["schemas"]["AgentMessage"] & unknown;
+            /** @description thesis (in_your_words, horizon), invalidation (status hit | not_hit | none_set | no_thesis, conditions with distance), move (since entry, in typical daily moves, how often), changes_since_entry (sentences), liquidation, pnl (hidden per hide_pnl) */
+            card: {
+                [key: string]: unknown;
+            } | null;
+            generated_in_ms: number;
+        };
+        Digest: {
+            id: string;
+            cadence: string;
+            period_start: string;
+            period_end: string;
+            body: string;
+            /** @enum {string} */
+            generator: "llm" | "template";
+            model: string | null;
+            /** @description Money figures are null because hide_pnl = all (pass ?reveal=true to show) */
+            hidden: boolean;
+            /** @description period, portfolio (single result for the period), activity, positions with thesis status, attention */
+            data: {
+                [key: string]: unknown;
+            };
+            created_at: string;
+        };
+        DemoScenarioResult: {
+            scenario: string;
+            market: string;
+            base_price: number;
+            price: number;
+            change_24h_pct: number | null;
+            replay: {
+                [key: string]: unknown;
+            } | null;
+            fired: {
+                id: string;
+                kind: string;
+                severity: string;
+                notify: boolean;
+                notify_reason: string;
+            }[];
+            messages: components["schemas"]["AgentMessage"][];
+        };
+        DemoScenarioRequest: {
+            /** @enum {string} */
+            scenario: "dip" | "invalidation" | "near_liquidation" | "recover" | "reset";
+            /** @default SOL */
+            market: string;
+            /**
+             * Format: uuid
+             * @description For invalidation and near_liquidation: which position (default: your open position in market)
+             */
+            position_id?: string;
         };
     };
     responses: never;

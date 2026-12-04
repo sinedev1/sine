@@ -37,8 +37,8 @@
     "doctor": "expo-doctor",
     "gen:brand": "node scripts/gen-brand.mjs",
     "shots": "node scripts/shots.mjs",
-    "gen:api": "npx openapi-typescript@7 ../backend/openapi.json -o src/api/schema.d.ts",
-    "check:api": "node scripts/check-api.mjs",
+    "gen:api": "npx openapi-typescript@7 ${OPENAPI:-../backend/openapi.json} -o src/api/schema.d.ts",
+    "check:api": "node scripts/check-api.mjs ${OPENAPI:-}",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/*.test.mjs\""
   },
   "private": true

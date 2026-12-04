@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../api/client";
 import type { InvalidationInput, InvalidationType, Position, Thesis } from "../api/types";
-import { invalidationLabel } from "../api/stubs";
+import { invalidationLabel } from "../api/cards";
 import { Icon } from "../brand/Icon";
 import { parseAmount, priceText } from "../lib/format";
 import { waveName } from "../lib/markets";
