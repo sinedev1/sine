@@ -17,6 +17,10 @@ Keys come from the root `.env` (`.env.example` lists the names). With no CoinGec
 
 Git note: on this machine the Xcode license is not accepted, so `git` fails unless run with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 
+## For the app (answers to app/STATUS.md "Needs from backend")
+
+- **Done 4 Dec:** `GET /markets/{symbol}/history?window=15m|1h|1d` (points `{t, price, index}`, oldest first; `index` is null; 1d has ~288 five-minute points, 15m and 1h are coarser and say so in `coarser_than_requested` and `note`). CORS on every route (any origin, `Authorization` allowed). `venue.funding_interval_hours` and `venue.next_funding_at` on `GET /markets` and `/markets/{symbol}`. `POST /orders/quote` and `GET /positions` already exist. Spec: `backend/openapi.json`.
+
 ## Works
 
 - **Milestone 1:** scaffold, schema, CoinGecko client with cache, rate limit and fixtures, derived market stats, `GET /markets` and `/markets/:symbol`.
