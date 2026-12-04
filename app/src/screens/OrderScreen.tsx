@@ -138,7 +138,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
 
   const short = winH < 780;
   const digits = margin === "" ? "0" : margin;
-  const bigSize = digits.length <= 5 ? (short ? 64 : 76) : digits.length <= 7 ? 60 : 48;
+  const bigSize = digits.length <= 5 ? (short ? 56 : 66) : digits.length <= 7 ? 54 : 44;
   const busy = !!openFlow && !openFlow.build && !openFlow.error;
 
   let summary: ReactNode;
@@ -213,7 +213,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             <SideSwitch side={side} onChange={setSide} />
           </View>
 
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space[4], gap: space[2] }}>
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space[4], gap: space[1] }}>
             <T step="small" weight="medium" tone={C.inkSoft}>
               {s("order.marginLabel")}
             </T>
@@ -221,9 +221,9 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
               testID="order-amount"
               accessibilityLabel={`${s("ticket.margin")}: ${hasNumbers ? money(amount) : "none"}`}
               numberOfLines={1}
-              style={[text("displayXl", { size: bigSize }), num, { color: margin === "" ? C.stone : C.ink, textAlign: "center" }]}
+              style={[text("displayXl", { size: bigSize }), { lineHeight: 76 }, num, { color: margin === "" ? C.stone : C.ink, textAlign: "center" }]}
             >
-              <T style={{ fontSize: bigSize * 0.5, fontFamily: font.medium, color: margin === "" ? C.stone : C.inkSoft }}>$</T>
+              <T style={{ fontSize: bigSize * 0.5, lineHeight: 76, fontFamily: font.medium, color: margin === "" ? C.stone : C.inkSoft }}>$</T>
               {digits}
             </T>
             <View style={{ minHeight: 40, justifyContent: "center", alignItems: "center" }} accessibilityLiveRegion="polite">

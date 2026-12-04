@@ -158,10 +158,10 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           <T
             accessibilityLabel={`${s("market.price")} ${priceText(symbol, scrub ? scrub.c : price)}`}
             numberOfLines={1}
-            style={[text("displayXl", { size: 52 }), { fontVariant: ["tabular-nums"], marginTop: space[1] }]}
+            style={[text("displayXl", { size: 52, line: 1.15 }), { fontVariant: ["tabular-nums"], marginTop: space[1] }]}
           >
             {(scrub ? priceParts(symbol, scrub.c) : parts).whole}
-            <T style={{ fontSize: 24, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
+            <T style={{ fontSize: 24, lineHeight: 60, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
           </T>
           {scrub ? (
             <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ marginTop: space[1] }}>
