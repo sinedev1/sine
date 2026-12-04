@@ -22,9 +22,9 @@ npm run dev          # http://localhost:8787, API docs at /docs
 - **Tests:** `npm test` runs fully offline from fixtures.
 - **Fixtures:** `npm run fixtures:record` re-records them with your key. The key is sent only as a header and is never written to disk.
 
-Other commands: `npm run harness` replays the scripted price paths through the paper adapter and trigger engine and prints which triggers fired; `npm run phoenix:read -- <wallet>` runs the Phoenix read calls once (live, or `OFFLINE=1` from fixtures); `npm run fixtures:record:phoenix -- <wallet>` re-records the Phoenix fixtures.
+Other commands: `npm run harness` replays the scripted price paths through the paper adapter and trigger engine and prints which triggers fired; `npm run phoenix:read -- <wallet>` runs the Phoenix read calls once (live, or `OFFLINE=1` from fixtures); `npm run fixtures:record:phoenix -- <wallet>` re-records the Phoenix fixtures; `npm run phoenix:build-check -- [<registered wallet>]` builds unsigned Phoenix transactions live and simulates them read-only (it never signs or sends).
 
-Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message).
+Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message).
 
 ### API
 
@@ -40,11 +40,13 @@ The OpenAPI spec is at `/openapi.json` (Swagger UI at `/docs`, a copy committed 
 | Thesis | `POST /positions/:id/thesis/draft`, `PUT /positions/:id/thesis`, `GET /positions/:id/thesis` |
 | Settings | `GET /settings`, `PUT /settings` |
 | Agent | `GET /triggers` (raw trigger engine output) |
-| Venue | `GET /venue/account` (your wallet's real Phoenix account, read-only) |
+| Venue | `GET /venue/account` (your wallet's real Phoenix account), `POST /venue/deposit/build`, `POST /venue/register/build`, `GET /venue/tx/:signature` |
 
 Sign-in: `POST /auth/nonce {wallet}` returns a message; the wallet signs those exact bytes (ed25519 `signMessage`, not a transaction); `POST /auth/verify {wallet, nonce, signature}` (base58 or base64) returns a session token valid for 7 days. Every authenticated query runs as a restricted database role with the user's id set, so row-level security applies.
 
 Paper trading: every new wallet gets a $10,000 play balance. `/orders/build` and `/close/build` return a transaction with `simulated: true` and `network: "paper"` whose payload starts `sine-paper-sim:`; it must not be signed or sent. `POST /tx/confirm {reference}` executes it at the current price with no chain call.
+
+Phoenix (`PERP_ADAPTER=phoenix`; needs `HELIUS_RPC_URL`; off when offline): `/orders/build` and `/positions/:id/close/build` (ids like `phoenix:0:SOL`) return an **unsigned Solana mainnet transaction** with `simulated: false`, the wallet as fee payer and only signer, a description with the amounts, and a read-only simulation. Orders go to the wallet's Phoenix cross-margin account; closes are reduce-only. Sizes are rounded down to the market's lot and capped. The wallet signs and sends it, then `POST /tx/confirm {reference, signature}` reads that transaction from chain and records the decision. The transaction must be paid by the signed-in wallet and contain the Phoenix instruction sine built. `status` stays `pending` until it is confirmed. Deposits (`/venue/deposit/build`) work the same way; check them with `GET /venue/tx/:signature`. Registration (`/venue/register/build`) is Phoenix's no-referral onboarding: the wallet signs, then the client posts the signed transaction to the `submit_to` URL. Phoenix adds its onboarder signature there and sends it. The backend never signs or sends any transaction.
 
 ## Architecture
 
@@ -55,7 +57,7 @@ There is one TypeScript service (Hono, zod-openapi) with five modules in `backen
 | `market` | CoinGecko client, caching, rate limiting, derived volatility, move and funding stats | Built |
 | `api` | REST endpoints, wallet sign-in and the OpenAPI spec | Markets, auth, trading, portfolio, thesis, settings, triggers |
 | `jobs` | Scheduler: funding and open-interest snapshots, trigger engine tick | Built |
-| `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix read-only |
+| `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix reads and unsigned transaction building |
 | `agent` | Trigger engine (plain code), settings, thesis capture; LLM messages and memory later | Triggers and thesis built |
 
 ## How CoinGecko API is used
@@ -87,7 +89,11 @@ Phoenix (Ellipsis Labs) is the live Solana perp venue. sine reads its public RES
 | `GET /v1/view/exchange/markets` | 5 min | Max leverage, fees, funding interval and lot sizes per market |
 | `GET /v1/market/{symbol}/stats/latest` | 15 s | Mark price, open interest, current funding (hourly, 8h, annualized) |
 | `GET /v1/funding/{symbol}/rates` | 10 min | 30 days of hourly funding, to rank current funding against the venue's own history |
-| `GET /v1/trader/state/{wallet}` | 5 s | A wallet's positions, collateral, margin, liquidation prices and risk tier |
+| `GET /v1/trader/state/{wallet}` | 5 s | A wallet's positions, collateral, margin, liquidation prices, risk tier and whether it is registered |
+| `GET /v1/exchange/snapshot` | SDK | Read by the Rise SDK (`@ellipsis-labs/rise`, pinned 0.12.1) for market accounts and lot sizes when building instructions |
+| `POST /v1/exchange/build-register-ixs` | none | Registration instructions for a new wallet (a builder; submits nothing) |
+
+Transactions are built with the Rise SDK (market order, reduce-only close, USDC deposit) and `@solana/kit`, with a compute-unit limit and a small priority fee. The Solana RPC (`HELIUS_RPC_URL`) is used only for three things: a recent blockhash, `simulateTransaction` with signature verification off, and reading back signatures the wallet reports. There is no code path that sends a transaction.
 
 CoinGecko's per-ticker funding figure for Phoenix is a placeholder (see `docs/VENUE.md`), so venue funding always comes from Phoenix directly.
 

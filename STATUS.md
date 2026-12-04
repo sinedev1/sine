@@ -1,18 +1,19 @@
 # Status
 
-_Updated 4 Dec 2026 (milestone 2 complete)._
+_Updated 4 Dec 2026 (milestone 2 complete, plus unsigned Phoenix transaction building)._
 
 ## Run it
 
 ```sh
 cd backend && npm install && npm run dev     # http://localhost:8787, docs at /docs
 OFFLINE=1 npm run dev                         # CoinGecko and Phoenix from recorded fixtures, no keys
-npm test                                      # 112 tests, offline, one file at a time
+npm test                                      # 120 tests, offline, one file at a time
 npm run harness                               # scripted price paths -> which triggers fire
 npm run phoenix:read -- <wallet>              # Phoenix read calls once, live
+npm run phoenix:build-check -- [<wallet>]     # build unsigned Phoenix txs live + read-only simulation
 ```
 
-Keys come from the root `.env` (`.env.example` lists the names). With no CoinGecko key the service runs offline automatically. Trades run on the paper adapter unless `PERP_ADAPTER=phoenix`.
+Keys come from the root `.env` (`.env.example` lists the names). With no CoinGecko key the service runs offline automatically. Trades run on the paper adapter unless `PERP_ADAPTER=phoenix`, which builds unsigned Solana mainnet transactions for the wallet to sign and send (needs `HELIUS_RPC_URL`).
 
 Git note: on this machine the Xcode license is not accepted, so `git` fails unless run with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 
@@ -25,16 +26,18 @@ Git note: on this machine the Xcode license is not accepted, so `git` fails unle
 - **Thesis capture:** `PUT` / `GET /positions/:id/thesis` with typed invalidations (`price_level`, `time_elapsed`, `funding_above`, `oi_drop`, `custom_text`). `POST /positions/:id/thesis/draft` returns a rule-based draft with no LLM, behind the `ThesisDrafter` interface; nothing is saved until the PUT. No thesis is fine.
 - **Trigger engine** (`backend/src/agent`): every trigger in the brief plus `liquidated`, in plain code, with per-user thresholds and on/off switches (`GET` / `PUT /settings`), quiet hours (high severity ignores them), notify level, de-duplication, cooldowns and liquidation-distance re-arming. Each firing stores a `triggers` row with a data snapshot and the notify decision. `normal_move` is logged only. `close_in_drawdown` is queued in the background on a close request and never delays the close. Runs every 60 s and on paper events. `GET /triggers` lists them.
 - **Price-path harness** (`backend/src/sim`): 17 synthetic scenarios and a replay of 72 recorded SOL hours, all through the real API, each firing exactly the expected triggers.
-- **Phoenix adapter, read-only** (`backend/src/perps/phoenix`): markets (max leverage, fees, funding, open interest), funding percentile from 30 days of Phoenix's own hourly funding, a wallet's positions and account (liquidation price, health, risk tier). `GET /markets` and `/markets/:symbol` now carry a `venue` block with Phoenix's own funding next to CoinGecko's aggregate. `GET /venue/account` shows the signed-in wallet's real Phoenix account. Fixtures recorded 4 Dec 2026.
+- **Phoenix transaction building, unsigned only** (`backend/src/perps/phoenix/tx.ts`, `trading.ts`): with `PERP_ADAPTER=phoenix`, `/orders/build` and `/positions/:id/close/build` return an unsigned mainnet transaction (market order on the cross-margin account; reduce-only close). The wallet is the fee payer and only signer, sizes are lot-rounded and capped ($50 notional), there is a worst-price limit and a description with the amounts, and a read-only simulation is attached. `POST /tx/confirm {reference, signature}` reads the reported transaction from chain, checks it is the wallet's and carries the built instruction, and writes the decisions row. `POST /venue/deposit/build` (USDC, capped $25), `POST /venue/register/build` (the client submits it to Phoenix, which co-signs) and `GET /venue/tx/:signature` cover a new wallet. The backend never signs or sends.
+- **Phoenix adapter reads** (`backend/src/perps/phoenix`): markets (max leverage, fees, funding, open interest), funding percentile from 30 days of Phoenix's own hourly funding, a wallet's positions and account (liquidation price, health, risk tier). `GET /markets` and `/markets/:symbol` now carry a `venue` block with Phoenix's own funding next to CoinGecko's aggregate. `GET /venue/account` shows the signed-in wallet's real Phoenix account. Fixtures recorded 4 Dec 2026.
 
-Verified on 4 Dec by hand against the running service (paper adapter, live CoinGecko): sign-in with a throwaway keypair, quote, build, confirm, thesis draft and save, positions, portfolio, settings, close build and confirm, triggers, venue account. Phoenix read calls run once live.
+Verified on 4 Dec by hand against the running service (paper adapter, live CoinGecko): sign-in with a throwaway keypair, quote, build, confirm, thesis draft and save, positions, portfolio, settings, close build and confirm, triggers, venue account. Phoenix read calls run once live. Phoenix building verified live by building for a throwaway unfunded keypair (order, reduce-only close, deposit, registration: correct signers, simulation `AccountNotFound` as expected) and by read-only simulation against a public registered wallet (order and reduce-only close simulate OK, about 305k and 273k CU). No transaction was signed or sent.
 
 ## Limits to know
 
 - **Funding:** the paper adapter and triggers use Phoenix's hourly rate and its own 30-day history when reachable, otherwise CoinGecko's aggregate (assumed per 8 hours) and sine's own snapshots (null until 24 samples).
 - **Offline data is frozen** at 4 Dec 2026 00:17 UTC (CoinGecko) and 00:45 UTC (Phoenix). Offline prices do not move, so offline triggers only fire in the harness.
 - **One paper position per market per wallet** (adding on the same side merges; the opposite side must be closed first).
-- **With `PERP_ADAPTER=phoenix`** positions and portfolio read the venue; theses and closes need the paper adapter, and order building returns 501.
+- **With `PERP_ADAPTER=phoenix`** positions and portfolio read the venue, and orders and closes build unsigned mainnet transactions. Theses and the `close_in_drawdown` check-in still need the paper adapter. Offline, or without `HELIUS_RPC_URL`, Phoenix building returns 501.
+- **Not yet run end to end with real funds:** the owner's wallet needs a Phoenix account and a few USDC first (REQUESTS.md).
 - **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later).
 
 ## Stubbed

@@ -104,3 +104,19 @@ One line of reasoning per choice. Newest at the bottom of each section.
 - **`GET /triggers` exposes raw engine output.** It is not in the brief, but it is the only way to see the engine work before milestone 3's agent feed.
 - **Close requests take `{pct}` (default 100); under 100 is a reduce.**
 - **Tests run one file at a time (`fileParallelism: false`)** to keep load low; each file starts its own in-memory Postgres.
+
+## Phoenix transaction building (4 Dec 2026, after milestone 2)
+
+Approved in OVERRIDES.md (3 Dec): a live demo with a few dollars of real USDC on mainnet, with the owner signing and sending every transaction from his own wallet.
+
+- **The backend builds unsigned transactions only.** The wallet is fee payer and the only signer sine asks for. The Rise SDK client is created with no RPC URL, so its own send helpers have nowhere to send to. The Solana RPC is wrapped in a reader with no send method (blockhash, `simulateTransaction` with sigVerify off, reading back signatures).
+- **Orders go to Phoenix's cross-margin account (subaccount 0).** It is the account Phoenix registers by default and needs no extra transfer instruction. `collateral_usd` x `leverage` sets the notional; the quote reports the lot-rounded size, notional and the margin that uses. Isolated subaccounts are possible later through Phoenix's isolated-order builder.
+- **Market orders carry a worst-price limit**: 1% from mark for opens, 2% for closes. Closes are reduce-only, on the opposite side, and use all lots at 100%.
+- **Size caps: $50 notional per order and $25 per deposit** (`PHOENIX_MAX_NOTIONAL_USD`, `PHOENIX_MAX_DEPOSIT_USD`). They keep the demo tiny, as the approval asks. Every build returns a description with the size, notional, margin, fee and worst price, to show before signing.
+- **Builds are preflighted and simulated.** Before building, sine checks that the exchange is active, the wallet is registered, the account can add risk and it has enough free collateral. Every built transaction is then simulated read-only and the result is returned with it, so a failing order shows up before the wallet is asked to sign.
+- **Compute budget: 1.4M CU limit and a 5,000 micro-lamport priority fee** (at most about 0.000007 SOL). A Phoenix order on a busy account used about 317k CU, more than the 200k default.
+- **`/tx/confirm` for Phoenix takes the signature the wallet reports and reads the transaction from chain.** It must be paid by the signed-in wallet and contain the exact Phoenix instruction sine built for that reference, so a different transaction cannot confirm it. It stays `pending` until confirmed. A failed transaction is recorded without a decisions row. A confirmed one writes the decisions row, with no paper position id; the Phoenix position id goes in the context.
+- **Registration uses Phoenix's no-referral builder and sine does not relay it.** Phoenix's onboarder must co-sign, which Phoenix's own `send-register-ixs` endpoint does. Relaying from the backend would mean the backend submits a transaction, so the client posts it instead (`submit_to`). Registering at phoenix.trade works too.
+- **Phoenix building is off when offline or without `HELIUS_RPC_URL`** (501 `not_enabled`). Offline tests use a fake RPC reader. They serve the SDK's one HTTP read (the exchange snapshot, trimmed to SOL, BTC and ETH) from a fixture, through a fetch stub that refuses every other URL.
+- **`close_in_drawdown` runs on paper closes only for now.** The engine's check uses the paper position model. Phoenix closes are never delayed either way.
+- **Pinned `@ellipsis-labs/rise@0.12.1` and `@solana/kit@8.6.0`** (Rise's peer range is `^8.4.0`).
