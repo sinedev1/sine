@@ -1125,6 +1125,155 @@
           "index"
         ]
       },
+      "Candles": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ]
+          },
+          "interval_s": {
+            "type": "number"
+          },
+          "candles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candle"
+            },
+            "description": "Oldest first. Only intervals with at least one trade; never filled or interpolated"
+          },
+          "requested": {
+            "type": "number",
+            "description": "Candles asked for (limit)"
+          },
+          "returned": {
+            "type": "number"
+          },
+          "last_candle_forming": {
+            "type": "boolean",
+            "description": "true when the newest candle's interval has not ended yet, so it will still change"
+          },
+          "missing_intervals": {
+            "type": "number",
+            "description": "Intervals inside the returned span (and up to the current interval) with no trade, so no candle. Usually 0"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Plain explanation when fewer candles came back than asked for, or intervals are missing"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "dex_pool_trades"
+            ],
+            "description": "Prices are trades in one deep DEX pool against USDC, not CoinGecko's cross-exchange aggregate"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/CandlePool"
+          },
+          "price_source": {
+            "type": "string",
+            "description": "CoinGecko endpoint the candles came from"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DataSource"
+          }
+        },
+        "required": [
+          "symbol",
+          "interval",
+          "interval_s",
+          "candles",
+          "requested",
+          "returned",
+          "last_candle_forming",
+          "missing_intervals",
+          "note",
+          "price_basis",
+          "pool",
+          "price_source",
+          "source"
+        ]
+      },
+      "Candle": {
+        "type": "object",
+        "properties": {
+          "t": {
+            "type": "string",
+            "description": "Candle open time (UTC, ISO 8601)",
+            "example": "2026-12-04T12:00:00.000Z"
+          },
+          "t_unix": {
+            "type": "number",
+            "description": "Candle open time, unix seconds"
+          },
+          "o": {
+            "type": "number",
+            "description": "First trade price in the interval, USD"
+          },
+          "h": {
+            "type": "number"
+          },
+          "l": {
+            "type": "number"
+          },
+          "c": {
+            "type": "number",
+            "description": "Last trade price in the interval, USD (latest trade when the candle is forming)"
+          },
+          "v": {
+            "type": "number",
+            "nullable": true,
+            "description": "Traded volume in the pool during the interval, USD"
+          }
+        },
+        "required": [
+          "t",
+          "t_unix",
+          "o",
+          "h",
+          "l",
+          "c",
+          "v"
+        ]
+      },
+      "CandlePool": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string",
+            "example": "solana"
+          },
+          "dex": {
+            "type": "string",
+            "example": "Orca"
+          },
+          "pair": {
+            "type": "string",
+            "example": "SOL/USDC"
+          },
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "network",
+          "dex",
+          "pair",
+          "address"
+        ]
+      },
       "NonceResponse": {
         "type": "object",
         "properties": {
@@ -4055,6 +4204,93 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PriceHistory"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown market",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/{symbol}/candles": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "OHLC candles for the chart, oldest first (CoinGecko onchain pool OHLCV)",
+        "description": "Real candles from trades in one deep DEX pool per market (SOL/USDC and cbBTC/USDC on Orca, Solana; WETH/USDC on Uniswap v3, Ethereum), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "SOL",
+              "description": "One of SOL, BTC, ETH"
+            },
+            "required": true,
+            "description": "One of SOL, BTC, ETH",
+            "name": "symbol",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "1h",
+                "4h",
+                "1d"
+              ],
+              "default": "15m",
+              "example": "5m"
+            },
+            "required": false,
+            "name": "interval",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 60,
+              "example": 60,
+              "description": "Candles to return (default 60, max 200)"
+            },
+            "required": false,
+            "description": "Candles to return (default 60, max 200)",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Candles"
                 }
               }
             }

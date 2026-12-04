@@ -35,7 +35,7 @@ The OpenAPI spec is at `/openapi.json` (Swagger UI at `/docs`, a copy committed 
 | Area | Endpoints |
 | - | - |
 | System | `GET /health` |
-| Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d` |
+| Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d`, `GET /markets/:symbol/candles?interval=1m\|5m\|15m\|1h\|4h\|1d&limit=N` |
 | Auth | `POST /auth/nonce`, `POST /auth/verify`, `GET /auth/me`, `POST /auth/logout` |
 | Trading | `POST /orders/quote`, `POST /orders/build`, `POST /positions/:id/close/build`, `POST /tx/confirm` |
 | Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl` |
@@ -98,6 +98,7 @@ CoinGecko is sine's source of market data (prices, history, cross-venue funding 
 | `GET /derivatives/underlyings` (paid) | 30 s | Open-interest-weighted funding, total open interest, and 1h and 24h open-interest change per asset. These drive the open-interest change flags and the funding history sine records. |
 | `GET /coins/{id}/market_chart?days=365` | 30 s | Daily closes for 7, 30, 90 and 365-day realized volatility, the daily move distribution ("once every N days"), max drawdown and typical recovery time. |
 | `GET /coins/{id}/market_chart?days=90` | 30 s | Hourly prices for the hourly move distribution and finer drawdowns over 7, 30 and 90 days. |
+| `GET /onchain/networks/{network}/pools/{pool}/ohlcv/{minute\|hour\|day}` | 15 s (1m) to 10 min (1d) | Chart candles for all six intervals from one deep USDC pool per market (SOL/USDC and cbBTC/USDC on Orca, WETH/USDC on Uniswap v3; set in `market/assets.ts`). 200 candles per call, shared by every `limit`. |
 | `GET /key` (Pro), `GET /ping` | none | Plan detection at startup (Pro or Demo, rate limit). |
 
 Derived stats are stored in the `market_stats` table and recomputed every 15 minutes. CoinGecko has no funding-rate history endpoint, so in live mode sine records funding and open interest every 5 minutes (`market_snapshots`) and ranks current funding against that history. Until 24 samples exist, the API says so plainly instead of returning a percentile.

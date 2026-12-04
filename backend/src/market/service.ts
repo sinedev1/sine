@@ -5,9 +5,13 @@
 import type { Db } from '../db/index.js';
 import type { VenueMarketData } from '../perps/phoenix/adapter.js';
 import { ASSETS, DAILY_HISTORY_DAYS, HOURLY_HISTORY_DAYS, findAsset, type AssetDef } from './assets.js';
-import type { CoinGeckoClient } from './coingecko/client.js';
+import { ENDPOINT_TTL_MS, type CoinGeckoClient } from './coingecko/client.js';
 import type { DerivativeTicker, DerivativeUnderlying, MarketChartResponse } from './coingecko/types.js';
+import { CANDLE_LIMIT_DEFAULT, CANDLE_LIMIT_MAX } from './dto.js';
 import type {
+  Candle,
+  CandleInterval,
+  Candles,
   Funding,
   FundingPercentile,
   MarketDetail,
@@ -398,6 +402,63 @@ export class MarketService {
     };
   }
 
+  // ------------------------------------------------------------------ candles (chart)
+
+  /**
+   * OHLC candles for the chart from CoinGecko's onchain pool OHLCV (GeckoTerminal data) for the
+   * market's configured DEX pool. Every interval maps straight onto an upstream timeframe, so no
+   * candle is built here; intervals with no trade are absent (never filled) and counted in
+   * missing_intervals. One upstream call per (pool, interval), always for the maximum count, so
+   * every limit shares the cache.
+   */
+  async candles(symbol: string, interval: CandleInterval, limit = CANDLE_LIMIT_DEFAULT): Promise<Candles> {
+    const asset = this.resolve(symbol);
+    const spec = CANDLE_SPEC[interval];
+    const n = Math.max(1, Math.min(CANDLE_LIMIT_MAX, Math.floor(limit)));
+    const pool = asset.chartPool;
+    const res = await this.cg.poolOhlcv(
+      pool.network,
+      pool.address,
+      spec.timeframe,
+      spec.aggregate,
+      CANDLE_LIMIT_MAX,
+      ENDPOINT_TTL_MS.onchainOhlcv[interval],
+    );
+    const nowS = Math.floor(this.now() / 1000);
+    const candles = toCandles(res?.data?.attributes?.ohlcv_list ?? [], spec.seconds).slice(-n);
+    const last = candles[candles.length - 1];
+    const live = this.cg.status().mode === 'live';
+    // Offline fixtures are a frozen moment: nothing is forming and "now" is the end of the recording.
+    const refS = live ? nowS : (last?.t_unix ?? nowS) + spec.seconds - 1;
+    const forming = !!last && live && last.t_unix + spec.seconds > nowS;
+    const currentSlot = Math.floor(refS / spec.seconds) * spec.seconds;
+    const missing = candles.length ? countMissing(candles, spec.seconds, currentSlot) : 0;
+    const notes: string[] = [];
+    if (candles.length < n) {
+      notes.push(
+        `The ${pool.pair} pool has ${candles.length} ${interval} candles of history${candles.length ? ` (since ${candles[0]!.t.slice(0, 10)})` : ''}, fewer than the ${n} asked for.`,
+      );
+    }
+    if (missing > 0) {
+      notes.push(`${missing} ${interval} interval${missing === 1 ? '' : 's'} in this span had no trade in the pool, so ${missing === 1 ? 'it has' : 'they have'} no candle. Nothing is filled in.`);
+    }
+    return {
+      symbol: asset.symbol,
+      interval,
+      interval_s: spec.seconds,
+      candles,
+      requested: n,
+      returned: candles.length,
+      last_candle_forming: forming,
+      missing_intervals: missing,
+      note: notes.length ? notes.join(' ') : null,
+      price_basis: 'dex_pool_trades',
+      pool,
+      price_source: `coingecko:/onchain/networks/${pool.network}/pools/${pool.address}/ohlcv/${spec.timeframe}?aggregate=${spec.aggregate}`,
+      source: this.source(),
+    };
+  }
+
   // ------------------------------------------------------------------ API shapes
 
   async getMarket(symbol: string): Promise<MarketDetail> {
@@ -533,6 +594,47 @@ const HISTORY_SPEC: Record<HistoryWindow, { ms: number; points: number }> = {
   '1h': { ms: HOUR_MS, points: 240 },
   '1d': { ms: DAY_MS, points: 288 },
 };
+
+export const CANDLE_SPEC: Record<CandleInterval, { timeframe: 'minute' | 'hour' | 'day'; aggregate: number; seconds: number }> = {
+  '1m': { timeframe: 'minute', aggregate: 1, seconds: 60 },
+  '5m': { timeframe: 'minute', aggregate: 5, seconds: 300 },
+  '15m': { timeframe: 'minute', aggregate: 15, seconds: 900 },
+  '1h': { timeframe: 'hour', aggregate: 1, seconds: 3600 },
+  '4h': { timeframe: 'hour', aggregate: 4, seconds: 14_400 },
+  '1d': { timeframe: 'day', aggregate: 1, seconds: 86_400 },
+};
+
+/** Upstream rows ([open unix s, o, h, l, c, v], newest first) to candles, oldest first, one per interval. */
+export function toCandles(rows: ReadonlyArray<ReadonlyArray<number>>, intervalS: number): Candle[] {
+  const bySlot = new Map<number, Candle>();
+  for (const r of rows) {
+    const [t, o, h, l, c, v] = r;
+    if (![t, o, h, l, c].every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0)) continue;
+    if (t! % intervalS !== 0) continue; // not on this interval's grid: not a candle of this interval
+    bySlot.set(t!, {
+      t: new Date(t! * 1000).toISOString(),
+      t_unix: t!,
+      o: o!,
+      h: h!,
+      l: l!,
+      c: c!,
+      v: typeof v === 'number' && Number.isFinite(v) ? v : null,
+    });
+  }
+  return [...bySlot.values()].sort((a, b) => a.t_unix - b.t_unix);
+}
+
+/**
+ * Interval slots with no candle from the first candle up to the one before the current slot. The
+ * current slot is left out: its first trades may simply not be indexed yet.
+ */
+export function countMissing(candles: Candle[], intervalS: number, currentSlotS: number): number {
+  if (!candles.length) return 0;
+  const first = candles[0]!.t_unix;
+  const end = Math.max(currentSlotS - intervalS, candles[candles.length - 1]!.t_unix);
+  const slots = Math.floor((end - first) / intervalS) + 1;
+  return Math.max(0, slots - candles.length);
+}
 
 export function computeAssetStats(
   symbol: string,

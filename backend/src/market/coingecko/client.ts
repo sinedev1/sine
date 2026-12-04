@@ -23,6 +23,7 @@ import type {
   KeyInfoResponse,
   MarketChartResponse,
   OhlcResponse,
+  OnchainOhlcvResponse,
   PingResponse,
   SimplePriceResponse,
 } from './types.js';
@@ -59,6 +60,10 @@ export const ENDPOINT_TTL_MS = {
   derivativesUnderlyings: 30_000,
   marketChart: 30_000,
   ohlc: 15 * 60_000,
+  // Onchain pool OHLCV, per candle interval. The responses carry cache-control s-maxage=10; the
+  // TTLs below keep the forming candle fresh while capping use at about 8 requests per minute per
+  // pool even if every interval is polled continuously (requests are made only when asked for).
+  onchainOhlcv: { '1m': 15_000, '5m': 30_000, '15m': 60_000, '1h': 120_000, '4h': 300_000, '1d': 600_000 },
   ping: 60_000,
 } as const;
 
@@ -329,6 +334,29 @@ export class CoinGeckoClient {
     return this.request(
       { path: `/coins/${encodeURIComponent(coinId)}/market_chart`, params: { vs_currency: 'usd', days } },
       ENDPOINT_TTL_MS.marketChart,
+    );
+  }
+
+  /**
+   * GET /onchain/networks/{network}/pools/{pool}/ohlcv/{timeframe}: DEX pool candles built from
+   * trades (GeckoTerminal data, on every plan). minute takes aggregate 1, 5 or 15; hour 1, 4 or 12;
+   * day 1. Empty intervals are never filled (include_empty_intervals stays off), so every candle
+   * holds real trades. Newest first; the newest may still be forming.
+   */
+  poolOhlcv(
+    network: string,
+    poolAddress: string,
+    timeframe: 'minute' | 'hour' | 'day',
+    aggregate: number,
+    limit: number,
+    ttlMs: number,
+  ): Promise<OnchainOhlcvResponse> {
+    return this.request(
+      {
+        path: `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${timeframe}`,
+        params: { aggregate, limit, currency: 'usd' },
+      },
+      ttlMs,
     );
   }
 

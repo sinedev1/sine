@@ -5,11 +5,14 @@
  *
  *   npm run fixtures:record              # everything
  *   npm run fixtures:record -- history   # only the 1-day chart history (5-minute points)
+ *   npm run fixtures:record -- candles   # only the chart candles (onchain pool OHLCV, six intervals)
  */
 import path from 'node:path';
 import { BACKEND_ROOT, config } from '../src/config.js';
 import { ASSETS, DAILY_HISTORY_DAYS, HOURLY_HISTORY_DAYS } from '../src/market/assets.js';
-import { CoinGeckoClient, PRO_BASE_URL, DEMO_BASE_URL } from '../src/market/coingecko/client.js';
+import { CoinGeckoClient, ENDPOINT_TTL_MS, PRO_BASE_URL, DEMO_BASE_URL } from '../src/market/coingecko/client.js';
+import { CANDLE_INTERVALS, CANDLE_LIMIT_MAX } from '../src/market/dto.js';
+import { CANDLE_SPEC } from '../src/market/service.js';
 import { LiveTransport, RecordingTransport } from '../src/market/coingecko/transport.js';
 
 const FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'coingecko');
@@ -34,6 +37,20 @@ async function main() {
   });
 
   const ids = ASSETS.map((a) => a.coingeckoId);
+  const recordCandles = async () => {
+    for (const a of ASSETS) {
+      for (const interval of CANDLE_INTERVALS) {
+        const spec = CANDLE_SPEC[interval];
+        const p = a.chartPool;
+        await client.poolOhlcv(p.network, p.address, spec.timeframe, spec.aggregate, CANDLE_LIMIT_MAX, ENDPOINT_TTL_MS.onchainOhlcv[interval]);
+      }
+      console.log(`recorded candles for ${a.symbol}`);
+    }
+  };
+  if (process.argv[2] === 'candles') {
+    await recordCandles();
+    return;
+  }
   if (process.argv[2] === 'history') {
     for (const a of ASSETS) {
       await client.marketChart(a.coingeckoId, 1);
@@ -51,6 +68,7 @@ async function main() {
     await client.marketChart(a.coingeckoId, 1);
     console.log(`recorded ${a.symbol}`);
   }
+  await recordCandles();
   console.log(`fixtures written to ${path.relative(process.cwd(), FIXTURES_DIR) || FIXTURES_DIR} (tier: ${tier})`);
 }
 

@@ -12,7 +12,7 @@ import { registerAgentRoutes, type AgentRouteDeps } from './agent-routes.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
 import { FixtureMissingError } from '../market/coingecko/transport.js';
-import { HISTORY_WINDOWS, MarketDetailSchema, MarketListSchema, MarketStatsRowSchema, PriceHistorySchema } from '../market/dto.js';
+import { CANDLE_INTERVALS, CANDLE_LIMIT_DEFAULT, CANDLE_LIMIT_MAX, CandlesSchema, HISTORY_WINDOWS, MarketDetailSchema, MarketListSchema, MarketStatsRowSchema, PriceHistorySchema } from '../market/dto.js';
 import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } from '../market/service.js';
 
 export const API_VERSION = '0.1.0';
@@ -131,6 +131,32 @@ const getMarketHistoryRoute = createRoute({
   },
 });
 
+const getMarketCandlesRoute = createRoute({
+  method: 'get',
+  path: '/markets/{symbol}/candles',
+  tags: ['Markets'],
+  summary: 'OHLC candles for the chart, oldest first (CoinGecko onchain pool OHLCV)',
+  description:
+    "Real candles from trades in one deep DEX pool per market (SOL/USDC and cbBTC/USDC on Orca, Solana; WETH/USDC on Uniswap v3, Ethereum), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s.",
+  request: {
+    params: SymbolParam,
+    query: z.object({
+      interval: z.enum(CANDLE_INTERVALS).default('15m').openapi({ param: { name: 'interval', in: 'query' }, example: '5m' }),
+      limit: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(CANDLE_LIMIT_MAX)
+        .default(CANDLE_LIMIT_DEFAULT)
+        .openapi({ param: { name: 'limit', in: 'query' }, example: 60, description: `Candles to return (default ${CANDLE_LIMIT_DEFAULT}, max ${CANDLE_LIMIT_MAX})` }),
+    }),
+  },
+  responses: {
+    200: { description: 'Candles', content: { 'application/json': { schema: CandlesSchema } } },
+    ...errorResponses,
+  },
+});
+
 export function createApp(deps: AppDeps) {
   const startedAt = deps.startedAt ?? Date.now();
   const app = new OpenAPIHono({
@@ -233,6 +259,12 @@ export function createApp(deps: AppDeps) {
   app.openapi(getMarketHistoryRoute, async (c) => {
     const { symbol } = c.req.valid('param');
     return c.json(await deps.market.history(symbol, c.req.valid('query').window), 200);
+  });
+
+  app.openapi(getMarketCandlesRoute, async (c) => {
+    const { symbol } = c.req.valid('param');
+    const { interval, limit } = c.req.valid('query');
+    return c.json(await deps.market.candles(symbol, interval, limit), 200);
   });
 
   registerUserRoutes(app, deps);

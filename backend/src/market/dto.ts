@@ -268,6 +268,55 @@ export const PriceHistorySchema = z
   .openapi('PriceHistory');
 
 export type PriceHistory = z.infer<typeof PriceHistorySchema>;
+
+export const CANDLE_INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const;
+export type CandleInterval = (typeof CANDLE_INTERVALS)[number];
+export const CANDLE_LIMIT_DEFAULT = 60;
+export const CANDLE_LIMIT_MAX = 200;
+
+export const CandleSchema = z
+  .object({
+    t: z.string().openapi({ description: 'Candle open time (UTC, ISO 8601)', example: '2026-12-04T12:00:00.000Z' }),
+    t_unix: z.number().openapi({ description: 'Candle open time, unix seconds' }),
+    o: z.number().openapi({ description: 'First trade price in the interval, USD' }),
+    h: z.number(),
+    l: z.number(),
+    c: z.number().openapi({ description: 'Last trade price in the interval, USD (latest trade when the candle is forming)' }),
+    v: nullableNumber.openapi({ description: 'Traded volume in the pool during the interval, USD' }),
+  })
+  .openapi('Candle');
+
+export const CandlePoolSchema = z
+  .object({
+    network: z.string().openapi({ example: 'solana' }),
+    dex: z.string().openapi({ example: 'Orca' }),
+    pair: z.string().openapi({ example: 'SOL/USDC' }),
+    address: z.string(),
+  })
+  .openapi('CandlePool');
+
+export const CandlesSchema = z
+  .object({
+    symbol: z.string(),
+    interval: z.enum(CANDLE_INTERVALS),
+    interval_s: z.number(),
+    candles: z.array(CandleSchema).openapi({ description: 'Oldest first. Only intervals with at least one trade; never filled or interpolated' }),
+    requested: z.number().openapi({ description: 'Candles asked for (limit)' }),
+    returned: z.number(),
+    last_candle_forming: z.boolean().openapi({ description: 'true when the newest candle\'s interval has not ended yet, so it will still change' }),
+    missing_intervals: z.number().openapi({
+      description: 'Intervals inside the returned span (and up to the current interval) with no trade, so no candle. Usually 0',
+    }),
+    note: z.string().nullable().openapi({ description: 'Plain explanation when fewer candles came back than asked for, or intervals are missing' }),
+    price_basis: z.literal('dex_pool_trades').openapi({ description: 'Prices are trades in one deep DEX pool against USDC, not CoinGecko\'s cross-exchange aggregate' }),
+    pool: CandlePoolSchema,
+    price_source: z.string().openapi({ description: 'CoinGecko endpoint the candles came from' }),
+    source: SourceSchema,
+  })
+  .openapi('Candles');
+
+export type Candle = z.infer<typeof CandleSchema>;
+export type Candles = z.infer<typeof CandlesSchema>;
 export type Source = z.infer<typeof SourceSchema>;
 export type Venue = z.infer<typeof VenueSchema>;
 export type VenueMarket = z.infer<typeof VenueMarketSchema>;

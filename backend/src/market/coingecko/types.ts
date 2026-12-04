@@ -72,3 +72,16 @@ export interface KeyInfoResponse {
 export interface PingResponse {
   gecko_says: string;
 }
+
+/**
+ * GET /onchain/networks/{network}/pools/{pool}/ohlcv/{timeframe}. Each candle is
+ * [start unix s, open, high, low, close, volume], newest first. Without include_empty_intervals
+ * only intervals with at least one trade are returned.
+ */
+export interface OnchainOhlcvResponse {
+  data: { id: string; type: string; attributes: { ohlcv_list: Array<[number, number, number, number, number, number]> } };
+  meta?: {
+    base?: { name?: string; symbol?: string; address?: string; coingecko_coin_id?: string | null };
+    quote?: { name?: string; symbol?: string; address?: string; coingecko_coin_id?: string | null };
+  };
+}

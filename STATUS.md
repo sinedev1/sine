@@ -22,6 +22,8 @@ Keys come from the root `.env` (`.env.example` lists the names). With no CoinGec
 
 - **Done 4 Dec:** `GET /markets/{symbol}/history?window=15m|1h|1d` (points `{t, price, index}`, oldest first; `index` is null; 1d has ~288 five-minute points, 15m and 1h are coarser and say so in `coarser_than_requested` and `note`). CORS on every route (any origin, `Authorization` allowed). `venue.funding_interval_hours` and `venue.next_funding_at` on `GET /markets` and `/markets/{symbol}`. `POST /orders/quote` and `GET /positions` already exist. Spec: `backend/openapi.json`.
 
+- **Done 4 Dec, later:** `GET /markets/{symbol}/candles?interval=1m|5m|15m|1h|4h|1d&limit=N` (default 60, max 200): real OHLC candles `{t, t_unix, o, h, l, c, v}`, oldest first, with `last_candle_forming`, `missing_intervals` and `note`, from CoinGecko's onchain pool OHLCV (one deep USDC pool per market, named in `pool`). Live: 60/60 candles for every interval on SOL and BTC. `/history` is unchanged until the app switches. To use it: `npm run gen:api` in `app/`, then draw candles; the "CoinGecko's finest price history..." note only applies to `/history`.
+
 ## Works
 
 - **Milestone 1:** scaffold, schema, CoinGecko client with cache, rate limit and fixtures, derived market stats, `GET /markets` and `/markets/:symbol`.
