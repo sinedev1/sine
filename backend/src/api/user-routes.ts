@@ -869,7 +869,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       path: '/venue/deposit/build',
       tags: ['Venue'],
       summary: 'Build an unsigned USDC deposit into your Phoenix cross-margin account',
-      description: 'Real funds on Solana mainnet. Capped by PHOENIX_MAX_DEPOSIT_USD. The wallet signs and sends it; check it with GET /venue/tx/{signature}.',
+      description: 'Real funds on Solana mainnet. Capped by PHOENIX_MAX_DEPOSIT_USD when that is set. The wallet signs and sends it; check it with GET /venue/tx/{signature}.',
       security,
       request: body(z.object({ amount_usd: z.number().positive().openapi({ example: 5 }) }).openapi('DepositRequest')),
       responses: { 200: json(VenueTxSchema, 'Unsigned deposit transaction'), ...venueErrors },

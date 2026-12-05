@@ -40,7 +40,7 @@ export interface PhoenixLimits {
   maxDepositUsd: number;
   defaultSlippagePct: number;
 }
-export const DEFAULT_PHOENIX_LIMITS: PhoenixLimits = { maxNotionalUsd: 50, maxDepositUsd: 25, defaultSlippagePct: 1 };
+export const DEFAULT_PHOENIX_LIMITS: PhoenixLimits = { maxNotionalUsd: Infinity, maxDepositUsd: Infinity, defaultSlippagePct: 1 };
 
 /** An unsigned Phoenix transaction plus what the client needs to show before signing. */
 export interface PhoenixUnsignedTx extends UnsignedTx {
@@ -283,7 +283,7 @@ export class PhoenixAdapter implements PerpAdapter {
     if (wanted > this.limits.maxNotionalUsd) {
       throw new OrderRejectedError(
         'above_size_cap',
-        `Phoenix orders are capped at ${this.limits.maxNotionalUsd} notional in this build (asked for ${wanted.toFixed(2)}). PHOENIX_MAX_NOTIONAL_USD sets the cap.`,
+        `Phoenix orders are capped at ${this.limits.maxNotionalUsd} notional here (asked for ${wanted.toFixed(2)}). PHOENIX_MAX_NOTIONAL_USD sets the cap.`,
       );
     }
     const lotsPerUnit = 10 ** m.baseLotsDecimals;
@@ -483,7 +483,7 @@ export class PhoenixAdapter implements PerpAdapter {
     const tx = this.requireBuilder('buildDepositTx');
     if (!(amountUsd >= 0.01)) throw new OrderRejectedError('invalid_amount', 'amount_usd must be at least 0.01');
     if (amountUsd > this.limits.maxDepositUsd) {
-      throw new OrderRejectedError('above_size_cap', `Deposits are capped at ${this.limits.maxDepositUsd} in this build. PHOENIX_MAX_DEPOSIT_USD sets the cap.`);
+      throw new OrderRejectedError('above_size_cap', `Deposits are capped at ${this.limits.maxDepositUsd} here. PHOENIX_MAX_DEPOSIT_USD sets the cap.`);
     }
     await this.preflight(wallet, null);
     const native = BigInt(Math.round(amountUsd * 1e6));

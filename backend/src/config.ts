@@ -51,8 +51,9 @@ export const config = {
    */
   solanaRpcUrl: process.env.HELIUS_RPC_URL?.trim() || process.env.SOLANA_RPC_URL?.trim() || undefined,
   /** Size caps for live Phoenix building (mainnet, real funds): keep the demo tiny. */
-  phoenixMaxNotionalUsd: Number(process.env.PHOENIX_MAX_NOTIONAL_USD ?? 50),
-  phoenixMaxDepositUsd: Number(process.env.PHOENIX_MAX_DEPOSIT_USD ?? 25),
+  // Optional size caps on live Phoenix orders and deposits; unset means no cap.
+  phoenixMaxNotionalUsd: Number(process.env.PHOENIX_MAX_NOTIONAL_USD) > 0 ? Number(process.env.PHOENIX_MAX_NOTIONAL_USD) : Infinity,
+  phoenixMaxDepositUsd: Number(process.env.PHOENIX_MAX_DEPOSIT_USD) > 0 ? Number(process.env.PHOENIX_MAX_DEPOSIT_USD) : Infinity,
   /** Default worst-price limit on Phoenix market orders, percent from mark. */
   phoenixDefaultSlippagePct: Number(process.env.PHOENIX_DEFAULT_SLIPPAGE_PCT ?? 1),
   /** How often the trigger engine runs its rules over open positions. */

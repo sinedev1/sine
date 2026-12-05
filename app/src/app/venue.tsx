@@ -27,7 +27,6 @@ type Step = "register" | "deposit";
 type Flow = { step: Step; tx: VenueTx | null; error: string | null; busy: string | null };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const MAX_DEPOSIT = 25;
 
 export default function VenueScreen() {
   const { wallet, kind, status } = useSession();
@@ -51,8 +50,8 @@ export default function VenueScreen() {
 
   const start = (step: Step) => {
     const amt = parseAmount(amount);
-    if (step === "deposit" && !(amt > 0 && amt <= MAX_DEPOSIT)) {
-      toast({ text: s("venue.amountRange", { max: money(MAX_DEPOSIT) }), icon: "info", tone: "plain" });
+    if (step === "deposit" && !(amt > 0)) {
+      toast({ text: s("venue.amountRange"), icon: "info", tone: "plain" });
       return;
     }
     setFlow({ step, tx: null, error: null, busy: null });
@@ -122,7 +121,7 @@ export default function VenueScreen() {
               )
             }
           />
-          <SectionTitle title={s("venue.step2")} line={s("venue.step2Line", { max: money(MAX_DEPOSIT) })} />
+          <SectionTitle title={s("venue.step2")} line={s("venue.step2Line")} />
           <SettingRow
             label={s("venue.free")}
             line={`${money(venue.account.free_collateral_usd)} · ${s("venue.equity")} ${money(venue.account.equity_usd)}`}

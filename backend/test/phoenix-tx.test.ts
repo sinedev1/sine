@@ -189,7 +189,7 @@ describe('PERP_ADAPTER=phoenix through the API (offline, fake RPC)', () => {
     writeFileSync(path.join(tmp, `v1_trader_state_${wallet}__traderPdaIndex-0.json`), JSON.stringify(state));
 
     services = await buildServices(
-      { ...config, offline: true, pgliteDir: 'memory', perpAdapter: 'phoenix' },
+      { ...config, offline: true, pgliteDir: 'memory', perpAdapter: 'phoenix', phoenixMaxNotionalUsd: 50, phoenixMaxDepositUsd: 25 },
       { now: () => RECORDED_AT, solana: reader, phoenixFixturesDir: tmp },
     );
     app = createApp(services);
