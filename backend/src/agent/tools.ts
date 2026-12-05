@@ -129,7 +129,7 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: 'what_if',
     description:
-      "Scenario maths, no advice. For an open position: give position_id and a price or move_pct (from the current price) to get the distance to liquidation, the distance to each line in the plan, and profit or loss at that price (null when hidden). For a hypothetical new position: give market, side, leverage and margin_usd to get size, liquidation price, liquidation distance in percent and in typical daily moves, and funding cost per day at the current rate; add price or move_pct for the result at that price.",
+      "Scenario math, no advice. For an open position: give position_id and a price or move_pct (from the current price) to get the distance to liquidation, the distance to each line in the plan, and profit or loss at that price (null when hidden). For a hypothetical new position: give market, side, leverage and margin_usd to get size, liquidation price, liquidation distance in percent and in typical daily moves, and funding cost per day at the current rate; add price or move_pct for the result at that price.",
     input_schema: {
       type: 'object',
       properties: {

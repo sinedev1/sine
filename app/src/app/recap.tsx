@@ -69,7 +69,7 @@ export default function RecapScreen() {
       ) : !latest.data ? (
         <ErrorState failure={latest.error} onRetry={latest.refresh} />
       ) : !d ? (
-        <EmptyState line={s("recap.none")} />
+        <EmptyState line={s("recap.none")} action={s("recap.changeCadence")} onAction={() => router.push("/settings")} />
       ) : (
         <>
           <View style={{ marginTop: space[5], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>

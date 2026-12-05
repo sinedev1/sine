@@ -51,7 +51,7 @@ function PlanRow({ r, leverage, distance, first }: { r: ReframedPosition; levera
 }
 
 export default function YouTab() {
-  const { userId, hide, updateSettings, setRevealed } = useSession();
+  const { userId, hide, settings, updateSettings, setRevealed } = useSession();
   const { portfolio, open, history, refresh, simulated } = useAccount();
   const hidden = useHidden();
   const toast = useToast();
@@ -194,7 +194,8 @@ export default function YouTab() {
               </View>
             }
             title={s("you.recap")}
-            sub={s("you.recapLine")}
+            // the same words as the recap page
+            sub={settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")}
             right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
           />
           </Arrive>

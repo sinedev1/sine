@@ -26,7 +26,7 @@ export interface Wallet {
 
 /** A wallet step the user stopped (rejected in Phantom, or cancelled waiting). */
 export class WalletCancelled extends Error {
-  constructor(message = "Cancelled in the wallet") {
+  constructor(message = "Canceled in the wallet") {
     super(message);
   }
 }

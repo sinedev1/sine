@@ -19,6 +19,13 @@ import { color as C, duration, radius, space, TOUCH } from "../theme/tokens";
 import { LIFT, LIFT_SM, motion, sine } from "../lib/motion";
 import { Button, IconButton, ring, T } from "./primitives";
 
+/**
+ * A sheet's exit (320ms) plus a beat. iOS will not present a second Modal
+ * while one is still leaving, so anything opened from inside a sheet waits
+ * this long after the sheet is closed.
+ */
+export const SHEET_LEAVE_MS = 400;
+
 /* ------------------------------------------------------------------ arrival and exit */
 
 /**
@@ -149,6 +156,32 @@ export function Tip({ label, text }: { label: string; text: string }) {
       ]}
     >
       {(st) => <Icon name="info" size={16} color={isOpen || (st as { hovered?: boolean }).hovered ? C.ink : C.inkSoft} />}
+    </Pressable>
+  );
+}
+
+/** A quiet sand tag (like "Practice only") that explains itself: a tap toggles the same bottom note as Tip. */
+export function TipTag({ label, text }: { label: string; text: string }) {
+  const { open, toggle } = useContext(TipContext);
+  const [id] = useState(() => `tip-${++tipSeq}`);
+  const isOpen = open?.id === id;
+  return (
+    <Pressable
+      onPress={() => toggle(id, text)}
+      hitSlop={{ top: (TOUCH - 22) / 2, bottom: (TOUCH - 22) / 2, left: 4, right: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={text}
+      accessibilityState={{ expanded: isOpen }}
+      style={(st) => [
+        { height: 22, flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: space[2], paddingRight: 6, borderRadius: radius.round, backgroundColor: isOpen || st.pressed ? C.stone : C.sand },
+        ring((st as { focused?: boolean }).focused),
+      ]}
+    >
+      <T step="label" tone={C.inkSoft} numberOfLines={1}>
+        {label}
+      </T>
+      <Icon name="info" size={12} color={C.inkSoft} />
     </Pressable>
   );
 }

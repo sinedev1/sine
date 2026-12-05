@@ -453,7 +453,7 @@ async function whatIfPosition(deps: ChatToolDeps, userId: string, input: Record<
     has_plan: plan !== null,
     pnl_at_price_usd: hide.hidePnl ? null : r(pnl, 2),
     pnl_at_price_pct_of_margin: hide.hidePnl || !pos.collateralUsd ? null : r((pnl / pos.collateralUsd) * 100, 2),
-    note: liquidated ? 'The position would be liquidated before reaching this price; the margin on it would be gone.' : 'Price maths only; funding and fees after now are not included.',
+    note: liquidated ? 'The position would be liquidated before reaching this price; the margin on it would be gone.' : 'Price math only; funding and fees after now are not included.',
     pnl_hidden: hide.hidePnl,
   };
 }
@@ -511,7 +511,7 @@ async function whatIfNew(deps: ChatToolDeps, input: Record<string, unknown>, hid
     funding_note: 'Positive cost means this side pays funding at the current rate; negative means it receives. The rate changes every hour.',
     at_price: scenario,
     pnl_hidden: hide.hidePnl,
-    note: 'Practice-venue maths (sine paper adapter). Hypothetical only; nothing is placed.',
+    note: 'Practice-venue math (sine paper adapter). Hypothetical only; nothing is placed.',
   };
 }
 

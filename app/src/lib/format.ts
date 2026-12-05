@@ -10,6 +10,9 @@ function fixed(v: number, digits: number): string {
   return frac ? `${grouped}.${frac}` : grouped;
 }
 
+/** A chart guide at a round price, with the decimals its step needs: $96,400, $0.185. */
+export const tickText = (v: number, decimals: number): string => `${v < 0 ? "-" : ""}$${fixed(v, decimals)}`;
+
 /** $1,234.56 */
 export const money = (v: number): string => `${v < 0 ? "-" : ""}$${fixed(v, 2)}`;
 

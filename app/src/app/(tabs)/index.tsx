@@ -18,7 +18,8 @@ import { Lockup } from "../../brand/Logo";
 import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListLabel, ListRow, Segmented, TabPage } from "../../components/controls";
 import { OpenRow } from "../../components/Positions";
-import { Badge, LinkButton, LiveBadge, Pill, QuietTag, ring, T } from "../../components/primitives";
+import { TipTag } from "../../components/overlays";
+import { Badge, LinkButton, LiveBadge, Pill, ring, T } from "../../components/primitives";
 import { ErrorState, StaleNote } from "../../components/status";
 import { Arrive, CrossFade, PressableScale, RowsSkeleton, SettleText } from "../../lib/motion";
 import { money, moneyParts, pctFromPct, priceText } from "../../lib/format";
@@ -129,7 +130,7 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
           <T step="body" weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
             {m.symbol}
           </T>
-          {practice && <QuietTag label={s("market.practiceOnly")} />}
+          {practice && <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />}
         </View>
       }
       sub={sort === "funding" ? fundingLine(m.funding_rate_pct) : m.name}
@@ -191,6 +192,7 @@ export default function MarketsTab() {
   const markets = useMarkets();
   const account = useAccount();
   const hidden = useHidden();
+  const warnPct = useSession().settings?.triggers.liq_distance.warn_pct;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("top");
   const all = markets.data?.markets;
@@ -200,6 +202,7 @@ export default function MarketsTab() {
     return sortMarkets(found, sort);
   }, [all, query, sort]);
   const failed = markets.error && !markets.data;
+  const anyPractice = (all ?? []).some((m) => isPracticeOnly(m));
   const refreshMarkets = markets.refresh;
   const refreshAccount = account.refresh;
   const refresh = useCallback(() => Promise.all([refreshMarkets(), refreshAccount()]), [refreshMarkets, refreshAccount]);
@@ -216,7 +219,7 @@ export default function MarketsTab() {
           </Arrive>
           {account.open.map((p, i) => (
             <Arrive key={p.id} index={i + 2}>
-              <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} onPress={() => openMarket(p.market)} />
+              <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} warnPct={warnPct} onPress={() => openMarket(p.market)} />
             </Arrive>
           ))}
         </>
@@ -254,6 +257,11 @@ export default function MarketsTab() {
       )}
       {markets.data && (
         <View testID="markets-attribution" style={{ alignItems: "center", gap: space[1], marginTop: space[5], paddingTop: space[3], borderTopWidth: 1, borderTopColor: C.sand }}>
+          {anyPractice && (
+            <T testID="practice-legend" step="small" tone={C.inkSoft} style={{ textAlign: "center", paddingBottom: space[2] }}>
+              {s("market.practiceLegend")}
+            </T>
+          )}
           <LinkButton
             label={markets.data.source.attribution || s("app.attribution")}
             accessibilityRole="link"

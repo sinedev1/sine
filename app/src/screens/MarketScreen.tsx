@@ -33,10 +33,10 @@ import { useHistory, useMarket, useMarkets } from "../api/hooks";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { ScreenHeader } from "../components/controls";
-import { Sheet, useToast } from "../components/overlays";
+import { Sheet, SHEET_LEAVE_MS, TipTag, useToast } from "../components/overlays";
 import { MarketStats } from "../components/MarketStats";
 import { Pnl, SideTag, toSide } from "../components/Positions";
-import { Button, LinkButton, Pill, QuietTag, ring, T } from "../components/primitives";
+import { Button, LinkButton, Pill, ring, T } from "../components/primitives";
 import { AlertDetailSheet } from "../components/chat/AlertDetail";
 import { ErrorState, StaleNote } from "../components/status";
 import { ThesisSheet } from "../components/ThesisSheet";
@@ -196,7 +196,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             <T step="bodyL" weight="medium">
               {waveName(symbol)}
             </T>
-            {practice && <QuietTag label={s("market.practiceOnly")} />}
+            {practice && <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />}
           </View>
         }
       />
@@ -211,7 +211,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
           <ErrorState failure={detail.error} onRetry={detail.refresh} />
         )
       ) : (
-        <Animated.ScrollView {...scrollProps} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] }}>
+        <Animated.ScrollView {...scrollProps} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
           {/* price, or the held candle */}
           <Arrive>
           <SettleText
@@ -438,8 +438,10 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
               <LinkButton
                 label={position.has_thesis ? s("pos.plan") : s("pos.addPlan")}
                 onPress={() => {
+                  // one sheet at a time: iOS will not present the plan sheet while this one is still leaving
+                  const mode = position.has_thesis ? "edit" : "new";
                   setSheet(null);
-                  setPlan(position.has_thesis ? "edit" : "new");
+                  setTimeout(() => setPlan(mode), SHEET_LEAVE_MS);
                 }}
               />
             </View>

@@ -1,7 +1,7 @@
 /**
  * The market chart as candles, in sine's own drawing: teal candles
  * for a rise, red for a fall, thin wicks, small rounded bodies.
- * Three faint guides with prices on the right, a dashed line and a pill for
+ * Faint guides at round prices (see lib/ticks) on the right, a dashed line and a pill for
  * the price now, and a labelled entry line (and the closing line when it is
  * in range) when a position is open. Press and hold to read one candle.
  */
@@ -11,7 +11,8 @@ import Svg, { G, Line, Rect, Text as SvgText } from "react-native-svg";
 import { CANDLE_INTERVALS, type Candle, type CandleInterval } from "../api/candles";
 import { t as s } from "../strings";
 import { color as C, font, svgTnum } from "../theme/tokens";
-import { priceText } from "../lib/format";
+import { priceText, tickText } from "../lib/format";
+import { niceTicks } from "../lib/ticks";
 import { haptic } from "../lib/motion";
 import { Segmented } from "./controls";
 import type { StagePosition } from "./WaveChart";
@@ -124,7 +125,9 @@ export const CandleChart = memo(function CandleChart({
     }),
   ).current;
 
-  const guides = [0.2, 0.5, 0.8].map((f) => min + (max - min) * (1 - f));
+  // round prices (1, 2, 2.5 or 5 × 10^n apart), kept clear of the top and bottom edges
+  const ticks = niceTicks(min + (max - min) * 0.04, max - (max - min) * 0.04);
+  const guides = ticks.values;
   const yNow = y(now);
   /** entry sits on top of the price line: keep its label, drop its own line */
   const entryNear = entryIn && Math.abs(y(entry!) - yNow) < 10;
@@ -141,11 +144,11 @@ export const CandleChart = memo(function CandleChart({
       style={Platform.OS === "web" ? ({ touchAction: "none", userSelect: "none", cursor: "crosshair" } as object) : undefined}
     >
       <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} pointerEvents="none">
-        {guides.map((g, i) => (
-          <G key={i}>
+        {guides.map((g) => (
+          <G key={g}>
             <Line x1={0} x2={x1} y1={y(g)} y2={y(g)} stroke={C.sand} strokeWidth={1} />
             {Math.abs(y(g) - yNow) > 20 && <SvgText x={W - 4} y={y(g) + 4} fontSize={11} fontFamily={font.regular} fill={C.inkSoft} textAnchor="end" {...svgTnum}>
-              {priceText(symbol, g)}
+              {tickText(g, ticks.decimals)}
             </SvgText>}
           </G>
         ))}

@@ -9,7 +9,7 @@ import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
-import { pnlText } from "../lib/format";
+import { pctFromPct, pnlText } from "../lib/format";
 import type { Side } from "../lib/trading";
 import { HiddenValue, ListRow } from "./controls";
 import { LinkButton, T } from "./primitives";
@@ -60,17 +60,37 @@ export function EmptyState({ line, action, onAction }: { line: string; action?: 
   );
 }
 
-/** An open position as one row: coin logo, market, side and leverage, the result. */
-export function OpenRow({ p, hidePnl, onPress, first }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean }) {
+/** Within this of liquidation a distance reads as a warning, when the settings have not loaded (the backend's default first note). */
+export const LIQ_WARN_PCT = 15;
+
+/**
+ * An open position as one row: coin logo, market, side and leverage with the
+ * distance to liquidation, the result. The distance is risk, so it always
+ * shows (hiding the numbers hides only the result); within `warnPct` it turns
+ * the warning tone, as on the You tab.
+ */
+export function OpenRow({ p, hidePnl, onPress, first, warnPct = LIQ_WARN_PCT }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean; warnPct?: number }) {
+  const dist = p.liquidation_distance_pct;
+  const near = dist !== null && dist <= warnPct;
+  const distLine = dist !== null ? s("pos.fromLine", { pct: pctFromPct(dist, 1) }) : null;
   return (
     <ListRow
       first={first}
       testID="open-row"
       onPress={onPress}
-      accessibilityLabel={`${p.market}, ${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`}
+      accessibilityLabel={[p.market, `${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`, distLine].filter(Boolean).join(", ")}
       lead={<TokenIcon symbol={p.market} size={40} />}
       title={p.market}
-      sub={<SideTag side={toSide(p.side)} amplitude={p.leverage} />}
+      sub={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
+          <SideTag side={toSide(p.side)} amplitude={p.leverage} />
+          {distLine && (
+            <T testID="open-row-liq" step="small" tone={near ? C.trough : C.inkSoft} weight={near ? "medium" : "regular"} figures numberOfLines={1} style={{ flexShrink: 1 }}>
+              {`· ${distLine}`}
+            </T>
+          )}
+        </View>
+      }
       right={<Pnl value={p.unrealized_pnl_usd} hidden={hidePnl || p.hidden} />}
     />
   );

@@ -60,7 +60,7 @@ export const strings = {
 
   // small labels
   "extra.timeframe.label": "Time shown",
-  "extra.centre": "Centre",
+  "extra.centre": "Center",
   "extra.entryLine": "Your entry",
   "extra.now": "Now",
   "extra.rising": "Rising",
@@ -102,7 +102,7 @@ export const strings = {
   "acct.phantom": "Phantom",
   "acct.practiceLine": "Practice wallet. Play money, nothing on chain.",
   "acct.phantomLine": "Phantom wallet.",
-  "welcome.practice": "Practise with play money",
+  "welcome.practice": "Practice with play money",
   "welcome.phantomHint": "For live trading on Phoenix. Phantom asks you to approve sine, then to sign a sign-in message. That signature moves no funds.",
   "welcome.phantomPhoneOnly": "Phantom sign-in works on a phone with Phantom installed.",
   "welcome.phantom": "Connect Phantom",
@@ -135,7 +135,7 @@ export const strings = {
   "toast.closedPlain": "Position closed.",
 
   // positions, connected
-  "pos.pnlUnknown": "Not priced yet",
+  "pos.pnlUnknown": "Shows once the price is in",
   "pos.notReported": "Not reported",
   "pos.room": "Room to liquidation",
   "pos.roomValue": "{pct} away",
@@ -164,7 +164,7 @@ export const strings = {
   "trade.err.wrongWallet": "This was built for a different wallet. Sign in again, then review it.",
   "trade.err.stillPending": "Sent, but not confirmed yet. It will show in your positions once it lands.",
   "trade.err.failedOnChain": "The transaction landed with an error. Nothing changed in your account.",
-  "trade.err.cancelled": "Cancelled. Nothing was signed.",
+  "trade.err.cancelled": "Canceled. Nothing was signed.",
   "trade.err.network": "sine is out of reach. Check the connection, then try again. Nothing was sent.",
   "trade.err.signedOut": "Your session ended. Sign in again to trade.",
   "trade.err.offlineClose": "Sample positions cannot be closed. sine is out of reach.",
@@ -224,8 +224,8 @@ export const strings = {
   "pf.active": "Open positions",
 
   // recap
-  "recap.lineDaily": "Your day in one place.",
-  "recap.lineWeekly": "Your week in one place.",
+  "recap.lineDaily": "Your trades and plans for the day.",
+  "recap.lineWeekly": "Your trades and plans for the week.",
   "recap.loading": "Putting the recap together.",
   "recap.off": "Recaps are off. You can still read this one.",
   "recap.quiet": "No trades in this period.",
@@ -233,8 +233,9 @@ export const strings = {
   "recap.attention": "Needs your attention",
   "recap.plans": "Your plans",
   "recap.plansLine": "Each open position against what you said at entry.",
-  "recap.toFeed": "Read the agent's notes",
-  "recap.none": "No recap yet. One is made on the cadence you chose, or make one now.",
+  "recap.toFeed": "Open the Agent tab",
+  "recap.none": "No recap yet. A new one comes daily or weekly, as you set in Settings. Or make one now.",
+  "recap.changeCadence": "Change how often",
   "recap.range": "{from} to {to}",
   "recap.makeNow": "Make one now",
   "recap.making": "Making the recap",
@@ -350,6 +351,8 @@ export const strings = {
   "home.noMatch": "No market matches “{q}”.",
   "market.practiceOnly": "Practice only",
   "market.practiceOnlyLine": "Phoenix does not list this market. You can trade it with practice money only.",
+  "market.practiceOnlyTip": "Practice only: you can trade this market with the practice account's play money. Phoenix, the live venue, does not list it, so it cannot be traded with real funds.",
+  "market.practiceLegend": "Markets marked Practice only trade with play money. Phoenix, the live venue, does not list them, so real funds cannot trade them.",
   "market.stats": "Stats",
   "market.fundingLongsPay": "Longs pay shorts.",
   "market.fundingShortsPay": "Shorts pay longs.",
@@ -443,7 +446,6 @@ export const strings = {
   "you.hide": "Hide the numbers",
   "you.hideLine": "Checking less often helps. Risk always shows.",
   "you.recap": "Latest recap",
-  "you.recapLine": "Your positions and plans, in one place",
   "you.history": "History",
   // agent chat
   "chat.greeting": "Hi. I keep an eye on your positions and your plans. Ask me anything about them.",
@@ -491,6 +493,10 @@ export const strings = {
   "chat.clearFailed": "Could not clear the chat. Try again.",
   "chat.alertOpen": "Show the market",
   "chat.alertDismiss": "Dismiss the note",
+  "alert.addFunds": "Add funds",
+  "alert.addFundsHint": "Opens the deposit page. Nothing moves until you confirm and sign in Phantom.",
+  "alert.closeHint": "Opens the close for this position. Nothing closes until you confirm.",
+  "alert.actionsFoot": "Each opens its own step. Nothing happens until you confirm.",
 
   // sent and pending, plan before the trade, agent notes outside the tab, why a note fired, practice reset, demo, welcome
   "badge.practice": "Practice",
