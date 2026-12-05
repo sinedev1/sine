@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FiredTrigger } from '../src/agent/index.js';
 import { ensureSettings } from '../src/agent/settings.js';
+import { ToolSession } from '../src/agent/tools.js';
 import { syncVenueRows } from '../src/agent/venue.js';
 import { createApp, type App } from '../src/api/app.js';
 import { config } from '../src/config.js';
@@ -153,6 +154,40 @@ describe('plans on live Phoenix positions', () => {
     }
     expect(await openVenueRows()).toEqual(before);
   });
+
+  it("the agent's chat tools see live positions, by row id or venue id", async () => {
+    const deps = { db: s.db, feed, market: s.market, paper: s.paper, now: clock.now, venue: s.phoenix, venueAlways: true };
+    const session = new ToolSession(deps, userId);
+    const listed = (await session.run('list_positions', {})) as any;
+    expect(listed.open_positions[0]).toMatchObject({ account: 'live' });
+    const sol = (await session.run('get_position', { position_id: 'phoenix:0:SOL' })) as any;
+    expect(sol).toMatchObject({ account: 'live', side: 'long', market: 'SOL' });
+    expect(sol.position_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await session.run('get_position', { position_id: sol.position_id })).toMatchObject({ account: 'live', market: 'SOL' });
+    const acct = (await session.run('get_account', {})) as any;
+    expect(acct.account).toBe('practice');
+    expect(acct.live_account).toMatchObject({ venue: 'Phoenix', real_funds: true, open_positions: listed.count });
+    const what = (await session.run('what_if', { position_id: sol.position_id, move_pct: -5 })) as any;
+    expect(what).toMatchObject({ mode: 'position', market: 'SOL' });
+
+    // The chat reply finds it too, and names it by the id the app knows.
+    const chat = await call('POST', '/agent/chat', { message: 'How is my SOL long doing?', market: 'SOL' });
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply.text).not.toMatch(/no open|can.t find/i);
+
+    // A venue outage is said, not hidden as "no positions".
+    await new Promise((res) => setTimeout(res, 4100)); // past the short read cache
+    const orig = s.phoenix.getPositions.bind(s.phoenix);
+    s.phoenix.getPositions = async () => {
+      throw new Error('Phoenix down');
+    };
+    try {
+      const down = (await new ToolSession(deps, userId).run('list_positions', {})) as any;
+      expect(down.live_account_note).toMatch(/could not be read/);
+    } finally {
+      s.phoenix.getPositions = orig;
+    }
+  }, 20_000);
 
   it('practice-only routes stay off on Phoenix', async () => {
     expect((await call('POST', '/paper/reset')).status).toBe(501);

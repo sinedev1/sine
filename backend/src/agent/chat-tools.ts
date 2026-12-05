@@ -13,6 +13,7 @@ import { COINGECKO_FUNDING_ASSUMED_INTERVAL_HOURS, type MarketFeed } from '../pe
 import type { PaperAdapter, PaperPosition } from '../perps/paper/adapter.js';
 import { isLiquidatable, liqDistancePct, pricePnl } from '../perps/paper/math.js';
 import type { Side } from '../perps/types.js';
+import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { planScore } from './portfolio.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
@@ -24,6 +25,8 @@ export interface ChatToolDeps {
   market: MarketService;
   paper: PaperAdapter;
   now: () => Date;
+  venue?: VenueReader;
+  venueAlways?: boolean;
 }
 
 export interface HideOpts {
@@ -317,8 +320,27 @@ export async function accountTool(deps: ChatToolDeps, userId: string, hide: Hide
   const money = (x: number | null | undefined) => (hide.hideAll ? null : r(x, 2));
   const pnl = (x: number | null | undefined) => (hide.hidePnl ? null : r(x, 2));
   const total = a.collateralUsd - a.startingBalanceUsd;
+  const live = await livePositions(deps, userId);
+  let liveAccount: Record<string, unknown> | null = null;
+  if (live.read && live.wallet) {
+    const state = live.error || !deps.venue?.accountState ? null : await deps.venue.accountState(live.wallet).catch(() => null);
+    const sum = (f: (p: (typeof live.positions)[number]) => number | null) => live.positions.reduce((t, p) => t + (f(p) ?? 0), 0);
+    liveAccount = live.error
+      ? { venue: 'Phoenix', note: 'The live account could not be read just now.' }
+      : {
+          venue: 'Phoenix',
+          real_funds: true,
+          open_positions: live.positions.length,
+          available_to_trade_usd: state ? money(state.freeCollateralUsd) : null,
+          margin_in_use_usd: money(sum((p) => p.collateralUsd)),
+          position_value_usd: money(sum((p) => (p.markPrice ?? p.entryPrice) * p.size)),
+          open_pnl_usd: pnl(sum((p) => p.unrealizedPnlUsd)),
+          margin_health: live.positions.length ? r(Math.min(...live.positions.map((p) => p.marginHealth ?? 1)), 3) : null,
+        };
+  }
   return {
     account: 'practice',
+    live_account: liveAccount,
     account_value_usd: money(a.collateralUsd),
     available_to_trade_usd: money(a.freeCollateralUsd),
     margin_in_use_usd: money(a.marginUsedUsd),
@@ -373,7 +395,7 @@ export async function tradeHistoryTool(deps: ChatToolDeps, userId: string, input
       realized_pnl_usd: hide.hidePnl ? null : r(p.realizedPnlUsd, 2),
     });
   }
-  return { trades, count: trades.length, pnl_hidden: hide.hidePnl, account: 'practice' };
+  return { trades, count: trades.length, pnl_hidden: hide.hidePnl, account: 'practice', note: 'Closed practice trades only; closed live trades are not listed here.' };
 }
 
 // ---------------------------------------------------------------- what_if
@@ -389,7 +411,8 @@ function hasScenario(input: Record<string, unknown>) {
 }
 
 async function whatIfPosition(deps: ChatToolDeps, userId: string, input: Record<string, unknown>, hide: HideOpts) {
-  const pos: PaperPosition | null = await deps.paper.getPosition(userId, String(input.position_id ?? ''));
+  const id = String(input.position_id ?? '');
+  const pos: PaperPosition | null = (isUuid(id) ? await deps.paper.getPosition(userId, id) : null) ?? (await livePosition(deps, userId, id));
   if (!pos || pos.status !== 'open' || pos.markPrice === null) return { error: 'open position not found' };
   const current = pos.markPrice;
   const price = hypotheticalPrice(input, current);

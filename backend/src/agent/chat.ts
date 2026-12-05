@@ -25,6 +25,8 @@ import { checkAdvice, mentionsPnlAmount } from './guard.js';
 import type { Llm, LlmResult } from './llm.js';
 import { loadSettings } from './settings.js';
 import { fmtAbsPct, fmtPrice } from './templates.js';
+import { livePosition } from './live.js';
+import { externalIds } from './venue.js';
 import { CHAT_TOOL_DEFS, ToolSession, type PositionFacts, type ToolDeps } from './tools.js';
 
 export type { ChatAction, ChatCard } from './chat-reply.js';
@@ -53,6 +55,7 @@ Words and format:
 Finishing: always end by calling the reply tool exactly once, with:
 - text: your answer.
 - show_markets / show_positions: tickers and position_ids the answer is about, so the app shows cards with live numbers (up to three in total). Only name what you looked at; the server fills in the numbers.
+- Accounts: the trader has a practice account (no real money) and may have a live account on Phoenix (real funds). Every position says which account it is on. When they have positions on both, or the question is about money at risk, say which account you mean in a word or two ("your live SOL long"). get_account's live_account block is the Phoenix account.
 - actions (up to two buttons): open_market when the answer is about a specific market they may want to look at. write_plan for a position in the conversation that has no plan. draft_order only when the trader asked in this message to set up, open or prepare a trade (for example "set up a 2x SOL long with $50"): it opens a pre-filled order screen they still review and confirm, and it is fine for practice-only markets. Never offer draft_order unprompted; that would be advice.
 - suggestions: up to three short follow-up questions in the trader's voice (under 40 characters each) that fit this exact conversation.
 
@@ -209,7 +212,7 @@ export class ChatService {
     const positions = listed.open_positions ?? [];
     let positionId: string | null = null;
     if (input.position_id && isUuid(input.position_id)) {
-      const own = positions.find((p) => p.position_id === input.position_id) ?? (await this.deps.paper.getPosition(userId, input.position_id));
+      const own = positions.find((p) => p.position_id === input.position_id) ?? (await this.deps.paper.getPosition(userId, input.position_id)) ?? (await livePosition(this.deps, userId, input.position_id));
       if (own) positionId = input.position_id;
     }
     const markets = new Set<string>();
@@ -298,6 +301,13 @@ export class ChatService {
       }
     }
     const suggestions = modelSuggestions.length ? modelSuggestions : chatSuggestions(text, positions, focus, [...markets]);
+
+    // Live positions go out under the id the app knows them by (phoenix:0:SOL), like the rest of the API.
+    const ext = await externalIds(db, [...cards, ...actions].map((x) => ('position_id' in x ? x.position_id : '')));
+    if (ext.size) {
+      cards = cards.map((c) => (c.type === 'position' && ext.has(c.position_id) ? { ...c, position_id: ext.get(c.position_id)! } : c));
+      actions = actions.map((a) => (a.type === 'write_plan' && ext.has(a.position_id) ? { ...a, position_id: ext.get(a.position_id)! } : a));
+    }
 
     const evidence = {
       tool_calls: session.calls,

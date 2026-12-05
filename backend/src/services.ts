@@ -173,7 +173,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
       },
     );
   if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, smart ${llm.stats().models.smart}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
-  const toolDeps = { db, feed, market, paper, now };
+  const toolDeps = { db, feed, market, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix' };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });

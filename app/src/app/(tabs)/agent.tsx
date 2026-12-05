@@ -87,6 +87,9 @@ export default function AgentTab() {
   // A plain list that follows the newest message while the reader is at the end
   // (lists that measure rows lazily clipped the newest one on iOS).
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  // where the thread starts on screen, for the keyboard lift
+  const threadBox = useRef<ComponentRef<typeof View>>(null);
+  const [threadTop, setThreadTop] = useState(0);
   const dragging = useRef(false);
   const atEnd = useRef(true);
   const settled = useRef(false);
@@ -249,7 +252,9 @@ export default function AgentTab() {
       ) : (
         // the thread fades in once (no rise: the composer must not move under the keyboard)
         <Arrive lift={0} index={1} style={{ flex: 1 }}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <View ref={threadBox} style={{ flex: 1 }} onLayout={() => threadBox.current?.measureInWindow((_x, y) => setThreadTop(y))}>
+        {/* the offset is where the thread starts on screen: without it the lift is short by the header and the field sits under the keyboard */}
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={threadTop}>
           <ScrollView
             testID="chat-thread"
             ref={list}
@@ -297,6 +302,7 @@ export default function AgentTab() {
             onChip={sendNow}
           />
         </KeyboardAvoidingView>
+        </View>
         </Arrive>
       )}
 

@@ -13,6 +13,7 @@ import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
 import { accountTool, listMarketsTool, marketDetailTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
+import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
 
@@ -76,7 +77,7 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: 'list_positions',
     description:
-      "The user's open positions, each with its plan: side, leverage, entry, current price, move since entry, distance to liquidation, and the plan in their words with the lines they set (status and distance).",
+      "The user's open positions on both accounts (account is 'live' for real funds on Phoenix, 'practice' for the practice account), each with its plan: side, leverage, entry, current price, move since entry, distance to liquidation, and the plan in their words with the lines they set (status and distance).",
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -116,7 +117,7 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
   },
   {
     name: 'get_account',
-    description: "The trader's practice account: account value, available to trade, margin in use, number of open positions, margin health and their plan score (closes that followed their plan over 30 days).",
+    description: "The trader's accounts. Top level is the practice account; live_account is their real-funds account on Phoenix (null when they have none or it was not read). Practice: account value, available to trade, margin in use, number of open positions, margin health and their plan score (closes that followed their plan over 30 days).",
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -151,6 +152,10 @@ export interface ToolDeps {
   market: MarketService;
   paper: PaperAdapter;
   now: () => Date;
+  /** Read-only live venue (Phoenix). Without it the tools know the practice account only. */
+  venue?: VenueReader;
+  /** True when the service trades on the venue: every user's venue account is read. */
+  venueAlways?: boolean;
 }
 
 export interface ToolCallRecord {
@@ -220,19 +225,26 @@ export class ToolSession {
       case 'get_news':
         return { market, available: false, items: [], note: 'News is not connected in this build (CoinGecko /news is planned for a later milestone). Do not mention news.' };
       case 'get_position': {
-        const pos = await this.deps.paper.getPosition(this.userId, String(input.position_id ?? ''));
-        if (!pos) return { error: 'position not found' };
-        return this.maskPnl(positionFacts(pos));
+        const id = String(input.position_id ?? '');
+        const paper = isUuid(id) ? await this.deps.paper.getPosition(this.userId, id) : null;
+        if (paper) return { ...this.maskPnl(positionFacts(paper)), account: 'practice' };
+        const live = await livePosition(this.deps, this.userId, id);
+        if (!live) return { error: 'position not found' };
+        return { ...this.maskPnl(positionFacts(live)), account: 'live' };
       }
       case 'list_positions': {
         const db = this.deps.db.asUser(this.userId);
-        const open = await this.deps.paper.listPositions(this.userId, 'open');
+        const live = await livePositions(this.deps, this.userId);
+        const liveIds = new Set(live.positions.map((p) => p.id));
+        // Live positions first: they carry real funds.
+        const open = [...live.positions, ...(await this.deps.paper.listPositions(this.userId, 'open'))];
         const out = [];
-        for (const pos of open.slice(0, 10)) {
+        for (const pos of open.slice(0, 25)) {
           const t = await loadThesis(db, pos.id);
           const f = this.maskPnl(positionFacts(pos));
           out.push({
             ...f,
+            account: liveIds.has(pos.id) ? 'live' : 'practice',
             plan: t
               ? {
                   in_your_words: t.reasoning.length > 240 ? `${t.reasoning.slice(0, 237)}...` : t.reasoning,
@@ -250,7 +262,12 @@ export class ToolSession {
               : null,
           });
         }
-        return { open_positions: out, count: open.length, pnl_hidden: Boolean(this.opts.hidePnl) };
+        return {
+          open_positions: out,
+          count: open.length,
+          pnl_hidden: Boolean(this.opts.hidePnl),
+          ...(live.error ? { live_account_note: 'The live account on Phoenix could not be read just now, so live positions may be missing from this list. Say so if the trader asks about one.' } : {}),
+        };
       }
       case 'get_recent_alerts': {
         const limit = Math.min(10, Math.max(1, Math.floor(Number(input.limit ?? 5)) || 5));
@@ -263,7 +280,10 @@ export class ToolSession {
         return { alerts: rows.map((a) => ({ kind: a.kind, text: a.body, position_id: a.position_id, severity: a.severity, at: iso(a.created_at) })) };
       }
       case 'get_thesis': {
-        const t = await loadThesis(this.deps.db.asUser(this.userId), String(input.position_id ?? ''));
+        let id = String(input.position_id ?? '');
+        // A venue id (phoenix:0:SOL) resolves to the row the plan hangs off.
+        if (!isUuid(id)) id = (await livePosition(this.deps, this.userId, id))?.id ?? '';
+        const t = id ? await loadThesis(this.deps.db.asUser(this.userId), id) : null;
         if (!t) return { thesis: null, note: 'The user recorded no thesis for this position.' };
         return {
           reasoning_in_users_words: t.reasoning,
