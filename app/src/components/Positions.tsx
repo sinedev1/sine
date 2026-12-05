@@ -86,7 +86,7 @@ export function ClosedRow({ p, hidePnl, first }: { p: Position; hidePnl: boolean
       testID="closed-row"
       lead={<TokenIcon symbol={p.market} size={40} />}
       title={p.market}
-      sub={[liquidated ? s("extra.closedOnItsOwn") : s("extra.closedByYou"), `${p.side === "long" ? s("ticket.sideLong") : s("ticket.sideShort")} ${p.leverage}×`, when].filter(Boolean).join(" · ")}
+      sub={[liquidated ? s("extra.closedOnItsOwn") : null, `${p.side === "long" ? s("ticket.sideLong") : s("ticket.sideShort")} ${p.leverage}×`, when].filter(Boolean).join(" · ")}
       right={<Pnl value={p.realized_pnl_usd} hidden={hidePnl || p.hidden} />}
     />
   );

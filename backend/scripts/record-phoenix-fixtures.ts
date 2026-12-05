@@ -18,8 +18,9 @@ const wallets = process.argv.slice(2);
 const client = new PhoenixClient({ mode: 'live', fixturesDir: PHOENIX_FIXTURES_DIR, record: true });
 
 await client.exchangeStatus();
-await client.markets();
+const listed = new Set((await client.markets()).map((m) => m.symbol));
 for (const a of ASSETS) {
+  if (!listed.has(a.symbol)) continue; // not on Phoenix: practice only
   await client.marketStats(a.symbol);
   await client.fundingRates(a.symbol, Date.now() - 30 * 86400_000);
   console.log(`recorded ${a.symbol}`);

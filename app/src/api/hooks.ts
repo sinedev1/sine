@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { api, toFailure, type ApiFailure } from "./client";
-import type { MarketDetail, MarketList } from "./types";
+import type { Health, MarketDetail, MarketList } from "./types";
+import { rememberMarket } from "../lib/markets";
 
 export type Remote<T> = {
   data: T | null;
@@ -82,12 +83,19 @@ export function usePolled<T>(key: string | null, load: () => Promise<T>, everyMs
   return { data, loading, error, refresh: run };
 }
 
+// every answer teaches the formatters each market's price size and logo
+const loadMarkets = () =>
+  api.markets().then((d) => {
+    d.markets.forEach(rememberMarket);
+    return d;
+  });
+
 /** GET /markets, every 20 seconds (the backend caches CoinGecko prices for 20 s). */
-export const useMarkets = () => usePolled<MarketList>("markets", api.markets, 20_000);
+export const useMarkets = () => usePolled<MarketList>("markets", loadMarkets, 20_000);
 
 /** GET /markets/:symbol, every 20 seconds. */
 export const useMarket = (symbol: string | null) =>
-  usePolled<MarketDetail>(symbol, () => api.market(symbol ?? ""), 20_000);
+  usePolled<MarketDetail>(symbol, () => api.market(symbol ?? "").then((d) => (rememberMarket(d), d)), 20_000);
 
 /** GET /portfolio (balance, equity, open positions), every 15 seconds while signed in. */
 export const usePortfolio = (userId: string | null, reveal = false) =>
@@ -100,3 +108,18 @@ export const useClosedPositions = (userId: string | null, reveal = false) =>
 /** GET /markets/:symbol/history for the wave line (the fallback when candles are not served), every 60 seconds. */
 export const useHistory = (symbol: string, window: "15m" | "1h" | "1d", enabled = true) =>
   usePolled(enabled ? `${symbol}:${window}` : null, () => api.history(symbol, window), 60_000);
+
+/** GET /health, every 5 minutes. */
+export const useHealth = (enabled = true) => usePolled<Health>(enabled ? "health" : null, api.health, 300_000);
+
+/**
+ * Which trading adapter the backend runs, from GET /health. The generated
+ * Health type has no adapter field yet, so it is read defensively from
+ * `adapter` (or `perps.adapter`): "paper" (practice), "phoenix" (live), or
+ * null when the backend does not say.
+ */
+export function healthAdapter(h: Health | null): "paper" | "phoenix" | null {
+  const x = h as unknown as { adapter?: unknown; perps?: { adapter?: unknown } } | null;
+  const v = x?.adapter ?? x?.perps?.adapter;
+  return v === "paper" || v === "phoenix" ? v : null;
+}

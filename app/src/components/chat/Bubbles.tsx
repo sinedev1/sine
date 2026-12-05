@@ -126,10 +126,10 @@ export function TypingBubble() {
 
 const SEV_TONE: Record<string, string> = { high: C.trough, medium: C.hero, low: C.inkSoft };
 
-/** An agent note in the thread: severity dot and title, the short body, market and time. Tap opens the market. */
-export function AlertBubble({ m, onOpen, onDismiss }: { m: AgentMessage; onOpen?: (market: string) => void; onDismiss?: () => void }) {
+/** An agent note in the thread: severity dot and title, the short body, market and time. Tap shows why it fired (onPress) or opens the market. */
+export function AlertBubble({ m, onPress, onOpen, onDismiss }: { m: AgentMessage; onPress?: () => void; onOpen?: (market: string) => void; onDismiss?: () => void }) {
   const market = messageMarket(m);
-  const open = onOpen && market ? () => onOpen(market) : undefined;
+  const open = onPress ?? (onOpen && market ? () => onOpen(market) : undefined);
   const when = new Date(m.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return (
     <View style={{ alignSelf: "flex-start", maxWidth: MAX_W, flexDirection: "row" }}>
@@ -138,7 +138,7 @@ export function AlertBubble({ m, onOpen, onDismiss }: { m: AgentMessage; onOpen?
         onPress={open}
         disabled={!open}
         accessibilityRole={open ? "button" : undefined}
-        accessibilityHint={open ? s("chat.alertOpen") : undefined}
+        accessibilityHint={onPress ? s("ev.open") : open ? s("chat.alertOpen") : undefined}
         style={({ pressed }) => ({
           flexShrink: 1,
           paddingTop: space[3] - 2,

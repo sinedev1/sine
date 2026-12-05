@@ -17,6 +17,7 @@ import type { Llm } from './llm.js';
 import { loadSettings, type Settings } from './settings.js';
 import { fmtAbsPct, fmtPct, quoteThesis } from './templates.js';
 import { loadThesis } from './thesis.js';
+import { planScore, type PlanScore } from './portfolio.js';
 
 export const DIGEST_SYSTEM = `You are sine's market agent writing a short recap for a perp trader. The trader makes every decision; you only inform.
 
@@ -43,6 +44,8 @@ export interface DigestData {
     thesis: { recorded: boolean; in_your_words: string | null; status: 'intact' | 'invalidation_hit' | 'horizon_reached' | 'no_conditions' | 'no_thesis'; conditions: number; hit: number };
   }>;
   attention: string[];
+  /** Kept to plan over the last 30 days (absent on recaps written before it existed). */
+  plan_score?: PlanScore;
 }
 
 export interface DigestDto {
@@ -94,7 +97,7 @@ export class DigestService {
          count(*) filter (where opened_at >= $2 and opened_at < $3) as opened,
          count(*) filter (where closed_at >= $2 and closed_at < $3 and status = 'closed') as closed,
          count(*) filter (where closed_at >= $2 and closed_at < $3 and status = 'liquidated') as liquidated
-       from positions where user_id = $1`,
+       from positions where user_id = $1 and adapter = 'paper'`,
       [userId, s, e],
     );
     const alerts = await db.query<{ n: unknown }>(`select count(*) as n from agent_messages where user_id = $1 and kind <> 'close_checkin' and created_at >= $2 and created_at < $3`, [userId, s, e]);
@@ -148,6 +151,7 @@ export class DigestService {
       },
       positions,
       attention,
+      plan_score: await planScore(db, userId, end),
     };
   }
 
@@ -275,6 +279,7 @@ export function digestTemplate(d: DigestData, hidden: boolean): string {
               : 'no thesis recorded';
     parts.push(`${p.market} ${p.side}: ${fmtPct(p.move_since_entry_pct)} since entry, ${st}${q ? ` ("${q}")` : ''}.`);
   }
+  if (d.plan_score?.sentence) parts.push(d.plan_score.sentence);
   if (longTerm.length) parts.push(`${longTerm.length} long-term position${longTerm.length === 1 ? '' : 's'}, reported as a group.`);
   parts.push(d.attention.length ? `Needs attention: ${d.attention.join(' ')}` : 'Nothing needs your attention.');
   return parts.join(' ');

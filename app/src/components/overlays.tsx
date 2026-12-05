@@ -232,6 +232,8 @@ export function ConfirmDialog(p: {
   busyLabel?: string | null;
   /** a plain sentence under the body when something went wrong */
   error?: string | null;
+  /** replaces Cancel and Confirm (a dialog that must not be confirmed again) */
+  actions?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -312,6 +314,9 @@ export function ConfirmDialog(p: {
               {p.error}
             </T>
           ) : null}
+          {p.actions ? (
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[3], flexWrap: "wrap" }}>{p.actions}</View>
+          ) : (
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[3], flexWrap: "wrap" }}>
             <Button label={s("btn.cancel")} tone="quiet" onPress={p.onCancel} />
             <Button
@@ -324,6 +329,7 @@ export function ConfirmDialog(p: {
               }}
             />
           </View>
+          )}
         </Animated.View>
       </View>
     </Modal>

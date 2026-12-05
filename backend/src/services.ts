@@ -136,13 +136,31 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     },
   });
 
-  const engine = new TriggerEngine(db, paper, feed, { now, notifier: opts.notifier, logger: log });
+  // Phoenix allows about two reads a second: space per-user venue reads when live.
+  const engine = new TriggerEngine(db, paper, feed, { now, notifier: opts.notifier, logger: log, venue: phoenix, venueSpacingMs: phoenixClient.mode === 'live' ? 600 : 0 });
   engine.start();
 
   const llm =
     opts.llm ??
     createLlm(
-      { ...config.llm, fixturesDir: LLM_FIXTURES_DIR },
+      {
+        ...config.llm,
+        fixturesDir: LLM_FIXTURES_DIR,
+        budget: {
+          dailyUsd: config.llm.dailyBudgetUsd,
+          userDailyUsd: config.llm.userDailyBudgetUsd,
+          // Read from the table every call writes to, so the limit holds across restarts.
+          spent: async (userId) => {
+            const r = await db.query(
+              `select coalesce(sum(cost_usd), 0) as total, coalesce(sum(cost_usd) filter (where user_id = $1), 0) as mine
+               from llm_calls where source = 'live' and created_at > now() - interval '24 hours'`,
+              [userId],
+            );
+            const row = r.rows[0] as { total: unknown; mine: unknown };
+            return { total: Number(row.total), user: Number(row.mine) };
+          },
+        },
+      },
       {
         logger: log,
         onCall: async (r) => {
@@ -154,7 +172,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
         },
       },
     );
-  if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, strong ${llm.stats().models.strong}, cap ${config.llm.maxRequests} requests per process)`);
+  if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
   const toolDeps = { db, feed, market, paper, now };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));

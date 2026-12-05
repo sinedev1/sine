@@ -4,7 +4,7 @@
  * from POST /positions/:id/close/build, with the check-in beside it when one
  * arrives (it never holds the close back).
  */
-import { View } from "react-native";
+import { Linking, View } from "react-native";
 import { router } from "expo-router";
 import type { BuildResponse, CloseBuildResponse, CloseCheckin, OrderRequest, Position } from "../api/types";
 import { t as s } from "../strings";
@@ -16,7 +16,7 @@ import { useSession } from "../session/SessionProvider";
 import { canExecute, isLive, type Stage } from "../trading/execute";
 import { CheckinCard } from "./AgentCards";
 import { ConfirmDialog } from "./overlays";
-import { LinkButton, T } from "./primitives";
+import { Button, LinkButton, T } from "./primitives";
 
 export const STAGE_LABEL: Record<Stage, Parameters<typeof s>[0]> = {
   confirming: "stage.confirming",
@@ -25,7 +25,14 @@ export const STAGE_LABEL: Record<Stage, Parameters<typeof s>[0]> = {
   settling: "stage.settling",
 };
 
-export type OpenFlow = { req: OrderRequest; build: BuildResponse | null; stage: Stage | null; error: string | null; errorCode: string | null };
+/**
+ * A live transaction was sent but the chain has not confirmed it yet. The
+ * dialog locks: no confirm (a second tap could build and send a second order),
+ * only the Solscan link and "Check positions".
+ */
+export type Pending = { signature: string; network: string };
+
+export type OpenFlow = { req: OrderRequest; build: BuildResponse | null; stage: Stage | null; error: string | null; errorCode: string | null; pending?: Pending | null };
 export type CloseFlow = {
   position: Position;
   build: CloseBuildResponse | null;
@@ -33,7 +40,31 @@ export type CloseFlow = {
   checkinDismissed: boolean;
   stage: Stage | null;
   error: string | null;
+  pending?: Pending | null;
 };
+
+/** The Solscan page for a signature on the transaction's network. */
+export const solscanUrl = (p: Pending) =>
+  `https://solscan.io/tx/${encodeURIComponent(p.signature)}${p.network === "solana-devnet" ? "?cluster=devnet" : ""}`;
+
+/** The locked dialog after a still-pending send: what happened, the link, and one way out. */
+export function PendingDialog({ pending, onCheck }: { pending: Pending; onCheck: () => void }) {
+  return (
+    <ConfirmDialog
+      visible
+      tone="hero"
+      icon="refresh"
+      title={s("pending.title")}
+      body={s("trade.err.stillPending")}
+      note={s("pending.note")}
+      onCancel={onCheck}
+      onConfirm={onCheck}
+      actions={<Button tone="hero" icon="history" label={s("pending.check")} onPress={onCheck} />}
+    >
+      <LinkButton label={s("pending.solscan")} accessibilityRole="link" onPress={() => void Linking.openURL(solscanUrl(pending))} />
+    </ConfirmDialog>
+  );
+}
 
 type WalletT = ReturnType<typeof useSession>["wallet"];
 

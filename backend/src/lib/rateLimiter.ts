@@ -71,6 +71,33 @@ export class RateLimiter {
   }
 }
 
+/**
+ * Fixed-window counter per key (for example a client IP): allow() is false once a key has used
+ * its limit in the current window. In memory, per process.
+ */
+export class KeyedLimit {
+  private readonly hits = new Map<string, { start: number; n: number }>();
+
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  allow(key: string): boolean {
+    const t = this.now();
+    const h = this.hits.get(key);
+    if (!h || t - h.start >= this.windowMs) {
+      // Drop stale keys now and then so the map cannot grow without bound.
+      if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (t - v.start >= this.windowMs) this.hits.delete(k);
+      this.hits.set(key, { start: t, n: 1 });
+      return true;
+    }
+    h.n++;
+    return h.n <= this.limit;
+  }
+}
+
 export interface RetryOptions {
   retries: number;
   baseDelayMs: number;

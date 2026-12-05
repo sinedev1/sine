@@ -1,4 +1,6 @@
+import { timingSafeEqual } from 'node:crypto';
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { KeyedLimit } from '../lib/rateLimiter.js';
 import { swaggerUI } from '@hono/swagger-ui';
 import { HTTPException } from 'hono/http-exception';
 import { cors } from 'hono/cors';
@@ -36,12 +38,9 @@ const SymbolParam = z.object({
     .openapi({ param: { name: 'symbol', in: 'path' }, example: 'SOL', description: `One of ${ASSETS.map((a) => a.symbol).join(', ')}` }),
 });
 
-const HealthSchema = z
+const HealthDetailsSchema = z
   .object({
-    status: z.enum(['ok', 'degraded']),
-    version: z.string(),
     uptime_s: z.number(),
-    mode: z.enum(['live', 'offline']),
     database: z.object({ kind: z.enum(['pglite', 'postgres']), ok: z.boolean() }),
     coingecko: z.object({
       tier: z.string(),
@@ -50,7 +49,6 @@ const HealthSchema = z
       capabilities: z.record(z.string(), z.boolean()),
       requests: z.object({ upstream: z.number(), cache_hits: z.number(), errors: z.number() }),
     }),
-    attribution: z.object({ text: z.string(), url: z.string() }),
     llm: z
       .object({
         mode: z.enum(['off', 'live', 'fixture']),
@@ -61,6 +59,18 @@ const HealthSchema = z
         cost_usd: z.number(),
       })
       .openapi({ description: 'Claude API use by this process. off: every agent message comes from templates.' }),
+  })
+  .openapi('HealthDetails');
+
+const HealthSchema = z
+  .object({
+    status: z.enum(['ok', 'degraded']),
+    version: z.string(),
+    mode: z.enum(['live', 'offline']).openapi({ description: 'Market data: live from CoinGecko, or offline from recorded responses' }),
+    adapter: z.enum(['paper', 'phoenix']).openapi({ description: 'Where trades run: paper (practice, play money) or phoenix (real funds on Solana mainnet)' }),
+    agent_model: z.boolean().openapi({ description: 'Whether the agent writes with the model (false: templates only)' }),
+    attribution: z.object({ text: z.string(), url: z.string() }),
+    details: HealthDetailsSchema.optional().openapi({ description: 'Only with header x-admin-token matching ADMIN_TOKEN on the server' }),
   })
   .openapi('Health');
 
@@ -73,7 +83,9 @@ const healthRoute = createRoute({
   method: 'get',
   path: '/health',
   tags: ['System'],
-  summary: 'Service health, data mode and CoinGecko plan capabilities',
+  summary: 'Service health, data mode, trading adapter and whether the agent model is on',
+  description: 'Public. Running figures (uptime, database, CoinGecko plan and usage, model usage and cost) come back in details only with header x-admin-token matching the server\'s ADMIN_TOKEN.',
+  request: { headers: z.object({ 'x-admin-token': z.string().optional() }) },
   responses: { 200: { description: 'Health', content: { 'application/json': { schema: HealthSchema } } } },
 });
 
@@ -138,7 +150,7 @@ const getMarketCandlesRoute = createRoute({
   tags: ['Markets'],
   summary: 'OHLC candles for the chart, oldest first (CoinGecko onchain pool OHLCV)',
   description:
-    "Real candles from trades in one deep DEX pool per market (SOL/USDC and cbBTC/USDC on Orca, Solana; WETH/USDC on Uniswap v3, Ethereum), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s.",
+    "Real candles from trades in one deep DEX pool per market (pool.pair names it: mostly against USDC or USDT, for example SOL/USDC on Orca; a few long-tail tokens against SOL), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s on Solana and up to a few minutes on other chains.",
   request: {
     params: SymbolParam,
     query: z.object({
@@ -157,6 +169,24 @@ const getMarketCandlesRoute = createRoute({
     ...errorResponses,
   },
 });
+
+/**
+ * Client IP behind Railway's proxy: x-real-ip, else the last x-forwarded-for entry (the one the
+ * proxy added; earlier entries come from the client and can be made up).
+ */
+export function clientIp(realIp: string | undefined, forwardedFor: string | undefined): string {
+  if (realIp?.trim()) return realIp.trim();
+  const last = forwardedFor?.split(',').map((s) => s.trim()).filter(Boolean).pop();
+  return last ?? 'unknown';
+}
+
+/** Constant-time check of the admin header. No token configured: never admin. */
+export function isAdmin(expected: string | undefined, given: string | undefined): boolean {
+  if (!expected || !given) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 export function createApp(deps: AppDeps) {
   const startedAt = deps.startedAt ?? Date.now();
@@ -177,10 +207,19 @@ export function createApp(deps: AppDeps) {
     cors({
       origin: origins.length ? origins : '*',
       allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Authorization', 'Content-Type'],
+      allowHeaders: ['Authorization', 'Content-Type', 'X-Admin-Token'],
       maxAge: 600,
     }),
   );
+
+  // Sign-in calls write rows before anyone is known, so they are limited per client IP.
+  const authLimit = new KeyedLimit(deps.config.authRatePerMinute ?? 60, 60_000);
+  app.use('/auth/*', async (c, next) => {
+    if (c.req.method === 'POST' && !authLimit.allow(clientIp(c.req.header('x-real-ip'), c.req.header('x-forwarded-for')))) {
+      return c.json({ error: { code: 'rate_limited', message: 'Too many sign-in requests. Try again in a minute.' } }, 429);
+    }
+    await next();
+  });
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
     type: 'http',
@@ -224,35 +263,56 @@ export function createApp(deps: AppDeps) {
       .then(() => true)
       .catch(() => false);
     const s = deps.coingecko.status();
+    const l = deps.llm.stats();
+    const admin = isAdmin(deps.config.adminToken, c.req.header('x-admin-token'));
     return c.json(
       {
         status: dbOk ? ('ok' as const) : ('degraded' as const),
         version: API_VERSION,
-        uptime_s: Math.round((Date.now() - startedAt) / 1000),
         mode: s.mode === 'live' ? ('live' as const) : ('offline' as const),
-        database: { kind: deps.db.kind, ok: dbOk },
-        coingecko: {
-          tier: s.tier,
-          plan: s.plan,
-          rate_limit_per_minute: s.rateLimitPerMinute,
-          capabilities: s.capabilities,
-          requests: { upstream: s.requests.upstream, cache_hits: s.requests.cacheHits, errors: s.requests.errors },
-        },
+        adapter: deps.execution.id === 'phoenix' ? ('phoenix' as const) : ('paper' as const),
+        agent_model: l.mode !== 'off',
         attribution: { text: ATTRIBUTION, url: ATTRIBUTION_URL },
-        llm: (() => {
-          const l = deps.llm.stats();
-          return { mode: l.mode, models: l.models, requests: l.requests, input_tokens: l.input_tokens, output_tokens: l.output_tokens, cost_usd: Number(l.cost_usd.toFixed(5)) };
-        })(),
+        ...(admin
+          ? {
+              details: {
+                uptime_s: Math.round((Date.now() - startedAt) / 1000),
+                database: { kind: deps.db.kind, ok: dbOk },
+                coingecko: {
+                  tier: s.tier,
+                  plan: s.plan,
+                  rate_limit_per_minute: s.rateLimitPerMinute,
+                  capabilities: s.capabilities,
+                  requests: { upstream: s.requests.upstream, cache_hits: s.requests.cacheHits, errors: s.requests.errors },
+                },
+                llm: { mode: l.mode, models: l.models, requests: l.requests, input_tokens: l.input_tokens, output_tokens: l.output_tokens, cost_usd: Number(l.cost_usd.toFixed(5)) },
+              },
+            }
+          : {}),
       },
       200,
     );
   });
 
-  app.openapi(listMarketsRoute, async (c) => c.json(await deps.market.listMarkets(), 200));
+  // While a demo overlay is live for a market, market endpoints show the overlaid price so price
+  // and paper P&L agree on screen. Only the response changes; stored snapshots and stats never see it.
+  const overlay = (symbol: string) => deps.demoFeed.overlayFor(symbol);
+  const scaled = (x: number | null, m: number) => (x === null ? null : x * m);
+
+  app.openapi(listMarketsRoute, async (c) => {
+    const list = await deps.market.listMarkets();
+    const markets = list.markets.map((m) => {
+      const o = overlay(m.symbol);
+      return o ? { ...m, price_usd: scaled(m.price_usd, o.multiplier), change_24h_pct: o.change24hPct } : m;
+    });
+    return c.json({ ...list, markets }, 200);
+  });
 
   app.openapi(getMarketRoute, async (c) => {
     const { symbol } = c.req.valid('param');
-    return c.json(await deps.market.getMarket(symbol), 200);
+    const d = await deps.market.getMarket(symbol);
+    const o = overlay(d.symbol);
+    return c.json(o ? { ...d, price: { ...d.price, usd: scaled(d.price.usd, o.multiplier), change_24h_pct: o.change24hPct } } : d, 200);
   });
 
   app.openapi(getMarketStatsRoute, async (c) => {
@@ -262,13 +322,24 @@ export function createApp(deps: AppDeps) {
 
   app.openapi(getMarketHistoryRoute, async (c) => {
     const { symbol } = c.req.valid('param');
-    return c.json(await deps.market.history(symbol, c.req.valid('query').window), 200);
+    const h = await deps.market.history(symbol, c.req.valid('query').window);
+    const o = overlay(h.symbol);
+    const last = h.points[h.points.length - 1];
+    if (!o || !last) return c.json(h, 200);
+    return c.json({ ...h, points: [...h.points.slice(0, -1), { ...last, price: last.price * o.multiplier }] }, 200);
   });
 
   app.openapi(getMarketCandlesRoute, async (c) => {
     const { symbol } = c.req.valid('param');
     const { interval, limit } = c.req.valid('query');
-    return c.json(await deps.market.candles(symbol, interval, limit), 200);
+    const k = await deps.market.candles(symbol, interval, limit);
+    const o = overlay(k.symbol);
+    const last = k.candles[k.candles.length - 1];
+    if (!o || !last) return c.json(k, 200);
+    // The newest candle closes at the overlaid price; high and low stretch to keep it a valid candle.
+    const close = last.c * o.multiplier;
+    const candle = { ...last, c: close, h: Math.max(last.h, close), l: Math.min(last.l, close) };
+    return c.json({ ...k, candles: [...k.candles.slice(0, -1), candle] }, 200);
   });
 
   registerUserRoutes(app, deps);

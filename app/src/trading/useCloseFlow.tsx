@@ -5,9 +5,10 @@
  * /tx/confirm polls). Returns the starter and the dialog to render.
  */
 import { useEffect, useRef, useState } from "react";
+import { router } from "expo-router";
 import { api } from "../api/client";
 import { useToast } from "../components/overlays";
-import { CloseDialog, type CloseFlow } from "../components/TradeDialogs";
+import { CloseDialog, PendingDialog, type CloseFlow } from "../components/TradeDialogs";
 import { money } from "../lib/format";
 import { haptic } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
@@ -50,7 +51,7 @@ export function useCloseFlow() {
 
   const confirm = async () => {
     const f = flow;
-    if (!f?.build) return;
+    if (!f?.build || f.pending) return;
     const mine = seq.current;
     try {
       const r = await execute(f.build, session.wallet, {
@@ -74,6 +75,13 @@ export function useCloseFlow() {
         setFlow((x) => (x ? { ...x, error: s("trade.err.rebuilt") } : x));
         return;
       }
+      if (codeOf(e) === "still_pending" && e instanceof Error) {
+        // sent, not confirmed yet: lock the dialog so nothing can be sent twice
+        const pending = { signature: e.message, network: f.build.transaction.network };
+        setFlow((x) => (x ? { ...x, stage: null, error: null, pending } : x));
+        account.refresh();
+        return;
+      }
       setFlow((x) => (x ? { ...x, stage: null, error: tradeMessage(e) } : x));
       haptic.error();
     }
@@ -84,7 +92,16 @@ export function useCloseFlow() {
     if (!signedIn) setFlow(null);
   }, [signedIn]);
 
-  const dialog = flow ? (
+  const checkPositions = () => {
+    ++seq.current;
+    setFlow(null);
+    account.refresh();
+    router.navigate("/");
+  };
+
+  const dialog = flow?.pending ? (
+    <PendingDialog pending={flow.pending} onCheck={checkPositions} />
+  ) : flow ? (
     <CloseDialog
       flow={flow}
       hidePnl={hidden.pnl}

@@ -187,6 +187,6 @@ describe('POST /demo/scenario', () => {
     expect(i.status).toBe(400); // the 6%-from-liquidation price is already below 80, so the condition was hit
     const r = await h.call('POST', '/demo/scenario', { scenario: 'reset' });
     expect(r.body.price).toBe(100);
-    expect((await h.call('POST', '/demo/scenario', { scenario: 'dip', market: 'DOGE' })).status).toBe(400);
+    expect((await h.call('POST', '/demo/scenario', { scenario: 'dip', market: 'SHIB' })).status).toBe(400);
   });
 });

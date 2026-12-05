@@ -26,6 +26,7 @@ import { loadSettings, type Settings } from './settings.js';
 import { describeInvalidation, fmtAbsPct, fmtDuration, fmtPct, fmtPrice, quoted, quoteThesis } from './templates.js';
 import { invalidationHit } from './triggers.js';
 import { loadThesis, type Thesis } from './thesis.js';
+import { venueRows } from './venue.js';
 import { historyStats, ToolSession, TOOL_DEFS } from './tools.js';
 
 export const CHECKIN_SYSTEM = `You are sine's market agent. The trader has asked to close a position that is at a loss, and none of their own invalidation conditions has been hit. You write a short check-in they will see next to the close button. The close goes ahead whatever you write, and they can dismiss you in one tap.
@@ -96,7 +97,8 @@ export class CheckinService {
     if (pos.status && pos.status !== 'open') return done({ show: false, reason: 'position_not_open', message: null, card: null });
 
     const point = await this.deps.feed.point(pos.market);
-    const thesis = adapter === 'paper' ? await loadThesis(db, pos.id) : null;
+    const venueRow = adapter === 'paper' ? null : ((await venueRows(db, userId, [pos.id])).get(pos.id) ?? null);
+    const thesis = adapter === 'paper' ? await loadThesis(db, pos.id) : venueRow ? await loadThesis(db, venueRow.id) : null;
     const session = new ToolSession({ db: this.deps.db, feed: this.deps.feed, market: this.deps.market, paper: this.deps.paper, now: this.deps.now }, userId);
     const card = await this.card(userId, pos, point, thesis, settings, session, Boolean(opts.reveal));
 

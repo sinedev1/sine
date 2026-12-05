@@ -53,7 +53,8 @@ export type ChatState = {
   suggestions: string[];
   /** today's questions are used up */
   limited: boolean;
-  send: (text: string) => void;
+  /** `market`: the market the question is about (the chat API takes it as context) */
+  send: (text: string, market?: string) => void;
   retry: (id: string) => void;
   clear: () => Promise<void>;
   reload: () => void;
@@ -69,6 +70,8 @@ export function useChat(userId: string | null): ChatState {
   const [limited, setLimited] = useState(false);
   const busy = useRef(false);
   const gen = useRef(0);
+  // the market each unsent question was about, so a retry keeps it
+  const marketOf = useRef(new Map<string, string>());
 
   const load = useCallback(() => {
     if (!userId) return;
@@ -104,10 +107,12 @@ export function useChat(userId: string | null): ChatState {
     setTyping(true);
     setSuggestions([]);
     const mine = gen.current;
+    const market = marketOf.current.get(localId);
     chatApi
-      .send({ message: text })
+      .send(market ? { message: text, market } : { message: text })
       .then((r) => {
         if (mine !== gen.current) return;
+        marketOf.current.delete(localId);
         setMessages((ms) => [...ms.filter((m) => m.id !== localId), r.user, { ...r.reply, fresh: true }]);
         setSuggestions((r.suggestions ?? []).slice(0, 4));
       })
@@ -132,10 +137,11 @@ export function useChat(userId: string | null): ChatState {
   }, []);
 
   const send = useCallback(
-    (raw: string) => {
+    (raw: string, market?: string) => {
       const text = raw.trim().slice(0, 1000);
       if (!text || busy.current || limited || phase !== "ready") return;
       const id = `local-${++localSeq}`;
+      if (market) marketOf.current.set(id, market);
       setMessages((ms) => [
         ...ms,
         { id, role: "user", text, created_at: new Date().toISOString(), generator: null, position_id: null, state: "sending" },

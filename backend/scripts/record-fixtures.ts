@@ -6,6 +6,7 @@
  *   npm run fixtures:record              # everything
  *   npm run fixtures:record -- history   # only the 1-day chart history (5-minute points)
  *   npm run fixtures:record -- candles   # only the chart candles (onchain pool OHLCV, six intervals)
+ *   npm run fixtures:record -- assets XRP,BNB   # batched calls, plus everything per asset for these only
  */
 import path from 'node:path';
 import { BACKEND_ROOT, config } from '../src/config.js';
@@ -37,12 +38,14 @@ async function main() {
   });
 
   const ids = ASSETS.map((a) => a.coingeckoId);
+  const only = process.argv[2] === 'assets' ? new Set((process.argv[3] ?? '').toUpperCase().split(',').filter(Boolean)) : null;
+  const assets = only ? ASSETS.filter((a) => only.has(a.symbol)) : ASSETS;
   const recordCandles = async () => {
-    for (const a of ASSETS) {
+    for (const a of assets) {
       for (const interval of CANDLE_INTERVALS) {
         const spec = CANDLE_SPEC[interval];
         const p = a.chartPool;
-        await client.poolOhlcv(p.network, p.address, spec.timeframe, spec.aggregate, CANDLE_LIMIT_MAX, ENDPOINT_TTL_MS.onchainOhlcv[interval]);
+        await client.poolOhlcv(p.network, p.address, spec.timeframe, spec.aggregate, CANDLE_LIMIT_MAX, ENDPOINT_TTL_MS.onchainOhlcv[interval], p.token);
       }
       console.log(`recorded candles for ${a.symbol}`);
     }
@@ -60,8 +63,9 @@ async function main() {
   }
   await client.ping();
   await client.simplePrice(ids);
+  await client.coinsMarkets(ids);
   if (client.has('derivativesUnderlyings')) await client.derivativesUnderlyings(ids);
-  for (const a of ASSETS) {
+  for (const a of assets) {
     await client.derivativesTickers(a.coingeckoId);
     await client.marketChart(a.coingeckoId, DAILY_HISTORY_DAYS);
     await client.marketChart(a.coingeckoId, HOURLY_HISTORY_DAYS);

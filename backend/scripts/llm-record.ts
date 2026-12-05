@@ -7,7 +7,7 @@
  *
  * One paper position on an in-memory database with a scripted price path: a thesis draft
  * (fast model), an unusual-move alert (fast), a close check-in (strong) and a recap (fast).
- * At most LLM_MAX_REQUESTS requests in total (default 8; each feature makes 1 to 3). Token use
+ * Each feature makes 1 to 3 requests, under the daily budget. Token use
  * and cost are printed per call and in total. Keys come from the root .env and are never printed.
  */
 import { config } from '../src/config.js';
@@ -27,11 +27,9 @@ if (!config.llm.apiKey) {
 const onlyArg = args[args.indexOf('--only') + 1];
 const only = args.includes('--only') && onlyArg ? new Set(onlyArg.split(',')) : null;
 const want = (f: string) => !only || only.has(f);
-const maxRequests = Number(process.env.LLM_MAX_REQUESTS ?? 8);
 
 const llm = new AnthropicLlm({
   apiKey: config.llm.apiKey,
-  maxRequests,
   recordDir: LLM_FIXTURES_DIR,
   models: config.llm.models,
   logger: (m) => console.log(m),

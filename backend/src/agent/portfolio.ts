@@ -17,6 +17,7 @@ import type { MarketFeed } from '../perps/feed.js';
 import type { Settings } from './settings.js';
 import { fmtAbsPct, fmtPct } from './templates.js';
 import { loadThesis } from './thesis.js';
+import { externalIds } from './venue.js';
 
 export type HideLevel = Settings['hide_pnl'];
 
@@ -61,6 +62,7 @@ export interface Reframed {
   portfolio: { equity_usd: number | null; total_pnl_usd: number | null; total_pnl_pct: number | null; open_pnl_usd: number | null; open_pnl_pct_of_margin: number | null; hidden: boolean; sentence: string };
   positions: ReframedPosition[];
   long_term: { count: number; open_pnl_usd: number | null; open_pnl_pct_of_margin: number | null; hidden: boolean; note: string };
+  plan_score: PlanScore;
   risk: { never_hidden: true; positions_near_liquidation: Array<{ position_id: string; market: string; distance_pct: number | null; level: 'warn' | 'critical' }>; high_severity_alerts: Array<{ message_id: string; kind: string; position_id: string | null; created_at: string; body: string }> };
 }
 
@@ -76,8 +78,39 @@ export interface ReframeInput {
   /** Unmasked position DTOs. */
   positions: PositionDto[];
   account: { equity_usd: number | null; total_pnl_usd: number | null; total_pnl_pct: number | null; unrealized_pnl_usd: number | null; margin_used_usd: number | null };
-  /** Theses only exist for paper positions in this build. */
-  thesesSupported: boolean;
+  /** positions uuid holding the plan for each position id (paper ids map to themselves, venue ids to their row). */
+  rowIds: Map<string, string>;
+}
+
+export interface PlanScore {
+  window_days: number;
+  closes_with_plan: number;
+  followed: number;
+  sentence: string | null;
+}
+
+export const PLAN_SCORE_DAYS = 30;
+
+export function planScoreSentence(closesWithPlan: number, followed: number): string | null {
+  if (!closesWithPlan) return null;
+  return `You followed your plan on ${followed} of ${closesWithPlan} ${closesWithPlan === 1 ? 'close' : 'closes'}.`;
+}
+
+/**
+ * Kept to plan: closes (full or partial) in the window that had a plan, and how many of them
+ * followed it (a line hit, the horizon reached or the target reached when closing). From the
+ * decision log written at close time.
+ */
+export async function planScore(db: Db, userId: string, now: Date, days = PLAN_SCORE_DAYS): Promise<PlanScore> {
+  const since = new Date(now.getTime() - days * 86400_000).toISOString();
+  const { rows } = await db.query<{ with_plan: unknown; followed: unknown }>(
+    `select count(*) filter (where followed_plan is not null) as with_plan, count(*) filter (where followed_plan) as followed
+     from decisions where user_id = $1 and action in ('close', 'reduce') and created_at >= $2 and created_at <= $3`,
+    [userId, since, now.toISOString()],
+  );
+  const withPlan = Number(rows[0]?.with_plan ?? 0);
+  const followed = Number(rows[0]?.followed ?? 0);
+  return { window_days: days, closes_with_plan: withPlan, followed, sentence: planScoreSentence(withPlan, followed) };
 }
 
 export async function reframe(inp: ReframeInput): Promise<Reframed> {
@@ -89,14 +122,18 @@ export async function reframe(inp: ReframeInput): Promise<Reframed> {
     if (p.status !== 'open') continue;
     const point = await inp.feed.point(p.market).catch(() => null);
     const sd = point?.dailyStdevPct ?? null;
-    const thesis = inp.thesesSupported ? await loadThesis(inp.db, p.id).catch(() => null) : null;
+    const rowId = inp.rowIds.get(p.id);
+    const thesis = rowId ? await loadThesis(inp.db, rowId).catch(() => null) : null;
     const longTerm = p.horizon_class === 'long';
     const level = effectiveLevel(settings.hide_pnl, { longTerm, reveal });
     const hidden = level !== 'show';
 
     let horizon: ReframedPosition['horizon'] = null;
-    if (thesis?.horizon_ends_at && p.opened_at) {
-      const start = new Date(p.opened_at).getTime();
+    // Phoenix reports no open time: a venue plan counts from when sine first saw the position.
+    const openedAt =
+      p.opened_at ?? (thesis && rowId ? ((await inp.db.query<{ opened_at: unknown }>(`select opened_at from positions where id = $1`, [rowId])).rows[0]?.opened_at ?? null) : null);
+    if (thesis?.horizon_ends_at && openedAt) {
+      const start = new Date(openedAt as string | Date).getTime();
       const end = new Date(thesis.horizon_ends_at).getTime();
       const elapsed = (now.getTime() - start) / 86400_000;
       const total = (end - start) / 86400_000;
@@ -176,16 +213,18 @@ export async function reframe(inp: ReframeInput): Promise<Reframed> {
     `select id, kind, position_id, created_at, body from agent_messages where user_id = $1 and severity = 'high' and dismissed_at is null order by created_at desc limit 10`,
     [inp.userId],
   );
+  const ext = await externalIds(inp.db, rows.map((x) => String(x.position_id ?? '')));
   return {
     portfolio,
     positions: out,
     long_term,
+    plan_score: await planScore(inp.db, inp.userId, now),
     risk: {
       never_hidden: true,
       positions_near_liquidation: out
         .filter((p) => p.liquidation.level === 'warn' || p.liquidation.level === 'critical')
         .map((p) => ({ position_id: p.position_id, market: p.market, distance_pct: p.liquidation.distance_pct, level: p.liquidation.level as 'warn' | 'critical' })),
-      high_severity_alerts: rows.map((x) => ({ message_id: String(x.id), kind: String(x.kind), position_id: x.position_id ?? null, created_at: new Date(x.created_at).toISOString(), body: String(x.body) })),
+      high_severity_alerts: rows.map((x) => ({ message_id: String(x.id), kind: String(x.kind), position_id: x.position_id ? (ext.get(x.position_id) ?? x.position_id) : null, created_at: new Date(x.created_at).toISOString(), body: String(x.body) })),
     },
   };
 }

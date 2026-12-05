@@ -307,6 +307,27 @@ export class PaperAdapter implements PerpAdapter {
     return this.accountFor(await this.user(wallet));
   }
 
+  /**
+   * Start the practice account over: open positions are removed (their plans and conditions go
+   * with them, so the trigger engine has nothing left to watch), unconfirmed built transactions
+   * are dropped, and the account goes back to the starting balance with zero realized P&L, fees
+   * and funding. Closed and liquidated positions, decisions, alerts and recaps are kept as history.
+   */
+  async reset(userId: string): Promise<{ removedPositions: number }> {
+    const now = this.now().toISOString();
+    return this.db.asUser(userId).transaction(async (tx) => {
+      await tx.query(`delete from pending_txs where user_id = $1 and adapter = 'paper' and confirmed_at is null`, [userId]);
+      const del = await tx.query(`delete from positions where user_id = $1 and adapter = 'paper' and status = 'open' returning id`, [userId]);
+      await this.ensureAccount(tx, userId);
+      await tx.query(
+        `update paper_accounts set balance_usd = $2, starting_balance_usd = $2, realized_pnl_usd = 0, fees_paid_usd = 0, funding_paid_usd = 0, updated_at = $3
+         where user_id = $1`,
+        [userId, this.config.startingBalanceUsd, now],
+      );
+      return { removedPositions: del.rows.length };
+    });
+  }
+
   // ---------------------------------------------------------------- funding and liquidation
 
   /**

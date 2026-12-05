@@ -2,15 +2,26 @@
  * Settings: every switch from GET /settings, saved with PUT /settings as it
  * changes (any subset; trigger thresholds merge per trigger). Hide numbers has
  * three levels and is honoured across the app with a one-tap reveal.
+ *
+ * Practice accounts can start over with $10,000 (POST /paper/reset, after a
+ * confirm). The Demo section (POST /demo/scenario on a held market) shows only
+ * when GET /demo/access answers { allowed: true }; any error means it stays hidden.
  */
+import { useState } from "react";
 import { router } from "expo-router";
 import { View } from "react-native";
-import type { Settings, SettingsUpdate, TriggerKind } from "../api/types";
+import { api } from "../api/client";
+import { usePolled } from "../api/hooks";
+import type { DemoScenarioRequest, Settings, SettingsUpdate, TriggerKind } from "../api/types";
 import { Choice, Page, SectionTitle, SettingRow, Stepper, Toggle } from "../components/controls";
-import { useToast } from "../components/overlays";
+import { ConfirmDialog, useToast } from "../components/overlays";
 import { Button, LinkButton, T } from "../components/primitives";
 import { Loading } from "../components/status";
+import { haptic } from "../lib/motion";
+import { useAccount } from "../session/AccountProvider";
+import { useAgentFeed } from "../session/AgentFeedProvider";
 import { useSession } from "../session/SessionProvider";
+import { tradeMessage } from "../trading/messages";
 import { t as s, type StringKey } from "../strings";
 import { color as C, space } from "../theme/tokens";
 
@@ -42,9 +53,57 @@ const TRIGGERS: { kind: TriggerKind; label: StringKey; line: StringKey; threshol
   { kind: "normal_move", label: "settings.t.normal", line: "settings.t.normalLine" },
 ];
 
+const DEMO: { scenario: DemoScenarioRequest["scenario"]; label: Parameters<typeof s>[0] }[] = [
+  { scenario: "dip", label: "demo.dip" },
+  { scenario: "near_liquidation", label: "demo.nearLiq" },
+  { scenario: "reset", label: "demo.reset" },
+];
+
 export default function SettingsScreen() {
-  const { status, settings, updateSettings, kind, wallet, signOut, revealed, setRevealed } = useSession();
+  const { status, settings, updateSettings, kind, wallet, signOut, revealed, setRevealed, userId } = useSession();
+  const account = useAccount();
+  const { feed } = useAgentFeed();
   const toast = useToast();
+  const signedIn = status === "signedIn";
+  const practiceAccount = account.simulated === true;
+  // demo controls: only when the backend says so; a missing route or any error means no
+  const demoAccess = usePolled(signedIn && userId ? `demo:${userId}` : null, () => api.demoAccess().catch(() => ({ allowed: false })), 300_000);
+  const demoAllowed = demoAccess.data?.allowed === true;
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [demoPick, setDemoPick] = useState<string | null>(null);
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
+  const heldMarkets = [...new Set(account.open.map((p) => p.market))];
+  const demoMarket = demoPick && heldMarkets.includes(demoPick) ? demoPick : (heldMarkets[0] ?? null);
+
+  const resetPractice = () => {
+    setResetting(true);
+    setResetError(null);
+    api
+      .paperReset()
+      .then(() => {
+        setResetOpen(false);
+        haptic.success();
+        toast({ text: s("reset.done"), icon: "check", tone: "plain" });
+        return account.refresh();
+      })
+      .catch((e) => setResetError(tradeMessage(e)))
+      .finally(() => setResetting(false));
+  };
+
+  const runDemo = (scenario: DemoScenarioRequest["scenario"]) => {
+    if (!demoMarket || demoBusy) return;
+    setDemoBusy(scenario);
+    api
+      .demoScenario({ scenario, market: demoMarket })
+      .then((r) => {
+        toast({ text: r.fired.length > 0 ? s("demo.fired", { n: r.fired.length }) : s("demo.done"), icon: "agent", tone: "plain" });
+        return Promise.all([account.refresh(), feed.refresh()]);
+      })
+      .catch((e) => toast({ text: tradeMessage(e), icon: "info", tone: "plain" }))
+      .finally(() => setDemoBusy(null));
+  };
 
   const save = (u: SettingsUpdate) =>
     updateSettings(u).catch(() => toast({ text: s("settings.saveFailed"), icon: "info", tone: "plain" }));
@@ -219,12 +278,71 @@ export default function SettingsScreen() {
         label={kind === "practice" ? s("acct.practice") : s("acct.phantom")}
         line={`${wallet?.address.slice(0, 4)}…${wallet?.address.slice(-4)} · ${kind === "practice" ? s("acct.practiceLine") : s("acct.phantomLine")}`}
       />
-      {kind === "phantom" && (
+      {kind === "phantom" && account.simulated === false && (
         <View style={{ marginBottom: space[4] }}>
           <LinkButton label={s("nav.venue")} onPress={() => router.push("/venue")} />
         </View>
       )}
-      <Button tone="quiet" label={s("acct.signOut")} onPress={() => void signOut().then(() => router.replace("/welcome"))} />
+      {practiceAccount && (
+        <SettingRow
+          label={s("reset.row")}
+          line={s("reset.line")}
+          control={
+            <Button
+              tone="quiet"
+              icon="refresh"
+              label={s("reset.button")}
+              onPress={() => {
+                setResetError(null);
+                setResetOpen(true);
+              }}
+            />
+          }
+        />
+      )}
+
+      {demoAllowed && (
+        <>
+          <SectionTitle title={s("demo.title")} line={s("demo.line")} />
+          {heldMarkets.length === 0 ? (
+            <T step="small" tone={C.inkSoft}>
+              {s("demo.needPosition")}
+            </T>
+          ) : (
+            <View style={{ gap: space[3] }}>
+              {heldMarkets.length > 1 && <Choice label={s("demo.market")} value={demoMarket} onChange={setDemoPick} options={heldMarkets.map((m) => ({ value: m, label: m }))} />}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+                {DEMO.map((d) => (
+                  <Button
+                    key={d.scenario}
+                    tone="quiet"
+                    label={demoBusy === d.scenario ? s("demo.running") : s(d.label, { market: demoMarket ?? "" })}
+                    disabled={!!demoBusy}
+                    onPress={() => runDemo(d.scenario)}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+        </>
+      )}
+
+      <View style={{ marginTop: space[5] }}>
+        <Button tone="quiet" label={s("acct.signOut")} onPress={() => void signOut().then(() => router.replace("/welcome"))} />
+      </View>
+
+      <ConfirmDialog
+        visible={resetOpen}
+        tone="trough"
+        icon="refresh"
+        title={s("reset.title")}
+        body={s("reset.body")}
+        confirmLabel={s("reset.confirm")}
+        busyLabel={resetting ? s("reset.resetting") : null}
+        error={resetError}
+        onCancel={() => !resetting && setResetOpen(false)}
+        onConfirm={resetPractice}
+      />
     </Page>
   );
 }

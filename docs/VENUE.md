@@ -83,7 +83,7 @@ Docs only:
 
 ## Open risks
 
-1. **No Phoenix devnet.** A live execution demo spends real USDC on mainnet. the owner must approve this; OVERRIDES forbids sending without his say-so.
+1. **No Phoenix devnet.** A live execution demo spends real USDC on mainnet. The owner must approve this, and signs and sends every transaction.
 2. **Geo and gating.** The docs say Phoenix is unavailable in the US, and the exchange runs in `gated` mode. Registration goes through Phoenix's co-signing endpoint, which may refuse some wallets or regions. Untested until a real registration runs; do that early, in one sitting.
 3. **SDK churn.** Four releases in three days. Pin 0.12.1. `engines` says bun, but Node 26 worked for everything here.
 4. **Mobile flow.** Registration needs sign-without-send (the backend submits to Phoenix). Orders and deposits can use sign-and-send. The app must support both.

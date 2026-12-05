@@ -48,7 +48,7 @@ describe('GET /markets/{symbol}/history', () => {
   it('defaults to 1d and rejects unknown windows and markets', async () => {
     expect((await get('/markets/BTC/history')).body.window).toBe('1d');
     expect((await get('/markets/SOL/history?window=5m')).status).toBe(400);
-    expect((await get('/markets/DOGE/history')).status).toBe(404);
+    expect((await get('/markets/SHIB/history')).status).toBe(404);
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CapabilityUnavailableError, CoinGeckoClient, CoinGeckoError } from '../src/market/coingecko/client.js';
 import { FixtureMissingError, FixtureTransport, fixtureName, type CgRequest, type CgResponse, type Transport } from '../src/market/coingecko/transport.js';
+import { ASSETS } from '../src/market/assets.js';
 import { FIXTURES_DIR } from '../src/services.js';
 
 /** Scripted transport: answers from a queue of responses per path and counts calls. */
@@ -89,6 +90,12 @@ describe('CoinGecko client', () => {
 });
 
 describe('fixtures', () => {
+  it('keeps long fixture names under the file name limit, still unique', () => {
+    const many = (n: number) => ({ path: '/simple/price', params: { ids: Array.from({ length: n }, (_, i) => `coin-number-${i}`).join(','), vs_currencies: 'usd' } });
+    expect(fixtureName(many(30)).length).toBeLessThan(200);
+    expect(fixtureName(many(30))).not.toBe(fixtureName(many(31)));
+  });
+
   it('names fixtures deterministically regardless of param order', () => {
     expect(fixtureName({ path: '/simple/price', params: { vs_currencies: 'usd', ids: 'a,b' } })).toBe(
       fixtureName({ path: '/simple/price', params: { ids: 'a,b', vs_currencies: 'usd' } }),
@@ -97,10 +104,12 @@ describe('fixtures', () => {
 
   it('serves recorded responses offline for every request the market module makes', async () => {
     const cg = new CoinGeckoClient({ fixturesDir: FIXTURES_DIR, offline: true });
-    const ids = ['solana', 'bitcoin', 'ethereum'];
+    const ids = ASSETS.map((a) => a.coingeckoId);
     const price = await cg.simplePrice(ids);
-    expect(price.solana?.usd).toBeGreaterThan(0);
-    expect((await cg.derivativesUnderlyings(ids)).length).toBe(3);
+    for (const id of ids) expect(price[id]?.usd, id).toBeGreaterThan(0);
+    expect((await cg.derivativesUnderlyings(ids)).length).toBe(ids.length);
+    const facts = await cg.coinsMarkets(ids);
+    expect(facts.map((f) => f.id).sort()).toEqual([...ids].sort());
     for (const id of ids) {
       expect((await cg.derivativesTickers(id)).length).toBeGreaterThan(0);
       expect((await cg.marketChart(id, 365)).prices.length).toBeGreaterThan(300);

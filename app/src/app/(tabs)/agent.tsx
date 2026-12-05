@@ -4,22 +4,28 @@
  * merged by time into the same thread. The composer sits above the tab bar
  * and rides up with the keyboard. If the chat endpoint is not there yet the
  * thread shows the notes only, with the composer switched off.
+ *
+ * The feed comes from AgentFeedProvider (one poll for the whole app). Tapping a
+ * note shows why it fired. Opened from a market's "Ask the agent" chip
+ * (params market + ask), questions carry that market until the chip is cleared.
  */
 import { useMemo, useRef, useState, type ComponentRef } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
 import { useChat, type ThreadMessage } from "../../api/chat";
-import { usePolled } from "../../api/hooks";
 import type { AgentMessage } from "../../api/types";
 import { Icon } from "../../brand/Icon";
+import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
 import { Composer } from "../../components/chat/Composer";
 import { ConfirmDialog, useToast } from "../../components/overlays";
 import { EmptyState } from "../../components/Positions";
 import { LinkButton, T } from "../../components/primitives";
 import { Loading } from "../../components/status";
+import { useAccount } from "../../session/AccountProvider";
+import { useAgentFeed } from "../../session/AgentFeedProvider";
 import { useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
 import { color as C, radius, space } from "../../theme/tokens";
@@ -32,7 +38,16 @@ type Item =
   | { kind: "loadError"; key: string; retry: () => void }
   | { kind: "quiet"; key: string };
 
-const STARTERS = () => [s("chat.starter1"), s("chat.starter2"), s("chat.starter3"), s("chat.starter4")];
+// Every starter is answerable from what the agent has: positions, plans, price,
+// funding, liquidation distance and the market's move history. It has no news
+// source, so nothing asks why a market moved.
+const STARTERS = (market: string | null) => [s("chat.starter1"), s("chat.starter2"), s("chat.starter3"), ...(market ? [s("chat.starter4", { market })] : [])];
+/** Opened from a market: questions about that market (the first two only when it is held). */
+const MARKET_STARTERS = (market: string, held: boolean) => [
+  ...(held ? [s("chat.mStarterPlan", { market }), s("chat.mStarterLiq", { market })] : []),
+  s("chat.starter4", { market }),
+  s("chat.mStarterFunding", { market }),
+];
 const time = (iso: string) => {
   const v = Date.parse(iso);
   return Number.isFinite(v) ? v : 0;
@@ -42,8 +57,18 @@ export default function AgentTab() {
   const { userId } = useSession();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const feed = usePolled(userId && `feed:${userId}`, () => api.agentFeed({ limit: 50 }), 60_000);
+  const { feed } = useAgentFeed();
   const chat = useChat(userId);
+  const open = useAccount().open;
+  const heldMarket = open[0]?.market ?? null;
+  const [detail, setDetail] = useState<AgentMessage | null>(null);
+  // "Ask the agent" on a market screen: questions carry that market until cleared
+  const params = useLocalSearchParams<{ market?: string; ask?: string }>();
+  const askKey = typeof params.ask === "string" ? params.ask : null;
+  const askMarket = typeof params.market === "string" && params.market ? params.market : null;
+  // each ask has its own key, so clearing one does not hide the next
+  const [clearedAsk, setClearedAsk] = useState<string | null>(null);
+  const about = askKey && askMarket && clearedAsk !== askKey ? askMarket : null;
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -69,7 +94,7 @@ export default function AgentTab() {
 
   const sendNow = (q: string) => {
     atEnd.current = true;
-    chat.send(q);
+    chat.send(q, about ?? undefined);
   };
 
   const chatMsgs = chat.phase === "ready" ? chat.messages : [];
@@ -92,7 +117,7 @@ export default function AgentTab() {
 
   const dismiss = (id: string) => {
     setGone((g) => new Set(g).add(id));
-    api.dismissMessage(id).catch(() => {
+    api.dismissMessage(id).then(() => feed.refresh()).catch(() => {
       setGone((g) => {
         const n = new Set(g);
         n.delete(id);
@@ -106,7 +131,7 @@ export default function AgentTab() {
   const render = ({ item }: { item: Item }) => {
     switch (item.kind) {
       case "alert":
-        return <AlertBubble m={item.m} onOpen={openMarket} onDismiss={() => dismiss(item.m.id)} />;
+        return <AlertBubble m={item.m} onPress={() => setDetail(item.m)} onDismiss={() => dismiss(item.m.id)} />;
       case "chat":
         return item.m.role === "user" ? (
           <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => chat.retry(item.m.id) : undefined} />
@@ -140,7 +165,14 @@ export default function AgentTab() {
         : feed.data && !feed.data.agent_enabled
           ? s("feed.agentOff")
           : null;
-  const chips = chat.phase !== "ready" || chat.typing || chat.limited ? [] : hasChat && chat.suggestions.length > 0 ? chat.suggestions : STARTERS();
+  const chips =
+    chat.phase !== "ready" || chat.typing || chat.limited
+      ? []
+      : hasChat && chat.suggestions.length > 0
+        ? chat.suggestions
+        : about
+          ? MARKET_STARTERS(about, open.some((p) => p.market === about))
+          : STARTERS(heldMarket);
 
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }} testID="agent-chat">
@@ -198,6 +230,23 @@ export default function AgentTab() {
               <View key={item.key}>{render({ item })}</View>
             ))}
           </ScrollView>
+          {about && chat.phase === "ready" && (
+            <View style={{ flexDirection: "row", paddingHorizontal: space[4], paddingTop: space[2] }}>
+              <Pressable
+                testID="chat-about"
+                onPress={() => setClearedAsk(askKey)}
+                accessibilityRole="button"
+                accessibilityLabel={s("chat.aboutClear", { market: about })}
+                hitSlop={6}
+                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1], height: 32, paddingLeft: space[3], paddingRight: space[2], borderRadius: radius.round, backgroundColor: pressed ? C.stone : C.sand })}
+              >
+                <T step="small" weight="medium">
+                  {s("chat.about", { market: about })}
+                </T>
+                <Icon name="close" size={14} color={C.inkSoft} />
+              </Pressable>
+            </View>
+          )}
           <Composer
             onSend={sendNow}
             disabled={chat.phase !== "ready" || chat.limited}
@@ -208,6 +257,15 @@ export default function AgentTab() {
           />
         </KeyboardAvoidingView>
       )}
+
+      <AlertDetailSheet
+        m={detail}
+        onClose={() => setDetail(null)}
+        onOpenMarket={(market) => {
+          setDetail(null);
+          openMarket(market);
+        }}
+      />
 
       <ConfirmDialog
         visible={confirmClear}

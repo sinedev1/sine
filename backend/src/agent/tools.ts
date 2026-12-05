@@ -18,7 +18,7 @@ import { loadThesis } from './thesis.js';
 export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: 'get_price',
-    description: 'Current price and rolling 24h change for a market (SOL, BTC or ETH).',
+    description: 'Current price and rolling 24h change for a market, by ticker (for example SOL, BTC, ETH, JUP, BONK).',
     input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
   },
   {

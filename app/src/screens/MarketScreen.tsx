@@ -1,8 +1,11 @@
 /**
- * One market, on one phone screen: the big price and its 24 hour move, the
- * candle chart with small timeframe pills, your position here as one card, one
- * line about funding and a "More" row for everything else. Long and Short sit
- * in a bar at the bottom; with a position open the bar closes it.
+ * One market, on one phone screen: the big price and its 24 hour move, what
+ * the agent has to say here (how unusual today's move is, its latest note on
+ * this market, and "Ask the agent"), the candle chart with small timeframe pills, your position here as one card,
+ * then the Stats (funding, open interest, volume, ranges, venues; see
+ * MarketStats) and the data attribution, all on the page with no extra tap.
+ * Long and Short sit in a bar at the bottom; with a position open the bar
+ * closes it.
  *
  * Rendering: the polls (price, candles, account) re-render this screen every
  * few seconds. The charts are memoized and get stable props (the position
@@ -10,8 +13,9 @@
  * a tap in a sheet does not redraw a hundred-odd SVG nodes.
  *
  * Data: GET /markets/:symbol (price, funding, context), /markets/:symbol/history
- * (the line), /portfolio via AccountProvider (the position), and
- * /positions/:id/thesis for the plan's one line.
+ * (the line), /portfolio via AccountProvider (the position), the agent feed via
+ * AgentFeedProvider, and /positions/:id/thesis for the plan's one line.
+ * Without real price data the chart says so; it never draws a made-up line.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, ScrollView, useWindowDimensions, View, type ViewStyle } from "react-native";
@@ -24,8 +28,10 @@ import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { ScreenHeader } from "../components/controls";
 import { Sheet, useToast } from "../components/overlays";
+import { MarketStats } from "../components/MarketStats";
 import { Pnl, SideTag, toSide } from "../components/Positions";
-import { Button, LinkButton, ring, T } from "../components/primitives";
+import { Button, LinkButton, Pill, QuietTag, ring, T } from "../components/primitives";
+import { AlertDetailSheet } from "../components/chat/AlertDetail";
 import { ErrorState, StaleNote } from "../components/status";
 import { ThesisSheet } from "../components/ThesisSheet";
 import { Figure } from "../components/TradeDialogs";
@@ -34,15 +40,16 @@ import { WaveChart, type StagePosition } from "../components/WaveChart";
 import { money, pctFromPct, priceParts, priceText } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { Enter, FadeInView, FlashText, haptic, PressableScale, Skeleton } from "../lib/motion";
-import { waveName } from "../lib/markets";
-import { historySeries, placeholderSeries } from "../lib/series";
+import { isPracticeOnly, waveName } from "../lib/markets";
+import { historySeries } from "../lib/series";
 import { useAccount } from "../session/AccountProvider";
+import { useAgentFeed } from "../session/AgentFeedProvider";
+import type { AgentMessage } from "../api/types";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
 import { color as C, font, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
 
-const compactUsd = (v: number) => (v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : money(v));
 
 export function MarketScreen({ symbol }: { symbol: string }) {
   const insets = useSafeAreaInsets();
@@ -68,10 +75,12 @@ export function MarketScreen({ symbol }: { symbol: string }) {
   const timeframe = CANDLE_INTERVALS.find((x) => x.id === interval)?.history ?? "1h";
   const history = useHistory(symbol, timeframe, useLine);
   const [scrub, setScrub] = useState<Candle | null>(null);
-  const [sheet, setSheet] = useState<"more" | "position" | null>(null);
+  const [sheet, setSheet] = useState<"position" | null>(null);
   const [plan, setPlan] = useState<"new" | "edit" | null>(null);
   const [chartW, setChartW] = useState(0);
+  const [note, setNote] = useState<AgentMessage | null>(null);
   const close = useCloseFlow();
+  const agentNote = useAgentFeed().latestFor(symbol);
 
   const signedIn = session.status === "signedIn";
   const summary = markets.data?.markets.find((m) => m.symbol === symbol) ?? null;
@@ -130,23 +139,14 @@ export function MarketScreen({ symbol }: { symbol: string }) {
   );
 
   const real = history.data && history.data.symbol === symbol && history.data.window === timeframe ? history.data : null;
-  const series = useMemo(() => {
-    if (price === null) return [];
-    if (real && real.points.length > 1) return historySeries(real.points, price);
-    return placeholderSeries({
-      symbol,
-      timeframe,
-      now,
-      price,
-      change24hPct: change,
-      typicalDailyMovePct: d?.volatility.typical_daily_move_pct ?? summary?.typical_daily_move_pct ?? null,
-    });
-  }, [symbol, timeframe, now, price, d, summary, real, change]);
-  const illustrative = !(real && real.points.length > 1);
+  // only real prices: with no history there is no line (never a made-up one)
+  const series = useMemo(() => (price !== null && real && real.points.length > 1 ? historySeries(real.points, price) : []), [price, real]);
+  const candlesReady = !useLine && !!candleRows && candleRows.length > 1;
+  const lineReady = useLine && series.length > 1;
+  const chartLoading = (!useLine && candles.loading) || (useLine && history.loading && !real);
+  const move24h = d?.volatility.move_24h.sentence ?? null;
 
-  const rate = d?.funding?.rate_pct ?? summary?.funding_rate_pct ?? null;
-  const pull =
-    rate === null ? s("app.pullUnknown") : rate === 0 ? s("app.pullFlat") : s(rate > 0 ? "app.pullCrestPays" : "app.pullTroughPays", { rate: pctFromPct(Math.abs(rate), 3) });
+  const practice = isPracticeOnly(d ?? summary);
 
   const unknown = detail.error?.kind === "http" && detail.error.code === "unknown_market";
   const stale = !!d && !!detail.error && !unknown;
@@ -175,6 +175,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             <T step="bodyL" weight="medium">
               {waveName(symbol)}
             </T>
+            {practice && <QuietTag label={s("market.practiceOnly")} />}
           </View>
         }
       />
@@ -194,6 +195,8 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             value={scrub ? null : price}
             accessibilityLabel={`${s("market.price")} ${priceText(symbol, scrub ? scrub.c : price)}`}
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
             style={[text("displayXl", { size: 52, line: 1.15 }), { fontVariant: ["tabular-nums"], marginTop: space[1] }]}
           >
             {(scrub ? priceParts(symbol, scrub.c) : parts).whole}
@@ -215,9 +218,32 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             </View>
           ) : null}
 
-          {/* chart: candles, or the wave line while candles are not served */}
+          {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
+          {!scrub && (move24h || agentNote || signedIn) && (
+            <View style={{ marginTop: space[3], gap: space[2] }}>
+              {move24h && (
+                <T testID="move-24h" step="small" tone={C.inkSoft} figures>
+                  {move24h}
+                </T>
+              )}
+              {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
+              {signedIn && (
+                <View style={{ flexDirection: "row" }}>
+                  <Pill
+                    variant="small"
+                    icon="agent"
+                    label={s("market.askAgent")}
+                    accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
+                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()) } })}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* chart: candles, or the line from /history while candles are not served; real data only */}
           <View style={{ marginTop: space[3], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
-            {chartW > 0 && !useLine && candleRows && candleRows.length > 1 ? (
+            {chartW > 0 && candlesReady && candleRows ? (
               <FadeInView key={candles.data!.interval} style={{ opacity: switching ? 0.35 : 1 }}>
                 <CandleChart
                   width={chartW}
@@ -230,9 +256,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                   aria={candleAria}
                 />
               </FadeInView>
-            ) : chartW > 0 && !useLine && candles.loading ? (
-              <Skeleton width="100%" height={chartH} style={{ borderRadius: radius.lg }} />
-            ) : chartW > 0 && useLine && series.length > 1 ? (
+            ) : chartW > 0 && lineReady ? (
               <WaveChart
                 width={chartW}
                 height={chartH}
@@ -241,8 +265,17 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                 timeframe={timeframe}
                 now={now}
                 position={stagePosition}
-                aria={`${waveName(symbol)}, ${priceText(symbol, price)}${illustrative ? ", illustrative" : ""}`}
+                aria={`${waveName(symbol)}, ${priceText(symbol, price)}`}
               />
+            ) : chartW > 0 && chartLoading ? (
+              <Skeleton width="100%" height={chartH} style={{ borderRadius: radius.lg }} />
+            ) : chartW > 0 ? (
+              <View testID="chart-empty" style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: space[2], borderRadius: radius.lg, backgroundColor: C.shell }}>
+                <Icon name="markets" size={28} color={C.inkSoft} />
+                <T step="small" tone={C.inkSoft} style={{ textAlign: "center", paddingHorizontal: space[5] }}>
+                  {s("market.noChart")}
+                </T>
+              </View>
             ) : null}
           </View>
           <View style={{ marginTop: space[2] }}>
@@ -295,25 +328,38 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             </Enter>
           )}
 
-          {/* one line of context, then everything else behind More */}
-          <PressableScale
-            testID="more-row"
-            haptic="selection"
-            dim
-            scaleTo={0.99}
-            onPress={() => setSheet("more")}
-            accessibilityRole="button"
-            accessibilityLabel={s("market.more")}
-            style={(st) => [{ marginTop: space[3], minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[2] } as ViewStyle, ring(st.focused)]}
-          >
-            <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ flex: 1 }}>
-              {rate === null ? `${s("app.pull")}: ${s("app.pullUnknown")}` : rate === 0 ? s("market.pullFlat") : s(rate > 0 ? "market.pullCrest" : "market.pullTrough", { rate: pctFromPct(Math.abs(rate), 3) })}
+          {practice && account.simulated === false && (
+            <T step="small" tone={C.inkSoft} style={{ marginTop: space[3] }}>
+              {s("market.practiceOnlyLine")}
             </T>
-            <T step="small" weight="medium">
-              {s("market.moreShort")}
+          )}
+
+          <MarketStats symbol={symbol} d={d} summary={summary} position={position} positionHidden={pHidden} />
+
+          {/* where the numbers come from, kept on the page (CoinGecko attribution) */}
+          <View testID="market-sources" style={{ gap: space[2], marginTop: space[5], paddingTop: space[3], borderTopWidth: 1, borderTopColor: C.sand }}>
+            <T step="small" tone={C.inkSoft}>
+              {useLine ? s("market.chartLineWave") : s("market.chartLine")}
             </T>
-            <Icon name="chevron-right" size={18} color={C.inkSoft} />
-          </PressableScale>
+            {!useLine && candles.data?.pool && (
+              <T step="small" tone={C.inkSoft}>
+                {s("market.pool", { dex: candles.data.pool.dex, pair: candles.data.pool.pair })}
+              </T>
+            )}
+            {!useLine && !!candles.data?.attribution?.text && candles.data.attribution.text !== (d?.source.attribution || s("app.attribution")) && (
+              <LinkButton label={candles.data.attribution.text} accessibilityRole="link" onPress={() => Linking.openURL(candles.data?.attribution?.url || "https://www.coingecko.com")} />
+            )}
+            <LinkButton
+              label={d?.source.attribution || s("app.attribution")}
+              accessibilityRole="link"
+              onPress={() => Linking.openURL(d?.source.attribution_url || "https://www.coingecko.com")}
+            />
+            {d?.source.mode === "offline" && (
+              <T step="small" tone={C.inkSoft}>
+                {s("app.recorded")}
+              </T>
+            )}
+          </View>
         </ScrollView>
       )}
 
@@ -341,61 +387,6 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           )}
         </View>
       )}
-
-      <Sheet visible={sheet === "more"} title={s("market.moreTitle", { market: waveName(symbol) })} onClose={closeSheet} testID="more-sheet">
-        <View style={{ gap: space[2], paddingBottom: space[4] }}>
-          <T step="body" weight="medium">
-            {s("app.pullFirst")}
-          </T>
-          <T step="small" figures>
-            {pull}
-          </T>
-          <T step="small" tone={C.inkSoft}>
-            {s("app.tipPull")}
-          </T>
-        </View>
-        {d?.volatility.move_24h.sentence && (
-          <T step="small" figures style={{ paddingBottom: space[3] }}>
-            {d.volatility.move_24h.sentence}
-          </T>
-        )}
-        {d?.volatility.typical_daily_move_pct != null && <Figure label={s("market.typicalDay")} value={s("market.typicalDayValue", { pct: pctFromPct(d.volatility.typical_daily_move_pct, 1) })} />}
-        {d?.open_interest?.usd != null && (
-          <Figure
-            label={s("market.openInterest")}
-            value={
-              compactUsd(d.open_interest.usd) +
-              (d.open_interest.change_24h_pct != null
-                ? ` · ${s("market.oiChange", { dir: d.open_interest.change_24h_pct >= 0 ? s("extra.rising") : s("extra.falling"), pct: pctFromPct(Math.abs(d.open_interest.change_24h_pct), 1) })}`
-                : "")
-            }
-          />
-        )}
-        {d?.price.volume_24h_usd != null && <Figure label={s("market.volume")} value={compactUsd(d.price.volume_24h_usd)} />}
-        <View style={{ gap: space[2], paddingTop: space[4] }}>
-          <T step="body" weight="medium">
-            {s("market.chartAbout")}
-          </T>
-          <T step="small" tone={C.inkSoft}>
-            {useLine ? s("market.chartLineWave") : s("market.chartLine")}
-          </T>
-          {!useLine && candles.data?.pool && (
-            <T step="small" tone={C.inkSoft}>
-              {s("market.pool", { dex: candles.data.pool.dex, pair: candles.data.pool.pair })}
-            </T>
-          )}
-          <LinkButton
-            label={(!useLine && candles.data?.attribution?.text) || d?.source.attribution || s("app.attribution")}
-            accessibilityRole="link"
-            onPress={() => Linking.openURL((!useLine && candles.data?.attribution?.url) || d?.source.attribution_url || "https://www.coingecko.com")}
-          />
-          {d?.source.mode === "offline" && (
-            <T step="small" tone={C.inkSoft}>
-              {s("app.recorded")}
-            </T>
-          )}
-        </View>
-      </Sheet>
 
       {position && (
         <Sheet visible={sheet === "position"} title={s("pos.detailTitle", { market: waveName(symbol) })} onClose={closeSheet} testID="position-sheet">
@@ -427,8 +418,42 @@ export function MarketScreen({ symbol }: { symbol: string }) {
       )}
 
       {close.dialog}
+      <AlertDetailSheet m={note} onClose={() => setNote(null)} />
       {plan && position && <ThesisSheet target={planTarget} mode={plan} onClose={closePlan} onSaved={planSaved} />}
     </View>
+  );
+}
+
+const SEV_TONE: Record<string, string> = { high: C.trough, medium: C.hero, low: C.inkSoft };
+
+/** The agent's latest note on this market, compact; a tap shows why it fired. */
+function NoteCard({ m, onPress }: { m: AgentMessage; onPress: () => void }) {
+  const when = new Date(m.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <PressableScale
+      testID="market-agent-note"
+      haptic="selection"
+      scaleTo={0.98}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${s("market.agentNote")}: ${m.title}. ${m.body}`}
+      accessibilityHint={s("ev.open")}
+      style={(st) => [{ padding: space[3], borderRadius: radius.lg, backgroundColor: st.pressed ? C.stone : C.sand, gap: space[1] } as ViewStyle, ring(st.focused)]}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <Icon name="agent" size={14} color={C.hero} />
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: SEV_TONE[m.severity ?? "low"] ?? C.inkSoft }} accessible={false} />
+        <T step="small" weight="medium" numberOfLines={1} style={{ flex: 1 }}>
+          {m.title}
+        </T>
+        <T step="label" weight="regular" tone={C.inkSoft} figures>
+          {when}
+        </T>
+      </View>
+      <T step="small" tone={C.inkSoft} figures numberOfLines={2}>
+        {m.body}
+      </T>
+    </PressableScale>
   );
 }
 

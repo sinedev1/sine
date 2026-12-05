@@ -7,10 +7,12 @@
  */
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { loadSettings, SettingsSchema, SettingsUpdateSchema, updateSettings } from '../agent/settings.js';
 import { loadThesis, saveThesis, ThesisInputSchema, ThesisSchema, horizonEndsAt, type ThesisDrafter } from '../agent/thesis.js';
 import type { TriggerEngine } from '../agent/engine.js';
 import { effectiveLevel, maskAccount, maskPosition, reframe } from '../agent/portfolio.js';
+import { ensureVenueRow, isVenueId, syncVenueRows, venueRows } from '../agent/venue.js';
 import { AuthError, type AuthService, type AuthUser } from '../auth/service.js';
 import type { Db } from '../db/index.js';
 import type { MarketFeed } from '../perps/feed.js';
@@ -67,6 +69,9 @@ const RevealQuery = z.object({
 });
 const isReveal = (q: { reveal?: string }) => q.reveal === 'true' || q.reveal === '1';
 
+/** Practice account resets allowed per user per rolling 24 hours. */
+export const PAPER_RESETS_PER_DAY = 5;
+
 const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({
   description,
   content: { 'application/json': { schema } },
@@ -81,6 +86,15 @@ export async function requireUser(c: Context, deps: UserRouteDeps): Promise<{ us
   if (!user) throw new AuthError('unauthorized', 'Session token is invalid or expired');
   // Every query on this handle runs as the restricted role with app.user_id set (row-level security).
   return { user, db: deps.db.asUser(user.id) };
+}
+
+/** positions uuid for each position id: paper ids are uuids already; venue ids map to their row. */
+async function rowIdsFor(db: Db, userId: string, positions: Array<Position | PaperPosition>): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const venue = positions.filter((p) => isVenueId(p.id)).map((p) => p.id);
+  for (const p of positions) if (!isVenueId(p.id)) out.set(p.id, p.id);
+  for (const [ext, row] of await venueRows(db, userId, venue)) out.set(ext, row.id);
+  return out;
 }
 
 async function thesisFlags(db: Db, ids: string[]) {
@@ -101,24 +115,73 @@ async function horizonClasses(db: Db, ids: string[]) {
 export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
   const isPaper = deps.execution.id === 'paper';
 
-  async function dtos(db: Db, positions: Array<Position | PaperPosition>) {
-    const ids = isPaper ? positions.map((p) => p.id) : [];
+  async function dtos(db: Db, userId: string, positions: Array<Position | PaperPosition>) {
+    const rowIds = await rowIdsFor(db, userId, positions);
+    const ids = [...new Set(rowIds.values())];
     const [flags, classes] = await Promise.all([thesisFlags(db, ids), horizonClasses(db, ids)]);
-    return positions.map((p) => positionDto(p, deps.execution.id, { hasThesis: flags.has(p.id), horizonClass: classes.get(p.id) ?? null }));
+    return positions.map((p) => {
+      const row = rowIds.get(p.id);
+      return positionDto(p, deps.execution.id, { hasThesis: row ? flags.has(row) : false, horizonClass: row ? (classes.get(row) ?? null) : null });
+    });
   }
 
   /** Position DTOs with the user's hide_pnl applied (risk fields are never hidden). */
   async function maskedDtos(db: Db, userId: string, positions: Array<Position | PaperPosition>, reveal: boolean) {
     const settings = await loadSettings(db, userId);
-    return (await dtos(db, positions)).map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
+    return (await dtos(db, userId, positions)).map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
+  }
+
+  /** The practice account in GET /portfolio's account shape (unmasked). */
+  async function paperAccount(userId: string) {
+    const a = await deps.paper.accountFor(userId);
+    const total = a.collateralUsd - a.startingBalanceUsd;
+    return {
+      starting_balance_usd: a.startingBalanceUsd,
+      cash_balance_usd: a.balanceUsd,
+      equity_usd: a.collateralUsd,
+      margin_used_usd: a.marginUsedUsd,
+      available_to_trade_usd: a.balanceUsd,
+      unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
+      realized_pnl_usd: a.realizedPnlUsd,
+      fees_paid_usd: a.feesPaidUsd,
+      funding_paid_usd: a.fundingPaidUsd,
+      total_pnl_usd: total,
+      total_pnl_pct: a.startingBalanceUsd ? (total / a.startingBalanceUsd) * 100 : null,
+      margin_health: a.health,
+      risk_tier: null,
+    };
+  }
+
+  /** Live venue positions, with the agent's rows kept in step so it can watch them (read-only). */
+  async function venuePositions(user: AuthUser): Promise<Position[]> {
+    const positions = await deps.execution.getPositions(user.wallet);
+    await syncVenueRows(deps.db.asUser(user.id), user.id, positions, deps.now());
+    return positions;
   }
 
   async function ownPaperPosition(userId: string, id: string): Promise<PaperPosition> {
-    if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'positions', 'Theses and closes need the paper adapter in this build');
+    if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'positions', 'Closes of practice positions need the paper adapter');
     if (!z.string().uuid().safeParse(id).success) throw new OrderRejectedError('not_found', 'Position not found');
     const p = await deps.paper.getPosition(userId, id);
     if (!p) throw new OrderRejectedError('not_found', 'Position not found');
     return p;
+  }
+
+  /**
+   * A position the user owns, for plans: a paper position (uuid) or a live Phoenix position
+   * (phoenix:<subaccount>:<symbol>). rowId is the positions row the plan is stored on; null when
+   * create is false and the venue position has no row yet.
+   */
+  async function ownPlanPosition(user: AuthUser, id: string, create: boolean): Promise<{ pos: Position | PaperPosition; rowId: string | null }> {
+    if (isVenueId(id)) {
+      const pos = (await deps.phoenix.getPositions(user.wallet)).find((p) => p.id === id);
+      if (!pos) throw new OrderRejectedError('not_found', 'Position not found');
+      const db = deps.db.asUser(user.id);
+      const row = create ? await ensureVenueRow(db, user.id, pos, deps.now()) : ((await venueRows(db, user.id, [id])).get(id) ?? null);
+      return { pos, rowId: row?.id ?? null };
+    }
+    const pos = await ownPaperPosition(user.id, id);
+    return { pos, rowId: pos.id };
   }
 
   // ---------------------------------------------------------------- auth
@@ -304,7 +367,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
           kind: (pct >= 100 ? 'close' : 'reduce') as 'close' | 'reduce',
           transaction: txDto(tx),
           quote: null,
-          position: (await dtos(deps.db.asUser(user.id), [pos]))[0]!,
+          position: (await dtos(deps.db.asUser(user.id), user.id, [pos]))[0]!,
           estimate: {
             est_fill_price: estFill,
             size: pos.size * frac,
@@ -392,7 +455,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
           adapter: 'paper',
           ...rest,
           decision_id,
-          position: pos ? (await dtos(db, [pos]))[0]! : null,
+          position: pos ? (await dtos(db, user.id, [pos]))[0]! : null,
           chain: null,
         },
         200,
@@ -416,7 +479,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const { user, db } = await requireUser(c, deps);
       const q = c.req.valid('query');
-      const positions = isPaper ? await deps.paper.listPositions(user.id, q.status) : q.status === 'closed' ? [] : await deps.execution.getPositions(user.wallet);
+      const positions = isPaper ? await deps.paper.listPositions(user.id, q.status) : q.status === 'closed' ? [] : await venuePositions(user);
       return c.json({ adapter: deps.execution.id, positions: await maskedDtos(db, user.id, positions, isReveal(q)) }, 200);
     },
   );
@@ -465,31 +528,17 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       let account: Record<string, unknown> & { equity_usd: number | null; total_pnl_usd: number | null; total_pnl_pct: number | null; unrealized_pnl_usd: number | null; margin_used_usd: number | null };
       let positions: Array<Position | PaperPosition>;
       if (isPaper) {
-        const a = await deps.paper.accountFor(user.id);
+        account = await paperAccount(user.id);
         positions = await deps.paper.listPositions(user.id, 'open');
-        const total = a.collateralUsd - a.startingBalanceUsd;
-        account = {
-          starting_balance_usd: a.startingBalanceUsd,
-          cash_balance_usd: a.balanceUsd,
-          equity_usd: a.collateralUsd,
-          margin_used_usd: a.marginUsedUsd,
-          unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
-          realized_pnl_usd: a.realizedPnlUsd,
-          fees_paid_usd: a.feesPaidUsd,
-          funding_paid_usd: a.fundingPaidUsd,
-          total_pnl_usd: total,
-          total_pnl_pct: a.startingBalanceUsd ? (total / a.startingBalanceUsd) * 100 : null,
-          margin_health: a.health,
-          risk_tier: null,
-        };
       } else {
-        const [a, ps] = await Promise.all([deps.execution.getAccount(user.wallet), deps.execution.getPositions(user.wallet)]);
+        const [a, ps] = await Promise.all([deps.execution.getAccount(user.wallet), venuePositions(user)]);
         positions = ps;
         account = {
           starting_balance_usd: null,
           cash_balance_usd: a.freeCollateralUsd,
           equity_usd: a.collateralUsd,
           margin_used_usd: a.marginUsedUsd,
+          available_to_trade_usd: a.freeCollateralUsd,
           unrealized_pnl_usd: a.unrealizedPnlUsd ?? null,
           realized_pnl_usd: null,
           fees_paid_usd: null,
@@ -500,8 +549,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
           risk_tier: a.riskTier ?? null,
         };
       }
-      const plain = await dtos(db, positions);
-      const reframed = await reframe({ db, feed: deps.feed, userId: user.id, settings, reveal, now, positions: plain, account, thesesSupported: isPaper });
+      const plain = await dtos(db, user.id, positions);
+      const reframed = await reframe({ db, feed: deps.feed, userId: user.id, settings, reveal, now, positions: plain, account, rowIds: await rowIdsFor(db, user.id, positions) });
       const acctLevel = reveal ? 'show' : settings.hide_pnl;
       const masked = plain.map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
       return c.json(
@@ -516,6 +565,61 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
           open_positions: positions.length,
           positions: masked,
           reframed,
+        },
+        200,
+      );
+    },
+  );
+
+  // ---------------------------------------------------------------- practice account reset
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/paper/reset',
+      tags: ['Portfolio'],
+      summary: 'Start the practice account over: removes open practice positions and their plans, restores the starting balance',
+      description: `Practice (paper adapter) only; 501 not_enabled on Phoenix. No body. Realized P&L, fees and funding go back to zero. Closed positions, decisions, alerts and recaps stay as history. At most ${PAPER_RESETS_PER_DAY} resets per rolling 24 hours (429 reset_limit). account has the same shape as GET /portfolio's account (hide_pnl applies).`,
+      security,
+      responses: {
+        200: json(
+          z
+            .object({
+              account: PortfolioSchema.shape.account,
+              removed_positions: z.number().openapi({ description: 'Open practice positions removed' }),
+              resets_left_today: z.number(),
+            })
+            .openapi('PaperReset'),
+          'Fresh practice account',
+        ),
+        429: errorResponse('Too many resets today (code reset_limit)'),
+        501: errorResponse('Not a practice account (Phoenix adapter)'),
+        ...authErrors,
+      },
+    }),
+    async (c) => {
+      const { user, db } = await requireUser(c, deps);
+      if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'reset', 'Only practice accounts can be reset');
+      const now = deps.now();
+      const since = now.getTime() - 86400_000;
+      const st = await db.query<{ value: { at?: string[] } }>(`select value from trigger_state where user_id = $1 and key = 'paper_resets'`, [user.id]);
+      const recent = (st.rows[0]?.value.at ?? []).filter((t) => new Date(t).getTime() > since);
+      if (recent.length >= PAPER_RESETS_PER_DAY) {
+        throw new HTTPException(429, { res: c.json({ error: { code: 'reset_limit', message: `At most ${PAPER_RESETS_PER_DAY} resets a day. Try again later.` } }, 429) });
+      }
+      const r = await deps.paper.reset(user.id);
+      recent.push(now.toISOString());
+      await db.query(
+        `insert into trigger_state (user_id, key, value, updated_at) values ($1, 'paper_resets', $2, $3)
+         on conflict (user_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+        [user.id, JSON.stringify({ at: recent }), now.toISOString()],
+      );
+      const settings = await loadSettings(db, user.id);
+      return c.json(
+        {
+          account: maskAccount(await paperAccount(user.id), settings.hide_pnl) as z.infer<typeof PortfolioSchema>['account'],
+          removed_positions: r.removedPositions,
+          resets_left_today: PAPER_RESETS_PER_DAY - recent.length,
         },
         200,
       );
@@ -541,8 +645,9 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const { user, db } = await requireUser(c, deps);
       const { id } = c.req.valid('param');
-      await ownPaperPosition(user.id, id);
-      return c.json({ position_id: id, thesis: await loadThesis(db, id) }, 200);
+      const { rowId } = await ownPlanPosition(user, id, false);
+      const thesis = rowId ? await loadThesis(db, rowId) : null;
+      return c.json({ position_id: id, thesis: thesis ? { ...thesis, position_id: id } : null }, 200);
     },
   );
 
@@ -552,7 +657,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       path: '/positions/{id}/thesis',
       tags: ['Thesis'],
       summary: 'Save (confirm) the thesis: reasoning, horizon, target and typed invalidation conditions',
-      description: 'Replaces any existing thesis and its conditions. This is the only call that saves a thesis.',
+      description:
+        'Replaces any existing thesis and its conditions. This is the only call that saves a thesis. Works for practice positions (uuid) and live Phoenix positions (ids like phoenix:0:SOL); the agent watches both the same way. A Phoenix position\'s horizon and time conditions count from when sine first saw it (Phoenix does not report an open time).',
       security,
       request: { params: IdParam, ...body(ThesisInputSchema) },
       responses: { 200: json(ThesisSchema, 'Saved thesis'), 400: errorResponse('Invalid thesis'), 404: errorResponse('Position not found'), ...authErrors },
@@ -560,8 +666,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const { user, db } = await requireUser(c, deps);
       const { id } = c.req.valid('param');
-      await ownPaperPosition(user.id, id);
-      return c.json(await saveThesis(db, id, c.req.valid('json'), deps.now()), 200);
+      const { rowId } = await ownPlanPosition(user, id, true);
+      return c.json({ ...(await saveThesis(db, rowId!, c.req.valid('json'), deps.now())), position_id: id }, 200);
     },
   );
 
@@ -599,7 +705,7 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const { user } = await requireUser(c, deps);
       const { id } = c.req.valid('param');
-      const pos = await ownPaperPosition(user.id, id);
+      const { pos } = await ownPlanPosition(user, id, false);
       const point = await deps.feed.point(pos.market).catch(() => null);
       const d = await deps.drafter.draft({
         userId: user.id,

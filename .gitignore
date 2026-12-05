@@ -6,3 +6,7 @@ dist/
 .DS_Store
 *.log
 scratch/
+# internal working notes, kept local
+docs/BUILD-BRIEF.md
+docs/OVERRIDES.md
+REQUESTS.md

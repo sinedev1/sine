@@ -20,7 +20,11 @@ interface Overlay {
   change24hPct: number;
   scenario: DemoScenario;
   appliedAt: string;
+  expiresAt: string;
 }
+
+/** An overlay clears itself after this long, so a forgotten demo cannot leave prices moved. */
+export const DEMO_OVERLAY_TTL_MS = 10 * 60_000;
 
 /** Wraps a MarketFeed; with no overlay it passes everything through unchanged. */
 export class DemoOverlayFeed implements MarketFeed {
@@ -32,7 +36,29 @@ export class DemoOverlayFeed implements MarketFeed {
   ) {}
 
   set(symbol: string, scenario: DemoScenario, multiplier: number, change24hPct: number) {
-    this.overlays.set(symbol, { multiplier, change24hPct, scenario, appliedAt: this.now().toISOString() });
+    const at = this.now();
+    this.overlays.set(symbol, { multiplier, change24hPct, scenario, appliedAt: at.toISOString(), expiresAt: new Date(at.getTime() + DEMO_OVERLAY_TTL_MS).toISOString() });
+  }
+
+  /** The overlay for a market, or undefined once it has expired. */
+  private live(symbol: string): Overlay | undefined {
+    const o = this.overlays.get(symbol);
+    if (o && o.expiresAt <= this.now().toISOString()) {
+      this.overlays.delete(symbol);
+      return undefined;
+    }
+    return o;
+  }
+
+  /** The live overlay's multiplier and 24h change for a market, or undefined. */
+  overlayFor(symbol: string): { multiplier: number; change24hPct: number } | undefined {
+    const o = this.live(symbol);
+    return o ? { multiplier: o.multiplier, change24hPct: o.change24hPct } : undefined;
+  }
+
+  /** Price multiplier in force for a market (1 when none). */
+  multiplier(symbol: string): number {
+    return this.live(symbol)?.multiplier ?? 1;
   }
 
   clear(symbol?: string) {
@@ -41,6 +67,7 @@ export class DemoOverlayFeed implements MarketFeed {
   }
 
   active(): Record<string, Overlay> {
+    for (const s of [...this.overlays.keys()]) this.live(s);
     return Object.fromEntries(this.overlays);
   }
 
@@ -50,13 +77,13 @@ export class DemoOverlayFeed implements MarketFeed {
 
   async price(symbol: string): Promise<number> {
     const p = await this.base.price(symbol);
-    const o = this.overlays.get(symbol);
+    const o = this.live(symbol);
     return o ? p * o.multiplier : p;
   }
 
   async point(symbol: string): Promise<MarketPoint> {
     const pt = await this.base.point(symbol);
-    const o = this.overlays.get(symbol);
+    const o = this.live(symbol);
     if (!o) return pt;
     return { ...pt, price: pt.price * o.multiplier, change24hPct: o.change24hPct, at: this.now().toISOString() };
   }

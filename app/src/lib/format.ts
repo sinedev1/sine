@@ -1,5 +1,5 @@
 /** Number formatting, en-US. Every figure is set with tabular numerals (theme `num`). */
-import { marketMeta } from "./markets";
+import { knownPrice, priceDecimals, sizeDecimals } from "./markets";
 import { t } from "../strings";
 
 /** Hand-rolled grouping so Hermes and web agree exactly. */
@@ -13,17 +13,43 @@ function fixed(v: number, digits: number): string {
 /** $1,234.56 */
 export const money = (v: number): string => `${v < 0 ? "-" : ""}$${fixed(v, 2)}`;
 
-/** a market price with that market's decimals: $96,420.18 */
-export const priceText = (symbol: string, v: number): string => `$${fixed(v, marketMeta(symbol).decimals)}`;
+/**
+ * A market price: $96,420.18, $142.31, $2.1234, $0.5123, $0.00002345.
+ * The decimals come from the market's last known price (so one market's
+ * figures line up), or from the value itself when none is known yet.
+ */
+export const priceText = (symbol: string, v: number): string => `${v < 0 ? "-" : ""}$${fixed(v, priceDecimals(knownPrice(symbol) ?? v))}`;
 
-/** whole and fraction, for setting the cents smaller */
-export const priceParts = (symbol: string, v: number): { whole: string; fraction: string } => {
-  const s = priceText(symbol, v);
+const split = (s: string): { whole: string; fraction: string } => {
   const i = s.indexOf(".");
   return i < 0 ? { whole: s, fraction: "" } : { whole: s.slice(0, i), fraction: s.slice(i) };
 };
 
-export const sizeText = (symbol: string, v: number): string => fixed(v, marketMeta(symbol).sizeDecimals);
+/** whole and fraction of a price, for setting the fraction smaller; under $1 the digits that matter are the fraction, so it stays whole */
+export const priceParts = (symbol: string, v: number): { whole: string; fraction: string } => {
+  const p = priceText(symbol, v);
+  return Math.abs(v) < 1 ? { whole: p, fraction: "" } : split(p);
+};
+
+/** whole and cents of a dollar amount */
+export const moneyParts = (v: number): { whole: string; fraction: string } => split(money(v));
+
+/** a size in the asset, with decimals that suit its price */
+export const sizeText = (symbol: string, v: number): string => fixed(v, sizeDecimals(knownPrice(symbol)));
+
+function compact(v: number, digitsSmall: number): string {
+  const a = Math.abs(v);
+  const unit = a >= 1e12 ? [1e12, "T"] : a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : null;
+  if (!unit) return fixed(a, digitsSmall);
+  const x = a / (unit[0] as number);
+  return `${x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)}${unit[1]}`;
+}
+
+/** a big dollar figure, abbreviated: $1.24B, $340M, $12.5K, $812.40 */
+export const compactUsd = (v: number): string => `${v < 0 ? "-" : ""}$${compact(v, 2)}`;
+
+/** a big count, abbreviated: 19.8M, 1.20T */
+export const compactNum = (v: number): string => `${v < 0 ? "-" : ""}${compact(v, 0)}`;
 
 /** 1.24% from a fraction (0.0124). No sign: direction is a word or an icon. */
 export const pctText = (fraction: number, digits = 2): string => `${fixed(fraction * 100, digits)}%`;

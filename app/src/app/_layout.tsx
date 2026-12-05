@@ -13,6 +13,7 @@ import {
 } from "@expo-google-fonts/bricolage-grotesque";
 import { ToastLayer, TipLayer } from "../components/overlays";
 import { AccountProvider } from "../session/AccountProvider";
+import { AgentFeedProvider } from "../session/AgentFeedProvider";
 import { SessionProvider } from "../session/SessionProvider";
 import { color as C } from "../theme/tokens";
 
@@ -41,6 +42,7 @@ export default function RootLayout() {
         <SessionProvider>
           <AccountProvider>
             <ToastLayer>
+              <AgentFeedProvider>
               <TipLayer>
                 <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper } }}>
                   <Stack.Screen name="(tabs)" />
@@ -49,10 +51,12 @@ export default function RootLayout() {
                   <Stack.Screen name="order/[symbol]" options={{ presentation: "modal" }} />
                   <Stack.Screen name="settings" />
                   <Stack.Screen name="venue" />
+                  <Stack.Screen name="wallet" />
                   <Stack.Screen name="recap" />
                   <Stack.Screen name="phantom/[method]" options={{ animation: "none" }} />
                 </Stack>
               </TipLayer>
+              </AgentFeedProvider>
             </ToastLayer>
           </AccountProvider>
         </SessionProvider>

@@ -3,7 +3,7 @@
  * fallback and uses it whenever this returns null (no key, offline, budget spent, timeout, error,
  * missing fixture, or output that fails the advice guard).
  *
- * Cost rules (OVERRIDES.md, 100 dollars in total): the LLM is called only for a fired trigger or a
+ * Cost rules: the LLM is called only for a fired trigger or a
  * user request, never on a timer; the small fast model by default and the stronger one only for the
  * close check-in; output tokens are capped; every request is logged with its tokens and estimated
  * cost; a per-process request cap stops runaways. Tests and the eval use recorded fixtures.
@@ -144,15 +144,38 @@ class Timeout extends Error {}
 export class AnthropicLlm extends BaseLlm {
   readonly mode = 'live' as const;
   private readonly client: Anthropic;
-  private readonly maxRequests: number;
+  private readonly budget: LlmBudget | null;
   private readonly recordDir: string | null;
 
-  constructor(opts: LlmOptions & { apiKey: string; maxRequests: number; recordDir?: string | null }) {
+  constructor(opts: LlmOptions & { apiKey: string; budget?: LlmBudget | null; recordDir?: string | null }) {
     super(opts);
     // maxRetries 0: a slow or failing call falls back to the template rather than waiting.
     this.client = new Anthropic({ apiKey: opts.apiKey, maxRetries: 0 });
-    this.maxRequests = opts.maxRequests;
+    this.budget = opts.budget ?? null;
     this.recordDir = opts.recordDir ?? null;
+  }
+
+  /** True when the last 24 hours of live spend, overall or for this user, has reached its limit. */
+  private async overBudget(userId: string | null): Promise<boolean> {
+    const b = this.budget;
+    if (!b) return false;
+    let spent: { total: number; user: number };
+    try {
+      spent = await b.spent(userId);
+    } catch {
+      // Without a spend figure there is no guard, so do not call the model.
+      this.log('llm: could not read spend; using the template');
+      return true;
+    }
+    if (spent.total >= b.dailyUsd) {
+      this.log(`llm: daily budget reached ($${spent.total.toFixed(4)} of $${b.dailyUsd}, LLM_DAILY_BUDGET_USD); using the template`);
+      return true;
+    }
+    if (userId && spent.user >= b.userDailyUsd) {
+      this.log(`llm: per-user daily budget reached ($${b.userDailyUsd}, LLM_USER_DAILY_BUDGET_USD); using the template`);
+      return true;
+    }
+    return false;
   }
 
   async complete(req: LlmRequest): Promise<LlmResult | null> {
@@ -166,13 +189,12 @@ export class AnthropicLlm extends BaseLlm {
     let stop: string | null = null;
     let text = '';
     try {
+      if (await this.overBudget(req.userId ?? null)) {
+        outcome = 'budget';
+        return null;
+      }
       // At most three requests: the answer, or up to two rounds of tool calls first.
       for (let round = 0; round < 3; round++) {
-        if (this.totals.requests + usage.requests >= this.maxRequests) {
-          outcome = 'budget';
-          this.log(`llm: request cap reached (${this.maxRequests} per process, LLM_MAX_REQUESTS); using the template`);
-          return null;
-        }
         const remaining = deadline - Date.now();
         if (remaining < 200) throw new Timeout();
         const lastRound = round === 2;
@@ -301,10 +323,17 @@ export class FixtureLlm extends BaseLlm {
   }
 }
 
+/** Spend guard for live calls: limits in USD per rolling 24 hours, and where to read what was spent. */
+export interface LlmBudget {
+  dailyUsd: number;
+  userDailyUsd: number;
+  spent: (userId: string | null) => Promise<{ total: number; user: number }>;
+}
+
 export interface LlmConfig {
   mode: LlmMode;
   apiKey?: string;
-  maxRequests: number;
+  budget?: LlmBudget | null;
   record: boolean;
   models: Record<LlmTier, string>;
   fixturesDir: string;
@@ -313,7 +342,7 @@ export interface LlmConfig {
 export function createLlm(cfg: LlmConfig, opts: LlmOptions = {}): Llm {
   const o = { ...opts, models: cfg.models };
   if (cfg.mode === 'live' && cfg.apiKey) {
-    return new AnthropicLlm({ ...o, apiKey: cfg.apiKey, maxRequests: cfg.maxRequests, recordDir: cfg.record ? cfg.fixturesDir : null });
+    return new AnthropicLlm({ ...o, apiKey: cfg.apiKey, budget: cfg.budget ?? null, recordDir: cfg.record ? cfg.fixturesDir : null });
   }
   if (cfg.mode === 'fixture') return new FixtureLlm(cfg.fixturesDir, o);
   return new OffLlm(o);

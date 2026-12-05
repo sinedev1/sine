@@ -80,16 +80,24 @@ export class PhoenixClient {
       }
       const url = new URL(this.baseUrl + p);
       for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
-      this.requests.upstream++;
-      let res: Response;
-      try {
-        res = await fetch(url, {
-          headers: { accept: 'application/json' },
-          signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
-        });
-      } catch (err) {
-        this.requests.errors++;
-        throw new PhoenixError(`Phoenix API unreachable: ${(err as Error).message}`, 0, p);
+      const send = async (): Promise<Response> => {
+        this.requests.upstream++;
+        try {
+          return await fetch(url, {
+            headers: { accept: 'application/json' },
+            signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
+          });
+        } catch (err) {
+          this.requests.errors++;
+          throw new PhoenixError(`Phoenix API unreachable: ${(err as Error).message}`, 0, p);
+        }
+      };
+      let res = await send();
+      if (res.status === 429) {
+        // Phoenix allows a short burst then about two requests a second; wait as told, once.
+        const waitS = Math.min(5, Math.max(0.5, Number(res.headers.get('retry-after')) || 2));
+        await new Promise((r) => setTimeout(r, waitS * 1000));
+        res = await send();
       }
       const text = await res.text();
       if (!res.ok) {
@@ -129,6 +137,11 @@ export class PhoenixClient {
   /** Mark and oracle price, open interest, current funding. */
   marketStats(symbol: string) {
     return this.get<PhoenixMarketStats>(`/v1/market/${symbol}/stats/latest`, {}, TTL.stats);
+  }
+
+  /** Stats for every Phoenix market in one call (same shape as marketStats). */
+  async allMarketStats(): Promise<PhoenixMarketStats[]> {
+    return (await this.get<{ markets: PhoenixMarketStats[] }>('/v1/markets/stats/latest', {}, TTL.stats)).markets;
   }
 
   /** Hourly funding rate history (percent per interval). */

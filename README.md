@@ -4,7 +4,32 @@ sine is a mobile perp trading app on Solana built on trading psychology. It uses
 
 The user makes every trade. The agent only informs: it never places, closes or changes a position, never blocks a trade, and gives no buy or sell recommendations. sine does not claim to improve returns.
 
-This repo holds the backend service (`backend/`) and the mobile app (`app/`).
+This repo holds the backend service (`backend/`) and the mobile app (`app/`, Expo; see `app/README.md` to open it on a phone).
+
+## What it does
+
+- **Markets:** 20 perp markets (SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT) with live price, candles, funding, open interest, volatility, market cap, all-time high, supply and the largest perp venues. Markets Phoenix does not list are marked practice only.
+- **Trade:** long or short with leverage, in a practice account with $10,000, or on Phoenix with the trader's own wallet (Phantom signs every transaction).
+- **Plan:** before or after a trade the trader writes why they are in it and the price lines that would prove them wrong. The agent turns the words into lines it can watch.
+- **Agent:** watches every open position. It sends a short message when a line in the plan is hit, when a position nears liquidation, or when a move is unusual for that coin. On close it shows the plan next to what happened. The trader can ask it questions in a chat; it answers from market data and the trader's own positions.
+- **You:** positions, history, a wallet page, and a score for how often trades followed their plan.
+
+## Why Solana
+
+- A perp app for people on a phone needs fast, cheap transactions and a wallet that signs from the phone. A Phoenix order costs a fraction of a cent and lands in about a second, and Phantom's deeplinks sign it without leaving the phone.
+- Phoenix is an onchain order book: the trader's collateral and positions sit in their own Phoenix account, not with sine. sine builds an unsigned transaction and the wallet signs and sends it. The backend holds no keys and cannot move funds.
+- Sign-in is a signed wallet message (ed25519), so there is no password or email.
+
+## How Solana is used
+
+- **Wallet sign-in:** the wallet signs a one-time message; the backend checks the signature and issues a session.
+- **Phoenix perps on mainnet:** market orders, reduce-only closes, USDC deposits and account registration are built as unsigned transactions with the Rise SDK and `@solana/kit`, simulated read-only over RPC, then signed and sent by the trader's wallet. After the wallet reports a signature the backend reads the transaction from chain and checks it is the one it built.
+- **Reads:** positions, collateral, liquidation prices and funding come from Phoenix; the agent's plans and alerts attach to those live positions.
+- **Onchain pool data:** chart candles come from Solana DEX pools through CoinGecko's onchain endpoints.
+
+## What was built during the hackathon
+
+Everything in this repo. The first commit is 3 December 2026: the backend, the agent, the Phoenix adapter and the mobile app were all written for these hackathons.
 
 ## Run the backend
 
@@ -26,7 +51,7 @@ Agent commands: `npm run demo [-- <url>]` walks the whole paper flow against a r
 
 Other commands: `npm run harness` replays the scripted price paths through the paper adapter and trigger engine and prints which triggers fired; `npm run phoenix:read -- <wallet>` runs the Phoenix read calls once (live, or `OFFLINE=1` from fixtures); `npm run fixtures:record:phoenix -- <wallet>` re-records the Phoenix fixtures; `npm run phoenix:build-check -- [<registered wallet>]` builds unsigned Phoenix transactions live and simulates them read-only (it never signs or sends).
 
-Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message). Agent: `LLM_MODE` (`live` when `ANTHROPIC_API_KEY` is set and the service is online, else `off`; `fixture` replays `backend/fixtures/llm`), `LLM_MAX_REQUESTS` (hard cap of Claude API requests per process, default 40), `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`, `DEMO_ENABLED` (the demo route: on outside production; `1` turns it on in production, paper adapter only), `CORS_ORIGINS`. Database: `DATABASE_SSL` (`auto` follows the URL's `sslmode`; `off`, `require`, `no-verify`), `DATABASE_POOL_MAX` (default 5).
+Configuration beyond keys: `PERP_ADAPTER` (`paper` by default, or `phoenix`), `PHOENIX_MAX_NOTIONAL_USD` (default 50), `PHOENIX_MAX_DEPOSIT_USD` (default 25), `PHOENIX_DEFAULT_SLIPPAGE_PCT` (worst-price limit on Phoenix market orders, default 1), `TRIGGER_INTERVAL_MS` (trigger engine period, default 60 s), `AUTH_DOMAIN` (shown in the sign-in message). Agent: `LLM_MODE` (`live` when `ANTHROPIC_API_KEY` is set and the service is online, else `off`; `fixture` replays `backend/fixtures/llm`), `LLM_DAILY_BUDGET_USD` (live model spend allowed per rolling day, default 3) and `LLM_USER_DAILY_BUDGET_USD` (per user, default 0.25), `DEMO_WALLETS` (wallets allowed to run demo scenarios; required in production), `LLM_FAST_MODEL` / `LLM_STRONG_MODEL`, `DEMO_ENABLED` (the demo route: on outside production; `1` turns it on in production, paper adapter only), `CORS_ORIGINS`, `ADMIN_TOKEN` (unlocks `details` on `/health`; unset means they are never served), `AUTH_RATE_PER_MINUTE` (sign-in calls per client IP per minute, default 60). Database: `DATABASE_SSL` (`auto` follows the URL's `sslmode`; `off`, `require`, `no-verify`), `DATABASE_POOL_MAX` (default 5).
 
 ### API
 
@@ -34,14 +59,14 @@ The OpenAPI spec is at `/openapi.json` (Swagger UI at `/docs`, a copy committed 
 
 | Area | Endpoints |
 | - | - |
-| System | `GET /health` |
+| System | `GET /health` (public: `status`, `version`, `mode` live or offline, `adapter` paper or phoenix, `agent_model`; running figures such as model cost and the CoinGecko plan only in `details`, with header `x-admin-token` matching `ADMIN_TOKEN`) |
 | Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d`, `GET /markets/:symbol/candles?interval=1m\|5m\|15m\|1h\|4h\|1d&limit=N` |
 | Auth | `POST /auth/nonce`, `POST /auth/verify`, `GET /auth/me`, `POST /auth/logout` |
 | Trading | `POST /orders/quote`, `POST /orders/build`, `POST /positions/:id/close/build`, `POST /tx/confirm` |
-| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl` |
-| Thesis | `POST /positions/:id/thesis/draft`, `PUT /positions/:id/thesis`, `GET /positions/:id/thesis` |
+| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, `plan_score`, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl`. `POST /paper/reset` starts the practice account over (5 a day) |
+| Thesis | `POST /positions/:id/thesis/draft`, `PUT /positions/:id/thesis`, `GET /positions/:id/thesis` (practice ids and live Phoenix ids like `phoenix:0:SOL`) |
 | Settings | `GET /settings`, `PUT /settings` |
-| Agent | `GET /agent/feed`, `POST /agent/messages/:id/dismiss`, `GET /positions/:id/close/checkin`, `GET /digests`, `GET /digests/latest`, `POST /digests`, `GET /triggers` (raw trigger engine output), `POST /demo/scenario` (dev only, paper only) |
+| Agent | `GET /agent/feed`, `POST /agent/messages/:id/dismiss`, `GET /positions/:id/close/checkin`, `GET /digests`, `GET /digests/latest`, `POST /digests`, `GET /triggers` (raw trigger engine output), `GET /demo/access`, `POST /demo/scenario` (dev only, paper only) |
 | Venue | `GET /venue/account` (your wallet's real Phoenix account), `POST /venue/deposit/build`, `POST /venue/register/build`, `GET /venue/tx/:signature` |
 
 Sign-in: `POST /auth/nonce {wallet}` returns a message; the wallet signs those exact bytes (ed25519 `signMessage`, not a transaction); `POST /auth/verify {wallet, nonce, signature}` (base58 or base64) returns a session token valid for 7 days. Every authenticated query runs as a restricted database role with the user's id set, so row-level security applies.
@@ -75,17 +100,17 @@ There is one TypeScript service (Hono, zod-openapi) with five modules in `backen
 | `market` | CoinGecko client, caching, rate limiting, derived volatility, move and funding stats | Built |
 | `api` | REST endpoints, wallet sign-in and the OpenAPI spec | Markets, auth, trading, portfolio, thesis, settings, triggers |
 | `jobs` | Scheduler: funding and open-interest snapshots, trigger engine tick | Built |
-| `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix reads and unsigned transaction building |
-| `agent` | Trigger engine (plain code), settings, thesis capture, Claude-written alerts, close check-in, reframed portfolio, recaps, each with a template fallback | Built; agent chat and memory later |
+| `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix reads, unsigned transaction building, plans and alerts on live positions |
+| `agent` | Trigger engine (plain code), settings, thesis capture, Claude-written alerts, close check-in, reframed portfolio, recaps, each with a template fallback | Built, with agent chat (`/agent/chat`) and a first-run message |
 
 ## How the Claude API is used
 
 The agent informs; the user makes every trade. It never blocks, delays, changes or places a trade, and it gives no advice or price predictions.
 
-- **Fast model (`claude-haiku-5-5`):** alerts for notifying triggers, thesis drafting, on-demand recaps. **Strong model (`claude-opus-5-5`, effort low):** the close check-in only.
+- **Fast model (`claude-haiku-5-5`):** alerts for notifying triggers, thesis drafting, on-demand recaps, chat replies. **Strong model (`claude-opus-5-5`, effort low):** the close check-in only.
 - **Tools offered (read only, no trading):** `get_price`, `get_history_stats`, `get_funding_and_oi`, `get_news` (stub), `get_position`, `get_thesis`, `get_user_memory`, `write_user_memory`. The facts are fetched through the same tools before the call, so every message stores its evidence (trigger snapshot, tool calls and results, model, tokens).
-- **Every feature has a deterministic template** used with no key, offline, on error, on timeout, past the request cap, or when the output fails the advice guard (`src/agent/guard.ts`) or carries a P&L figure. The check-in returns within 1.8 s (template if the model is slower) and the model's text replaces it when it arrives.
-- **Cost guards:** model calls only for notifying triggers (max 10 per user per day) and user requests; scheduled recaps are template only; `LLM_MAX_REQUESTS` per process; capped `max_tokens`; `maxRetries: 0`. Usage is logged per call and stored in `llm_calls`. Tests and `npm run eval` never call the API.
+- **Every feature has a deterministic template** used with no key, offline, on error, on timeout, past the daily budget, or when the output fails the advice guard (`src/agent/guard.ts`) or carries a P&L figure. The check-in returns within 1.8 s (template if the model is slower) and the model's text replaces it when it arrives.
+- **Cost guards:** model calls only for notifying triggers (max 10 per user per day) and user requests; scheduled recaps are template only; a daily dollar budget read from `llm_calls` (`LLM_DAILY_BUDGET_USD`, default 3, and `LLM_USER_DAILY_BUDGET_USD`, default 0.25), so it holds across restarts; capped `max_tokens`; `maxRetries: 0`. Usage is logged per call and stored in `llm_calls`. Tests and `npm run eval` never call the API.
 
 ## How CoinGecko API is used
 
@@ -93,19 +118,22 @@ CoinGecko is sine's source of market data (prices, history, cross-venue funding 
 
 | Endpoint | Cache | Used for |
 | - | - | - |
+| `GET /coins/markets` | 45 s (Pro), 60 s (Demo) | Market cap and rank, 24h high and low, all-time high, circulating supply, fully diluted value and the coin logo for every market. |
 | `GET /simple/price` | 20 s (Pro), 60 s (Demo) | Current price, 24h change and volume for each market. The 24h move is then placed in the asset's own move distribution. |
 | `GET /derivatives` (`contract_type=perpetual`, by open interest) | 30 s | Per-venue perp tickers: funding rate, open interest, basis and spread. Gives the cross-venue funding range and the top venues list. It is also the Demo-plan fallback for aggregate funding and open interest. |
 | `GET /derivatives/underlyings` (paid) | 30 s | Open-interest-weighted funding, total open interest, and 1h and 24h open-interest change per asset. These drive the open-interest change flags and the funding history sine records. |
 | `GET /coins/{id}/market_chart?days=365` | 30 s | Daily closes for 7, 30, 90 and 365-day realized volatility, the daily move distribution ("once every N days"), max drawdown and typical recovery time. |
 | `GET /coins/{id}/market_chart?days=90` | 30 s | Hourly prices for the hourly move distribution and finer drawdowns over 7, 30 and 90 days. |
-| `GET /onchain/networks/{network}/pools/{pool}/ohlcv/{minute\|hour\|day}` | 15 s (1m) to 10 min (1d) | Chart candles for all six intervals from one deep USDC pool per market (SOL/USDC and cbBTC/USDC on Orca, WETH/USDC on Uniswap v3; set in `market/assets.ts`). 200 candles per call, shared by every `limit`. |
+| `GET /onchain/networks/{network}/pools/{pool}/ohlcv/{minute\|hour\|day}` | 15 s (1m) to 10 min (1d) | Chart candles for all six intervals from one deep pool per market (Solana pools on Orca, Raydium and Meteora where the coin trades there, the coin's home chain otherwise; set in `market/assets.ts`). 200 candles per call, shared by every `limit`. |
 | `GET /key` (Pro), `GET /ping` | none | Plan detection at startup (Pro or Demo, rate limit). |
 
 Derived stats are stored in the `market_stats` table and recomputed every 15 minutes. CoinGecko has no funding-rate history endpoint, so in live mode sine records funding and open interest every 5 minutes (`market_snapshots`) and ranks current funding against that history. Until 24 samples exist, the API says so plainly instead of returning a percentile.
 
-Planned for later milestones: `/news` and `/insights` for "what changed" context in check-ins, `/onchain/...` token and pool endpoints for long-tail Solana tokens, `/onchain/wallets/{address}/balances` for the spot portfolio view, and WebSocket price streams for real-time triggers.
+Where it shows in the app: the Markets list (price, 24h move, logo), every market screen (chart, the 24h move against the coin's usual day, funding across venues, open interest, volatility, market cap, all-time high, supply, top venues), and every agent message, which quotes these numbers and stores them as evidence.
 
-Attribution: every market response includes a `source` block (provider, "Market data provided by CoinGecko", link) for the app to display. Data provided by [CoinGecko](https://www.coingecko.com).
+Planned next: `/news` for "what changed" context in check-ins, `/onchain/wallets/{address}/balances` for a spot portfolio view, and WebSocket price streams for real-time triggers.
+
+Attribution: every market response includes a `source` block (provider, "Market data provided by CoinGecko", link) and the app shows it under the Markets list. Data provided by [CoinGecko](https://www.coingecko.com).
 
 ## How the Phoenix API is used
 
@@ -129,4 +157,9 @@ CoinGecko's per-ticker funding figure for Phoenix is a placeholder (see `docs/VE
 
 - `STATUS.md`: what works, what is stubbed, what is next
 - `DECISIONS.md`: choices made while building, one line of reasoning each
-- `REQUESTS.md`: keys, access and confirmations needed
+- `docs/VENUE.md`: why Phoenix, and how the live venue is wired
+- `SUBMISSION.md`: the text for the two hackathon submissions
+
+## License
+
+MIT. See `LICENSE`.

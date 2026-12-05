@@ -71,7 +71,7 @@ describe('paper trading through the API', () => {
   it('rejects bad orders with a code', async () => {
     expect((await h.call('POST', '/orders/quote', { market: 'SOL', side: 'long', collateral_usd: 100, leverage: 50 })).body.error.code).toBe('leverage_out_of_range');
     expect((await h.call('POST', '/orders/build', { market: 'SOL', side: 'long', collateral_usd: 1_000_000, leverage: 2 })).body.error.code).toBe('insufficient_balance');
-    expect((await h.call('POST', '/orders/quote', { market: 'DOGE', side: 'long', collateral_usd: 10, leverage: 2 })).body.error.code).toBe('unknown_market');
+    expect((await h.call('POST', '/orders/quote', { market: 'SHIB', side: 'long', collateral_usd: 10, leverage: 2 })).body.error.code).toBe('unknown_market');
   });
 
   it('builds a clearly marked simulated transaction and confirms it without a chain call', async () => {
@@ -104,6 +104,8 @@ describe('paper trading through the API', () => {
     const pf = await h.call('GET', '/portfolio');
     expect(pf.body.account.starting_balance_usd).toBe(10_000);
     expect(pf.body.account.cash_balance_usd).toBeCloseTo(10_000 - 100 - 0.25, 6);
+    expect(pf.body.account.margin_used_usd).toBeCloseTo(100, 6);
+    expect(pf.body.account.available_to_trade_usd).toBe(pf.body.account.cash_balance_usd);
     expect(pf.body.account.equity_usd).toBeCloseTo(10_000 - 0.25 + p.unrealized_pnl_usd, 4);
     expect(pf.body.open_positions).toBe(1);
   });

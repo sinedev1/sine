@@ -12,8 +12,11 @@ import type { AgentMessenger } from '../agent/messages.js';
 import { loadSettings } from '../agent/settings.js';
 import type { MarketService } from '../market/service.js';
 import { findAsset } from '../market/assets.js';
+import { HTTPException } from 'hono/http-exception';
+import { demoAllowed } from '../config.js';
 import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
 import { DEMO_SCENARIOS, recordedDip, type DemoOverlayFeed } from '../sim/demo.js';
+import { isVenueId } from '../agent/venue.js';
 import { authErrors, errorResponse, security } from './schemas.js';
 import { requireUser, type UserRouteDeps } from './user-routes.js';
 
@@ -25,7 +28,7 @@ export interface AgentRouteDeps extends UserRouteDeps {
   digests: DigestService;
   chat: ChatService;
   demoFeed: DemoOverlayFeed;
-  config: { demoEnabled: boolean };
+  config: { demoEnabled: boolean; demoWallets: string[]; demoOpen: boolean; adminToken?: string; authRatePerMinute?: number };
 }
 
 const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({ description, content: { 'application/json': { schema } } });
@@ -72,7 +75,7 @@ export const ChatMessageSchema = z
 const ChatRequestSchema = z
   .object({
     message: z.string().min(1).max(1000).openapi({ example: 'How is my SOL long doing against my plan?' }),
-    market: z.string().optional().openapi({ description: 'Market the trader is looking at (SOL, BTC, ETH), if any', example: 'SOL' }),
+    market: z.string().optional().openapi({ description: 'Market the trader is looking at (a ticker from GET /markets, for example SOL), if any', example: 'SOL' }),
     position_id: z.string().optional().openapi({ description: 'Position the question is about, if any (ignored when it is not one of yours)' }),
   })
   .openapi('ChatRequest');
@@ -107,7 +110,7 @@ const DigestSchema = z
     generator: z.enum(['llm', 'template']),
     model: z.string().nullable(),
     hidden: z.boolean().openapi({ description: 'Money figures are null because hide_pnl = all (pass ?reveal=true to show)' }),
-    data: z.record(z.string(), z.any()).openapi({ description: 'period, portfolio (single result for the period), activity, positions with thesis status, attention' }),
+    data: z.record(z.string(), z.any()).openapi({ description: 'period, portfolio (single result for the period), activity, positions with thesis status, attention, plan_score (kept to plan over 30 days)' }),
     created_at: z.string(),
   })
   .openapi('Digest');
@@ -131,7 +134,11 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
         query: z.object({
           limit: z.coerce.number().int().min(1).max(200).default(50),
           include_dismissed: z.enum(['true', 'false']).default('false'),
-          position_id: z.string().uuid().optional(),
+          position_id: z
+            .string()
+            .refine((v) => isUuid(v) || isVenueId(v), 'must be a position id')
+            .optional()
+            .openapi({ description: 'A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL' }),
         }),
       },
       responses: { 200: json(z.object({ agent_enabled: z.boolean(), messages: z.array(AgentMessageSchema) }).openapi('AgentFeed'), 'Feed'), ...authErrors },
@@ -320,6 +327,22 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
 
   // ---------------------------------------------------------------- demo (dev only)
 
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/demo/access',
+      tags: ['Demo'],
+      summary: 'Whether this wallet may run demo scenarios (POST /demo/scenario)',
+      description: 'true only when the demo route is on, the adapter is paper and the wallet is allowed (DEMO_WALLETS). Always mounted.',
+      security,
+      responses: { 200: json(z.object({ allowed: z.boolean() }).openapi('DemoAccess'), 'Access'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json({ allowed: deps.config.demoEnabled && isPaper && demoAllowed(deps.config, user.wallet) }, 200);
+    },
+  );
+
   if (!deps.config.demoEnabled) return;
 
   const DemoRequest = z
@@ -363,6 +386,9 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
     }),
     async (c) => {
       const { user } = await requireUser(c, deps);
+      if (!demoAllowed(deps.config, user.wallet)) {
+        throw new HTTPException(403, { res: c.json({ error: { code: 'demo_not_allowed', message: 'This wallet cannot run demo scenarios' } }, 403) });
+      }
       if (!isPaper) throw new AdapterNotEnabledError(deps.execution.id, 'demo', 'Demo scenarios run on the paper adapter only');
       const b = c.req.valid('json');
       const asset = findAsset(b.market);

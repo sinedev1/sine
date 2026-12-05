@@ -11,11 +11,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Service health, data mode and CoinGecko plan capabilities */
+        /**
+         * Service health, data mode, trading adapter and whether the agent model is on
+         * @description Public. Running figures (uptime, database, CoinGecko plan and usage, model usage and cost) come back in details only with header x-admin-token matching the server's ADMIN_TOKEN.
+         */
         get: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    "x-admin-token"?: string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -98,7 +103,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    /** @description One of SOL, BTC, ETH */
+                    /** @description One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT */
                     symbol: string;
                 };
                 cookie?: never;
@@ -155,7 +160,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    /** @description One of SOL, BTC, ETH */
+                    /** @description One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT */
                     symbol: string;
                 };
                 cookie?: never;
@@ -219,7 +224,7 @@ export interface paths {
                 };
                 header?: never;
                 path: {
-                    /** @description One of SOL, BTC, ETH */
+                    /** @description One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT */
                     symbol: string;
                 };
                 cookie?: never;
@@ -272,7 +277,7 @@ export interface paths {
         };
         /**
          * OHLC candles for the chart, oldest first (CoinGecko onchain pool OHLCV)
-         * @description Real candles from trades in one deep DEX pool per market (SOL/USDC and cbBTC/USDC on Orca, Solana; WETH/USDC on Uniswap v3, Ethereum), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s.
+         * @description Real candles from trades in one deep DEX pool per market (pool.pair names it: mostly against USDC or USDT, for example SOL/USDC on Orca; a few long-tail tokens against SOL), served by CoinGecko's onchain OHLCV endpoint. Every interval is an upstream timeframe; nothing is interpolated or filled. Intervals with no trade have no candle (missing_intervals, note). The newest candle may still be forming (last_candle_forming). The pool index usually trails trades by 10-30 s on Solana and up to a few minutes on other chains.
          */
         get: {
             parameters: {
@@ -283,7 +288,7 @@ export interface paths {
                 };
                 header?: never;
                 path: {
-                    /** @description One of SOL, BTC, ETH */
+                    /** @description One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT */
                     symbol: string;
                 };
                 cookie?: never;
@@ -988,6 +993,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/paper/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start the practice account over: removes open practice positions and their plans, restores the starting balance
+         * @description Practice (paper adapter) only; 501 not_enabled on Phoenix. No body. Realized P&L, fees and funding go back to zero. Closed positions, decisions, alerts and recaps stay as history. At most 5 resets per rolling 24 hours (429 reset_limit). account has the same shape as GET /portfolio's account (hide_pnl applies).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Fresh practice account */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaperReset"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many resets today (code reset_limit) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not a practice account (Phoenix adapter) */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/positions/{id}/thesis": {
         parameters: {
             query?: never;
@@ -1041,7 +1112,7 @@ export interface paths {
         };
         /**
          * Save (confirm) the thesis: reasoning, horizon, target and typed invalidation conditions
-         * @description Replaces any existing thesis and its conditions. This is the only call that saves a thesis.
+         * @description Replaces any existing thesis and its conditions. This is the only call that saves a thesis. Works for practice positions (uuid) and live Phoenix positions (ids like phoenix:0:SOL); the agent watches both the same way. A Phoenix position's horizon and time conditions count from when sine first saw it (Phoenix does not report an open time).
          */
         put: {
             parameters: {
@@ -1597,6 +1668,7 @@ export interface paths {
                 query?: {
                     limit?: number;
                     include_dismissed?: "true" | "false";
+                    /** @description A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL */
                     position_id?: string;
                 };
                 header?: never;
@@ -2023,6 +2095,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/demo/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether this wallet may run demo scenarios (POST /demo/scenario)
+         * @description true only when the demo route is on, the adapter is paper and the wallet is allowed (DEMO_WALLETS). Always mounted.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Access */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DemoAccess"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/demo/scenario": {
         parameters: {
             query?: never;
@@ -2101,9 +2221,27 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
             version: string;
-            uptime_s: number;
-            /** @enum {string} */
+            /**
+             * @description Market data: live from CoinGecko, or offline from recorded responses
+             * @enum {string}
+             */
             mode: "live" | "offline";
+            /**
+             * @description Where trades run: paper (practice, play money) or phoenix (real funds on Solana mainnet)
+             * @enum {string}
+             */
+            adapter: "paper" | "phoenix";
+            /** @description Whether the agent writes with the model (false: templates only) */
+            agent_model: boolean;
+            attribution: {
+                text: string;
+                url: string;
+            };
+            details?: components["schemas"]["HealthDetails"];
+        };
+        /** @description Only with header x-admin-token matching ADMIN_TOKEN on the server */
+        HealthDetails: {
+            uptime_s: number;
             database: {
                 /** @enum {string} */
                 kind: "pglite" | "postgres";
@@ -2121,10 +2259,6 @@ export interface components {
                     cache_hits: number;
                     errors: number;
                 };
-            };
-            attribution: {
-                text: string;
-                url: string;
             };
             /** @description Claude API use by this process. off: every agent message comes from templates. */
             llm: {
@@ -2148,10 +2282,13 @@ export interface components {
             symbol: string;
             name: string;
             coingecko_id: string;
+            /** @description true when the live venue (Phoenix) lists this market and it is active, so it can be traded with real funds. false = practice (paper) trading only. */
+            live_tradable: boolean;
             price_usd: number | null;
             change_24h_pct: number | null;
-            /** @description CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. Venue (Phoenix) funding is in `venue`. */
+            /** @description CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. null when CoinGecko has no perp data for this coin. Venue (Phoenix) funding is in `venue`. */
             funding_rate_pct: number | null;
+            /** @description CoinGecko cross-venue perp open interest. null when CoinGecko has no perp data for this coin */
             open_interest_usd: number | null;
             open_interest_change_24h_pct: number | null;
             open_interest_sharp: boolean;
@@ -2159,9 +2296,30 @@ export interface components {
             typical_daily_move_pct: number | null;
             move_24h_once_every_days: number | null;
             move_24h_abnormal: boolean;
+            facts: components["schemas"]["MarketFacts"];
             venue: components["schemas"]["VenueMarket"];
         };
-        /** @description The live venue's (Phoenix) own numbers for this market. Use these for venue funding: CoinGecko's per-ticker funding for Phoenix is a placeholder value. The CoinGecko figures in `funding` are a cross-venue aggregate. */
+        /** @description Coin facts from CoinGecko /coins/markets (one batched, cached call for every market). Fields are null when CoinGecko has no value. */
+        MarketFacts: {
+            market_cap_usd: number | null;
+            /** @description Rank by market cap across all coins on CoinGecko (1 = largest) */
+            market_cap_rank: number | null;
+            /** @description Spot trading volume over 24 hours across exchanges (not perp volume) */
+            volume_24h_usd: number | null;
+            high_24h_usd: number | null;
+            low_24h_usd: number | null;
+            /** @description All-time high price */
+            ath_usd: number | null;
+            /** @description Current price versus the all-time high, percent (-40 = 40% below it) */
+            ath_change_pct: number | null;
+            /** @description Coins in circulation, in coin units */
+            circulating_supply: number | null;
+            /** @description Price times maximum (or total) supply */
+            fully_diluted_valuation_usd: number | null;
+            /** @description Coin logo served by CoinGecko */
+            image_url: string | null;
+        } | null;
+        /** @description Phoenix numbers for this market; null when live_tradable is false or Phoenix is unreachable */
         VenueMarket: {
             /** @enum {string} */
             venue: "phoenix";
@@ -2211,6 +2369,8 @@ export interface components {
             symbol: string;
             name: string;
             coingecko_id: string;
+            /** @description true when the live venue (Phoenix) lists this market and it is active, so it can be traded with real funds. false = practice (paper) trading only. */
+            live_tradable: boolean;
             price: {
                 usd: number | null;
                 change_24h_pct: number | null;
@@ -2220,9 +2380,10 @@ export interface components {
             funding: components["schemas"]["Funding"];
             open_interest: components["schemas"]["OpenInterest"];
             volatility: components["schemas"]["VolatilityContext"];
+            facts: components["schemas"]["MarketFacts"];
             /** @description Largest perp venues by open interest (CoinGecko) */
             venues: components["schemas"]["PerpVenue"][];
-            venue: components["schemas"]["VenueMarket"];
+            venue: components["schemas"]["VenueMarket"] & unknown;
             warnings: string[];
             source: components["schemas"]["DataSource"];
         };
@@ -2401,7 +2562,7 @@ export interface components {
             /** @description Plain explanation when fewer candles came back than asked for, or intervals are missing */
             note: string | null;
             /**
-             * @description Prices are trades in one deep DEX pool against USDC, not CoinGecko's cross-exchange aggregate
+             * @description Prices are trades in one deep DEX pool (see pool.pair; mostly against USDC or USDT, a few against SOL, WETH or BTCB), converted to USD by CoinGecko. Not CoinGecko's cross-exchange aggregate
              * @enum {string}
              */
             price_basis: "dex_pool_trades";
@@ -2641,7 +2802,10 @@ export interface components {
                 cash_balance_usd: number | null;
                 /** @description Cash plus position collateral, unrealized P&L and funding. null when hidden */
                 equity_usd: number | null;
+                /** @description Margin (collateral) locked in open positions */
                 margin_used_usd: number | null;
+                /** @description Funds free to put up as margin on a new position (opening fees come out of this too). Paper: the cash balance. Phoenix: withdrawable collateral */
+                available_to_trade_usd: number | null;
                 unrealized_pnl_usd: number | null;
                 realized_pnl_usd: number | null;
                 fees_paid_usd: number | null;
@@ -2683,6 +2847,7 @@ export interface components {
                 hidden: boolean;
                 note: string;
             };
+            plan_score: components["schemas"]["PlanScore"];
             /** @description Shown whatever hide_pnl says */
             risk: {
                 /** @enum {boolean} */
@@ -2742,6 +2907,40 @@ export interface components {
                 level: "ok" | "warn" | "critical" | "unknown";
                 sentence: string;
             };
+        };
+        PlanScore: {
+            window_days: number;
+            /** @description Closes (full or partial) in the window made while the position had a plan */
+            closes_with_plan: number;
+            /** @description Of those, how many followed the plan: a line you set was hit, the horizon had passed or the target was reached */
+            followed: number;
+            /** @description For example "You followed your plan on 4 of 5 closes." null when there are none */
+            sentence: string | null;
+        };
+        PaperReset: {
+            account: {
+                starting_balance_usd: number | null;
+                /** @description Free collateral not locked in positions. null when hidden (hide_pnl = all) */
+                cash_balance_usd: number | null;
+                /** @description Cash plus position collateral, unrealized P&L and funding. null when hidden */
+                equity_usd: number | null;
+                /** @description Margin (collateral) locked in open positions */
+                margin_used_usd: number | null;
+                /** @description Funds free to put up as margin on a new position (opening fees come out of this too). Paper: the cash balance. Phoenix: withdrawable collateral */
+                available_to_trade_usd: number | null;
+                unrealized_pnl_usd: number | null;
+                realized_pnl_usd: number | null;
+                fees_paid_usd: number | null;
+                funding_paid_usd: number | null;
+                /** @description Equity minus starting balance */
+                total_pnl_usd: number | null;
+                total_pnl_pct: number | null;
+                margin_health: number;
+                risk_tier: string | null;
+            };
+            /** @description Open practice positions removed */
+            removed_positions: number;
+            resets_left_today: number;
         };
         Thesis: {
             id: string;
@@ -3141,7 +3340,7 @@ export interface components {
             /** @example How is my SOL long doing against my plan? */
             message: string;
             /**
-             * @description Market the trader is looking at (SOL, BTC, ETH), if any
+             * @description Market the trader is looking at (a ticker from GET /markets, for example SOL), if any
              * @example SOL
              */
             market?: string;
@@ -3177,11 +3376,14 @@ export interface components {
             model: string | null;
             /** @description Money figures are null because hide_pnl = all (pass ?reveal=true to show) */
             hidden: boolean;
-            /** @description period, portfolio (single result for the period), activity, positions with thesis status, attention */
+            /** @description period, portfolio (single result for the period), activity, positions with thesis status, attention, plan_score (kept to plan over 30 days) */
             data: {
                 [key: string]: unknown;
             };
             created_at: string;
+        };
+        DemoAccess: {
+            allowed: boolean;
         };
         DemoScenarioResult: {
             scenario: string;

@@ -14,7 +14,8 @@ export const fmtPct = (x: number | null | undefined, dp = 1) => (x === null || x
 export const fmtAbsPct = (x: number | null | undefined, dp = 1) => (x === null || x === undefined || !Number.isFinite(x) ? 'n/a' : `${Math.abs(x).toFixed(dp)}%`);
 export function fmtPrice(x: number | null | undefined): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return 'n/a';
-  const dp = x >= 1000 ? 0 : x >= 10 ? 2 : 4;
+  // under a dollar: four significant digits, so a coin at 0.00001234 does not read as 0.0000
+  const dp = x >= 1000 ? 0 : x >= 10 ? 2 : x >= 1 || x <= 0 ? 4 : Math.min(10, Math.ceil(-Math.log10(x)) + 3);
   return x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 export function fmtDuration(ms: number): string {
@@ -111,7 +112,7 @@ export function alertTemplate(ctx: AlertContext): string {
     }
     case 'liq_distance':
       return join([
-        pos.liq_distance_pct != null ? `Your ${mine} is ${fmtAbsPct(pos.liq_distance_pct)} from its closing line at ${fmtPrice(pos.liq_price)}.` : `Your ${mine} is near its closing line.`,
+        pos.liq_distance_pct != null ? `Your ${mine} is ${fmtAbsPct(pos.liq_distance_pct)} from its liquidation price of ${fmtPrice(pos.liq_price)}.` : `Your ${mine} is near its liquidation price.`,
         planLine(ctx, price),
       ]);
     case 'abnormal_move':
@@ -144,7 +145,7 @@ export function alertTemplate(ctx: AlertContext): string {
     }
     case 'liquidated': {
       const p = s.position ?? {};
-      return `Your ${p.market ?? ''} ${p.side ?? 'position'} reached its closing line at ${fmtPrice(s.liquidation_price)} and closed on its own. The margin on it is gone.`;
+      return `Your ${p.market ?? ''} ${p.side ?? 'position'} reached its liquidation price of ${fmtPrice(s.liquidation_price)} and was liquidated. The margin on it is gone.`;
     }
     case 'normal_move':
       return `${market} moved ${fmtPct(m.change_24h_pct)} in 24 hours, inside its typical range.`;
@@ -155,12 +156,12 @@ export function alertTemplate(ctx: AlertContext): string {
 
 export const ALERT_TITLES: Record<string, string> = {
   invalidation_hit: 'A line in your plan was reached',
-  liq_distance: 'Near the closing line',
+  liq_distance: 'Near liquidation',
   funding_extreme: 'Funding is unusually high',
   oi_shift: 'Open interest moved fast',
   horizon_reached: 'Your set time is up',
   abnormal_move: 'A bigger move than usual',
   overtrading: 'Trading pace',
-  liquidated: 'Closed on its own',
+  liquidated: 'Liquidated',
   close_checkin: 'Before you close',
 };

@@ -1,5 +1,5 @@
 /**
- * Text, pills, buttons, icon buttons, the Mock badge and the text link.
+ * Text, pills, buttons, icon buttons, the Practice badge and the text link.
  * Values from components.css: round radius, flat fills, hairline borders, sine eases.
  * Touch targets are at least 44pt (hitSlop where the drawn control is smaller).
  */
@@ -254,7 +254,18 @@ export function Badge({ label }: { label: string }) {
   );
 }
 
-/** Real funds: an ink outline pill, so it never reads as the saffron Mock badge. */
+/** A quiet sand tag beside a name, like "Practice only". */
+export function QuietTag({ label }: { label: string }) {
+  return (
+    <View style={{ height: 22, paddingHorizontal: space[2], borderRadius: radius.round, backgroundColor: C.sand, justifyContent: "center" }}>
+      <T step="label" tone={C.inkSoft} numberOfLines={1}>
+        {label}
+      </T>
+    </View>
+  );
+}
+
+/** Real funds: an ink outline pill, so it never reads as the saffron Practice badge. */
 export function LiveBadge({ label }: { label: string }) {
   return (
     <View style={{ height: 26, paddingHorizontal: space[3], borderRadius: radius.round, borderWidth: 1, borderColor: C.ink, justifyContent: "center" }}>

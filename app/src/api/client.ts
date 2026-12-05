@@ -1,9 +1,10 @@
 /**
  * The only module that talks to the sine backend.
  *
- * Base URL: EXPO_PUBLIC_API_URL (read at bundle time), default http://localhost:8787.
- * On a phone, localhost is the phone itself: set EXPO_PUBLIC_API_URL to the Mac's
- * LAN address, for example http://192.168.1.20:8787 (see README.md).
+ * Base URL: EXPO_PUBLIC_API_URL (read at bundle time), default the deployed
+ * backend. For local development set EXPO_PUBLIC_API_URL to the Mac's LAN
+ * address, for example http://192.168.1.20:8787 (see README.md); on a phone,
+ * localhost is the phone itself.
  *
  * Every endpoint in backend/openapi.json has a method here; `npm run check:api`
  * fails when one is missing. Types come from the generated `schema.d.ts`.
@@ -20,7 +21,8 @@ type Ok<P extends keyof paths, M extends "get" | "post" | "put" | "delete"> = pa
   ? R
   : never;
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787").replace(/\/+$/, "");
+export const DEFAULT_API_URL = "https://backend-production-2f31927d.up.railway.app";
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 
 const TIMEOUT_MS = 15_000;
 
@@ -33,8 +35,10 @@ export type ApiFailure =
   | { kind: "parse"; message: string };
 
 export class ApiRequestError extends Error {
-  constructor(public failure: ApiFailure) {
+  failure: ApiFailure;
+  constructor(failure: ApiFailure) {
     super(failure.message);
+    this.failure = failure;
   }
 }
 
@@ -57,6 +61,11 @@ export function setSessionToken(token: string | null) {
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
+
+/** GET /demo/access, until the route is in the generated contract. */
+export type DemoAccess = { allowed: boolean };
+/** POST /paper/reset answers 200; the body is not relied on. */
+export type PaperReset = Record<string, unknown>;
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -82,7 +91,9 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
   }
   let parsed: unknown;
   try {
-    parsed = await res.json();
+    const raw = await res.text();
+    // an empty 2xx body (a route that only says "done") reads as {}
+    parsed = raw.trim() === "" && res.ok ? {} : JSON.parse(raw);
   } catch {
     throw new ApiRequestError({ kind: "parse", message: `Unexpected response from ${path} (${res.status})` });
   }
@@ -169,6 +180,11 @@ export const api = {
 
   // dev only: replay a recorded market scenario against the paper adapter
   demoScenario: (r: DemoScenarioRequest) => post<Ok<"/demo/scenario", "post">>("/demo/scenario", r),
+  /** Whether this account may use the demo controls. Not in schema.d.ts yet: a 404 or any error means no. */
+  demoAccess: () => get<DemoAccess>("/demo/access"),
+
+  // practice account: start over with the starting balance (not in schema.d.ts yet; no body, 200 on success)
+  paperReset: () => request<PaperReset>("POST", "/paper/reset"),
 
   // settings and triggers
   settings: () => get<Ok<"/settings", "get">>("/settings"),

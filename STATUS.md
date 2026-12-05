@@ -52,7 +52,7 @@ Verified on 4 Dec against the public URL: `GET /health` (`database: {kind: postg
 - **Offline data is frozen** at 4 Dec 2026 00:17 UTC (CoinGecko) and 00:45 UTC (Phoenix). Offline prices do not move, so offline triggers only fire in the harness.
 - **One paper position per market per wallet** (adding on the same side merges; the opposite side must be closed first).
 - **With `PERP_ADAPTER=phoenix`** positions and portfolio read the venue, and orders and closes build unsigned mainnet transactions. Theses and the `close_in_drawdown` check-in still need the paper adapter. Offline, or without `HELIUS_RPC_URL`, Phoenix building returns 501.
-- **Not yet run end to end with real funds:** the owner's wallet needs a Phoenix account and a few USDC first (REQUESTS.md).
+- **Not yet run end to end with real funds:** it needs a wallet with a Phoenix account and a few USDC.
 - **Notifications are not delivered.** Notifying triggers go to a stub `Notifier` (push is later); the alert is in the feed.
 - **The model check-in takes about 3 to 4 s** on Opus 5.5, so the first GET usually returns the template and the model text appears in the feed (and on the next GET within 15 minutes) a few seconds later.
 - **The demo overlay is per process and global:** a scenario moves the price for every user of that market until `reset`. This includes the public deployment, where the route is on (`DEMO_ENABLED=1`) for any signed-in wallet.

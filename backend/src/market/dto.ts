@@ -177,11 +177,34 @@ export const VenueMarketSchema = z
       "The live venue's (Phoenix) own numbers for this market. Use these for venue funding: CoinGecko's per-ticker funding for Phoenix is a placeholder value. The CoinGecko figures in `funding` are a cross-venue aggregate.",
   });
 
+export const MarketFactsSchema = z
+  .object({
+    market_cap_usd: nullableNumber,
+    market_cap_rank: nullableNumber.openapi({ description: 'Rank by market cap across all coins on CoinGecko (1 = largest)' }),
+    volume_24h_usd: nullableNumber.openapi({ description: 'Spot trading volume over 24 hours across exchanges (not perp volume)' }),
+    high_24h_usd: nullableNumber,
+    low_24h_usd: nullableNumber,
+    ath_usd: nullableNumber.openapi({ description: 'All-time high price' }),
+    ath_change_pct: nullableNumber.openapi({ description: 'Current price versus the all-time high, percent (-40 = 40% below it)' }),
+    circulating_supply: nullableNumber.openapi({ description: 'Coins in circulation, in coin units' }),
+    fully_diluted_valuation_usd: nullableNumber.openapi({ description: 'Price times maximum (or total) supply' }),
+    image_url: z.string().nullable().openapi({ description: 'Coin logo served by CoinGecko' }),
+  })
+  .openapi('MarketFacts', {
+    description: 'Coin facts from CoinGecko /coins/markets (one batched, cached call for every market). Fields are null when CoinGecko has no value.',
+  });
+
+const liveTradable = z.boolean().openapi({
+  description:
+    'true when the live venue (Phoenix) lists this market and it is active, so it can be traded with real funds. false = practice (paper) trading only.',
+});
+
 export const MarketDetailSchema = z
   .object({
     symbol: z.string().openapi({ example: 'SOL' }),
     name: z.string(),
     coingecko_id: z.string(),
+    live_tradable: liveTradable,
     price: z.object({
       usd: nullableNumber,
       change_24h_pct: nullableNumber,
@@ -191,6 +214,7 @@ export const MarketDetailSchema = z
     funding: FundingSchema.nullable(),
     open_interest: OpenInterestSchema.nullable(),
     volatility: VolatilityContextSchema,
+    facts: MarketFactsSchema.nullable(),
     venues: z.array(VenueSchema).openapi({ description: 'Largest perp venues by open interest (CoinGecko)' }),
     venue: VenueMarketSchema.nullable(),
     warnings: z.array(z.string()),
@@ -203,19 +227,22 @@ export const MarketSummarySchema = z
     symbol: z.string(),
     name: z.string(),
     coingecko_id: z.string(),
+    live_tradable: liveTradable,
     price_usd: nullableNumber,
     change_24h_pct: nullableNumber,
     funding_rate_pct: nullableNumber.openapi({
-      description: 'CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. Venue (Phoenix) funding is in `venue`.',
+      description:
+        'CoinGecko cross-venue open-interest-weighted funding, percent per venue interval. null when CoinGecko has no perp data for this coin. Venue (Phoenix) funding is in `venue`.',
     }),
-    open_interest_usd: nullableNumber,
+    open_interest_usd: nullableNumber.openapi({ description: 'CoinGecko cross-venue perp open interest. null when CoinGecko has no perp data for this coin' }),
     open_interest_change_24h_pct: nullableNumber,
     open_interest_sharp: z.boolean(),
     volatility_30d_annualized_pct: nullableNumber,
     typical_daily_move_pct: nullableNumber,
     move_24h_once_every_days: nullableNumber,
     move_24h_abnormal: z.boolean(),
-    venue: VenueMarketSchema.nullable(),
+    facts: MarketFactsSchema.nullable(),
+    venue: VenueMarketSchema.nullable().openapi({ description: 'Phoenix numbers for this market; null when live_tradable is false or Phoenix is unreachable' }),
   })
   .openapi('MarketSummary');
 
@@ -308,7 +335,10 @@ export const CandlesSchema = z
       description: 'Intervals inside the returned span (and up to the current interval) with no trade, so no candle. Usually 0',
     }),
     note: z.string().nullable().openapi({ description: 'Plain explanation when fewer candles came back than asked for, or intervals are missing' }),
-    price_basis: z.literal('dex_pool_trades').openapi({ description: 'Prices are trades in one deep DEX pool against USDC, not CoinGecko\'s cross-exchange aggregate' }),
+    price_basis: z.literal('dex_pool_trades').openapi({
+      description:
+        "Prices are trades in one deep DEX pool (see pool.pair; mostly against USDC or USDT, a few against SOL, WETH or BTCB), converted to USD by CoinGecko. Not CoinGecko's cross-exchange aggregate",
+    }),
     pool: CandlePoolSchema,
     price_source: z.string().openapi({ description: 'CoinGecko endpoint the candles came from' }),
     source: SourceSchema,
@@ -325,6 +355,7 @@ export type FundingPercentile = z.infer<typeof FundingPercentileSchema>;
 export type OpenInterest = z.infer<typeof OpenInterestSchema>;
 export type MoveSummary = z.infer<typeof MoveSummarySchema>;
 export type VolatilityContext = z.infer<typeof VolatilityContextSchema>;
+export type MarketFacts = z.infer<typeof MarketFactsSchema>;
 export type MarketDetail = z.infer<typeof MarketDetailSchema>;
 export type MarketSummary = z.infer<typeof MarketSummarySchema>;
 export type MarketList = z.infer<typeof MarketListSchema>;

@@ -70,8 +70,10 @@ export const config = {
       | 'live'
       | 'fixture',
     apiKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined,
-    /** Hard cap on Claude API requests per process (cost guard). */
-    maxRequests: Number(process.env.LLM_MAX_REQUESTS ?? 40),
+    /** Cost guard: live model spend allowed per rolling 24 hours, all users together (USD). Past it, templates. */
+    dailyBudgetUsd: Number(process.env.LLM_DAILY_BUDGET_USD ?? 3),
+    /** Cost guard: live model spend allowed per user per rolling 24 hours (USD). */
+    userDailyBudgetUsd: Number(process.env.LLM_USER_DAILY_BUDGET_USD ?? 0.25),
     /** Write each live response to fixtures/llm (npm run llm:record). */
     record: flag(process.env.LLM_RECORD),
     models: {
@@ -83,7 +85,27 @@ export const config = {
   agentChatDailyCap: Number(process.env.AGENT_CHAT_DAILY_CAP ?? 60),
   /** POST /demo/scenario. Off when NODE_ENV=production unless DEMO_ENABLED=1; paper adapter only either way. */
   demoEnabled: demoEnabledFrom(process.env),
+  /** Wallets allowed to call POST /demo/scenario (DEMO_WALLETS, comma separated). */
+  demoWallets: demoWalletsFrom(process.env),
+  /** GET /health shows running figures (LLM cost, CoinGecko plan) only with header x-admin-token equal to this. Unset: never. */
+  adminToken: process.env.ADMIN_TOKEN?.trim() || undefined,
+  /** Sign-in calls (POST /auth/*) allowed per client IP per minute (429 beyond). */
+  authRatePerMinute: Number(process.env.AUTH_RATE_PER_MINUTE ?? 60),
+  /** With no DEMO_WALLETS the demo route is open to any signed-in wallet outside production only. */
+  demoOpen: (process.env.NODE_ENV ?? 'development') !== 'production',
 };
+
+export function demoWalletsFrom(env: Record<string, string | undefined>): string[] {
+  return (env.DEMO_WALLETS ?? '')
+    .split(',')
+    .map((w) => w.trim())
+    .filter(Boolean);
+}
+
+/** A demo scenario moves the price every paper user sees, so in production only listed wallets may run one. */
+export function demoAllowed(cfg: { demoWallets: string[]; demoOpen: boolean }, wallet: string): boolean {
+  return cfg.demoWallets.length > 0 ? cfg.demoWallets.includes(wallet) : cfg.demoOpen;
+}
 
 /**
  * Whether POST /demo/scenario is mounted. Without DEMO_ENABLED it is on outside production only.

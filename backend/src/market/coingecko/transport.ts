@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -35,7 +36,10 @@ export function fixtureName(req: CgRequest): string {
     .map(([k, v]) => `${k}-${v}`)
     .join('_')
     .replace(/[^a-zA-Z0-9_.-]+/g, '-');
-  return `${base}${query ? `__${query}` : ''}.json`;
+  const name = `${base}${query ? `__${query}` : ''}`;
+  // File names are capped at 255 bytes; long ones (many coin IDs) keep a prefix plus a hash.
+  if (name.length <= 180) return `${name}.json`;
+  return `${name.slice(0, 160)}_${createHash('sha256').update(name).digest('hex').slice(0, 16)}.json`;
 }
 
 export interface FixtureFile {

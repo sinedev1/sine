@@ -41,7 +41,7 @@ let originalHide: string | null = null;
 
 try {
   const health = await call('GET', '/health');
-  console.log(`sine demo against ${BASE} (market data ${health.mode}, agent text: ${health.llm?.mode ?? '?'})`);
+  console.log(`sine demo against ${BASE} (market data ${health.mode}, agent model: ${health.agent_model ? 'on' : 'off'})`);
 
   step(1, 'Sign in with a throwaway wallet');
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -112,7 +112,7 @@ try {
   const cc = await call('POST', '/tx/confirm', { reference: cb.reference });
   closed = true;
   show('closed', cc.status ?? cc.position?.status ?? 'ok');
-  if (checkin.message?.generator === 'template' && health.llm?.mode === 'live') {
+  if (checkin.message?.generator === 'template' && health.agent_model) {
     // The model's check-in replaces the template once it arrives (it never holds up the close).
     await sleep(8000);
     const later = (await call('GET', `/agent/feed?position_id=${positionId}&include_dismissed=true`)).messages.find((m: any) => m.kind === 'close_checkin');

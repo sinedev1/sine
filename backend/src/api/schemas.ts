@@ -256,6 +256,14 @@ export const ReframedSchema = z
     }),
     positions: z.array(ReframedPositionSchema),
     long_term: z.object({ count: z.number(), open_pnl_usd: nnum, open_pnl_pct_of_margin: nnum, hidden: z.boolean(), note: z.string() }),
+    plan_score: z
+      .object({
+        window_days: z.number(),
+        closes_with_plan: z.number().openapi({ description: 'Closes (full or partial) in the window made while the position had a plan' }),
+        followed: z.number().openapi({ description: 'Of those, how many followed the plan: a line you set was hit, the horizon had passed or the target was reached' }),
+        sentence: z.string().nullable().openapi({ description: 'For example "You followed your plan on 4 of 5 closes." null when there are none' }),
+      })
+      .openapi('PlanScore'),
     risk: z
       .object({
         never_hidden: z.literal(true),
@@ -275,7 +283,10 @@ export const PortfolioSchema = z
       starting_balance_usd: nnum,
       cash_balance_usd: nnum.openapi({ description: 'Free collateral not locked in positions. null when hidden (hide_pnl = all)' }),
       equity_usd: nnum.openapi({ description: 'Cash plus position collateral, unrealized P&L and funding. null when hidden' }),
-      margin_used_usd: nnum,
+      margin_used_usd: nnum.openapi({ description: 'Margin (collateral) locked in open positions' }),
+      available_to_trade_usd: nnum.openapi({
+        description: 'Funds free to put up as margin on a new position (opening fees come out of this too). Paper: the cash balance. Phoenix: withdrawable collateral',
+      }),
       unrealized_pnl_usd: nnum,
       realized_pnl_usd: nnum,
       fees_paid_usd: nnum,

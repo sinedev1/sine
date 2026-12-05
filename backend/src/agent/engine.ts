@@ -10,6 +10,7 @@ import type { Db } from '../db/index.js';
 import { iso, n } from '../db/index.js';
 import type { MarketFeed, MarketPoint } from '../perps/feed.js';
 import type { PaperAdapter, PaperEvent, PaperPosition } from '../perps/paper/adapter.js';
+import type { Position } from '../perps/types.js';
 import { storedSeverity, type FiredTrigger, type TriggerKind } from './index.js';
 import { loadSettings, type Settings } from './settings.js';
 import { loadThesis, type Thesis } from './thesis.js';
@@ -21,6 +22,8 @@ import {
   type Candidate,
   type PositionView,
 } from './triggers.js';
+import { syncVenueRows, VENUE_ADAPTER } from './venue.js';
+import { maybeWelcome } from './welcome.js';
 
 /** Delivery of notifying triggers. Push (Expo) arrives later; until then this is a stub. */
 export interface Notifier {
@@ -38,9 +41,13 @@ export interface EngineOptions {
   now?: () => Date;
   notifier?: Notifier;
   logger?: (m: string) => void;
+  /** Read-only live venue (Phoenix): positions with a venue row are evaluated with the same rules. */
+  venue?: { getPositions(wallet: string): Promise<Position[]> };
+  /** Gap between venue reads for different users, to stay inside the venue's rate limit. */
+  venueSpacingMs?: number;
 }
 
-export function toView(p: PaperPosition): PositionView {
+export function toView(p: Position): PositionView {
   return {
     id: p.id,
     market: p.market,
@@ -66,6 +73,8 @@ export class TriggerEngine {
   private pendingJobs = 0;
   private readonly firedListeners = new Set<(t: FiredTrigger) => void>();
   private unsubscribe: (() => void) | null = null;
+  private readonly venue: EngineOptions['venue'];
+  private readonly venueSpacingMs: number;
 
   constructor(
     private readonly db: Db,
@@ -76,6 +85,8 @@ export class TriggerEngine {
     this.now = opts.now ?? (() => new Date());
     this.notifier = opts.notifier ?? new LogNotifier(opts.logger);
     this.log = opts.logger ?? (() => {});
+    this.venue = opts.venue;
+    this.venueSpacingMs = opts.venueSpacingMs ?? 0;
   }
 
   /** Listen to paper events: liquidations fire `liquidated`; confirmed trades run the overtrading check. */
@@ -200,6 +211,18 @@ export class TriggerEngine {
 
   // ---------------------------------------------------------------- evaluation
 
+  /** Run the position rules for one position (paper or venue) and store what fires. */
+  private async evaluateOne(userId: string, view: PositionView, point: MarketPoint, settings: Settings): Promise<FiredTrigger[]> {
+    const thesis = await loadThesis(this.db.asUser(userId), view.id);
+    await this.rearmLiq(userId, view, settings);
+    const fired: FiredTrigger[] = [];
+    for (const c of evaluatePosition({ position: view, thesis, market: point, triggers: settings.triggers, now: this.now() })) {
+      const t = await this.fire(userId, c, settings);
+      if (t) fired.push(t);
+    }
+    return fired;
+  }
+
   /** Evaluate every open paper position of one user. */
   async evaluateUser(userId: string): Promise<FiredTrigger[]> {
     const settings = await loadSettings(this.db.asUser(userId), userId);
@@ -214,13 +237,50 @@ export class TriggerEngine {
         point = await this.feed.point(pos.market);
         points.set(pos.market, point);
       }
-      const view = toView(pos);
-      const thesis = await loadThesis(this.db.asUser(userId), pos.id);
-      await this.rearmLiq(userId, view, settings);
-      const candidates = evaluatePosition({ position: view, thesis, market: point, triggers: settings.triggers, now: this.now() });
-      for (const c of candidates) {
-        const t = await this.fire(userId, c, settings);
-        if (t) fired.push(t);
+      fired.push(...(await this.evaluateOne(userId, toView(pos), point, settings)));
+    }
+    return fired;
+  }
+
+  /**
+   * Evaluate one user's live venue positions: one read of their Phoenix account, then the same
+   * rules as paper. Rows are synced only after a successful read, so an outage closes nothing.
+   */
+  async evaluateVenueUser(userId: string, wallet: string): Promise<FiredTrigger[]> {
+    if (!this.venue) return [];
+    const db = this.db.asUser(userId);
+    const settings = await loadSettings(db, userId);
+    if (!settings.agent_enabled) return [];
+    const positions = await this.venue.getPositions(wallet);
+    const rows = await syncVenueRows(db, userId, positions, this.now());
+    const fired: FiredTrigger[] = [];
+    for (const pos of positions) {
+      const row = rows.get(pos.id);
+      if (!row || pos.markPrice === null) continue;
+      const point = await this.feed.point(pos.market).catch(() => null);
+      if (!point) continue;
+      // Price conditions are checked against the venue's own mark.
+      const view = { ...toView(pos), id: row.id, openedAt: row.opened_at };
+      fired.push(...(await this.evaluateOne(userId, view, { ...point, price: pos.markPrice }, settings)));
+    }
+    return fired;
+  }
+
+  /** Users with an open venue row: the only ones whose Phoenix account the engine reads. */
+  async tickVenue(): Promise<FiredTrigger[]> {
+    if (!this.venue) return [];
+    const { rows } = await this.db.query<{ user_id: string; wallet_address: string }>(
+      `select distinct p.user_id, u.wallet_address from positions p join users u on u.id = p.user_id
+       where p.adapter = $1 and p.status = 'open'`,
+      [VENUE_ADAPTER],
+    );
+    const fired: FiredTrigger[] = [];
+    for (const [i, r] of rows.entries()) {
+      if (i > 0 && this.venueSpacingMs > 0) await new Promise((res) => setTimeout(res, this.venueSpacingMs));
+      try {
+        fired.push(...(await this.evaluateVenueUser(r.user_id, r.wallet_address)));
+      } catch (err) {
+        this.log(`agent: venue evaluation failed for a user: ${(err as Error).message}`);
       }
     }
     return fired;
@@ -236,10 +296,12 @@ export class TriggerEngine {
     for (const r of rows) {
       try {
         fired.push(...(await this.evaluateUser(r.user_id)));
+        await maybeWelcome(this.db, r.user_id, this.now());
       } catch (err) {
         this.log(`agent: evaluation failed for a user: ${(err as Error).message}`);
       }
     }
+    fired.push(...(await this.tickVenue()));
     return fired;
   }
 

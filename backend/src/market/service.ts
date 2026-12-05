@@ -6,7 +6,7 @@ import type { Db } from '../db/index.js';
 import type { VenueMarketData } from '../perps/phoenix/adapter.js';
 import { ASSETS, DAILY_HISTORY_DAYS, HOURLY_HISTORY_DAYS, findAsset, type AssetDef } from './assets.js';
 import { ENDPOINT_TTL_MS, type CoinGeckoClient } from './coingecko/client.js';
-import type { DerivativeTicker, DerivativeUnderlying, MarketChartResponse } from './coingecko/types.js';
+import type { CoinMarket, DerivativeTicker, DerivativeUnderlying, MarketChartResponse } from './coingecko/types.js';
 import { CANDLE_LIMIT_DEFAULT, CANDLE_LIMIT_MAX } from './dto.js';
 import type {
   Candle,
@@ -15,6 +15,7 @@ import type {
   Funding,
   FundingPercentile,
   MarketDetail,
+  MarketFacts,
   MarketList,
   MarketStatsRow,
   MarketSummary,
@@ -104,7 +105,11 @@ export interface MarketServiceOptions {
   now?: () => number;
   logger?: (msg: string) => void;
   /** The live venue's own market numbers (Phoenix), shown next to CoinGecko's and labelled by source. */
-  venue?: { venueMarket(symbol: string): Promise<VenueMarketData> };
+  venue?: {
+    venueMarket(symbol: string): Promise<VenueMarketData>;
+    /** Whether the venue lists the market and it is active (cached market list, no per-symbol call). */
+    listsMarket?(symbol: string): Promise<boolean>;
+  };
 }
 
 const isoOrNull = (ms: number | undefined | null) => (ms ? new Date(ms).toISOString() : null);
@@ -116,6 +121,8 @@ const pct = (fraction: number | null) => (fraction === null ? null : fraction * 
 export class MarketService {
   private readonly now: () => number;
   private readonly log: (msg: string) => void;
+  /** Background stats refreshes in flight, one per symbol. */
+  private readonly refreshing = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly db: Db,
@@ -186,17 +193,25 @@ export class MarketService {
     return stats;
   }
 
-  /** Stored stats if fresh, otherwise recompute. */
-  async getStats(symbol: string): Promise<AssetStats> {
+  /**
+   * Stored stats if fresh, otherwise recompute. With allowStale, stored stats that are only stale
+   * are returned at once and refreshed in the background (the market list uses this).
+   */
+  async getStats(symbol: string, opts: { allowStale?: boolean } = {}): Promise<AssetStats> {
     const asset = this.resolve(symbol);
     const { rows } = await this.db.query<Record<string, unknown>>(
       `select * from market_stats where asset = $1`,
       [asset.symbol],
     );
-    const fresh =
-      rows.length === STAT_WINDOWS.length &&
-      rows.every((r) => this.now() - new Date(toIso(r.updated_at)!).getTime() < this.opts.statsMaxAgeMs);
-    if (!fresh) return this.refreshStats(asset.symbol);
+    const complete = rows.length === STAT_WINDOWS.length;
+    const fresh = complete && rows.every((r) => this.now() - new Date(toIso(r.updated_at)!).getTime() < this.opts.statsMaxAgeMs);
+    if (!fresh && !(complete && opts.allowStale)) return this.refreshStats(asset.symbol);
+    if (!fresh && !this.refreshing.has(asset.symbol)) {
+      const p = this.refreshStats(asset.symbol)
+        .catch((err: Error) => this.log(`market: background stats refresh failed for ${asset.symbol}: ${err.message}`))
+        .finally(() => this.refreshing.delete(asset.symbol));
+      this.refreshing.set(asset.symbol, p);
+    }
     const windows = {} as Record<WindowKey, WindowStats>;
     for (const r of rows) {
       const key = r.window as WindowKey;
@@ -260,8 +275,21 @@ export class MarketService {
     return (await this.perpAggregates()).get(asset.coingeckoId);
   }
 
-  private async venueData(symbol: string, warnings?: string[]): Promise<VenueMarket | null> {
-    if (!this.opts.venue) return null;
+  /** Whether the live venue (Phoenix) lists this market. false when there is no venue or it cannot be reached. */
+  async liveTradable(symbol: string): Promise<boolean> {
+    const v = this.opts.venue;
+    if (!v?.listsMarket) return false;
+    return v.listsMarket(this.resolve(symbol).symbol).catch(() => false);
+  }
+
+  /** Coin facts for every market from one batched, cached /coins/markets call, keyed by coin id. */
+  async facts(): Promise<Map<string, MarketFacts>> {
+    const rows = await this.cg.coinsMarkets(ASSETS.map((a) => a.coingeckoId));
+    return new Map(rows.map((r) => [r.id, toFacts(r)]));
+  }
+
+  private async venueData(symbol: string, warnings?: string[], tradable = true): Promise<VenueMarket | null> {
+    if (!this.opts.venue || !tradable) return null;
     try {
       return toVenueMarket(await this.opts.venue.venueMarket(symbol));
     } catch (err) {
@@ -423,6 +451,7 @@ export class MarketService {
       spec.aggregate,
       CANDLE_LIMIT_MAX,
       ENDPOINT_TTL_MS.onchainOhlcv[interval],
+      pool.token,
     );
     const nowS = Math.floor(this.now() / 1000);
     const candles = toCandles(res?.data?.attributes?.ohlcv_list ?? [], spec.seconds).slice(-n);
@@ -453,8 +482,8 @@ export class MarketService {
       missing_intervals: missing,
       note: notes.length ? notes.join(' ') : null,
       price_basis: 'dex_pool_trades',
-      pool,
-      price_source: `coingecko:/onchain/networks/${pool.network}/pools/${pool.address}/ohlcv/${spec.timeframe}?aggregate=${spec.aggregate}`,
+      pool: { network: pool.network, dex: pool.dex, pair: pool.pair, address: pool.address },
+      price_source: `coingecko:/onchain/networks/${pool.network}/pools/${pool.address}/ohlcv/${spec.timeframe}?aggregate=${spec.aggregate}${pool.token ? `&token=${pool.token}` : ''}`,
       source: this.source(),
     };
   }
@@ -464,7 +493,8 @@ export class MarketService {
   async getMarket(symbol: string): Promise<MarketDetail> {
     const asset = this.resolve(symbol);
     const warnings: string[] = [];
-    const [prices, aggs, tickers, stats, venue] = await Promise.all([
+    const tradable = await this.liveTradable(asset.symbol);
+    const [prices, aggs, tickers, stats, venue, facts] = await Promise.all([
       this.cg.simplePrice(ASSETS.map((a) => a.coingeckoId)),
       this.perpAggregates().catch((err: Error) => {
         warnings.push(`Funding and open interest unavailable: ${err.message}`);
@@ -475,7 +505,11 @@ export class MarketService {
         return [] as DerivativeTicker[];
       }),
       this.getStats(asset.symbol),
-      this.venueData(asset.symbol, warnings),
+      this.venueData(asset.symbol, warnings, tradable),
+      this.facts().catch((err: Error) => {
+        warnings.push(`Coin facts (market cap, ATH, supply) unavailable: ${err.message}`);
+        return new Map<string, MarketFacts>();
+      }),
     ]);
     const p = prices[asset.coingeckoId];
     const price = p?.usd ?? null;
@@ -537,6 +571,7 @@ export class MarketService {
       symbol: asset.symbol,
       name: asset.name,
       coingecko_id: asset.coingeckoId,
+      live_tradable: tradable,
       price: {
         usd: price,
         change_24h_pct: change24h,
@@ -546,6 +581,7 @@ export class MarketService {
       funding,
       open_interest: openInterest,
       volatility: volatilityContext(asset.symbol, stats, change24h),
+      facts: facts.get(asset.coingeckoId) ?? null,
       venues: tickers.slice(0, 5).map(toVenue),
       venue,
       warnings,
@@ -553,36 +589,50 @@ export class MarketService {
     };
   }
 
+  /**
+   * Every market for the list. Price, change, funding, open interest and facts come from three
+   * batched, cached calls for all markets. Volatility comes from stored market_stats: stale rows
+   * are served and refreshed in the background, so only a market with no stored stats costs its
+   * two history calls here.
+   */
   async listMarkets(): Promise<MarketList> {
-    const [prices, aggs] = await Promise.all([
+    const [prices, aggs, facts] = await Promise.all([
       this.cg.simplePrice(ASSETS.map((a) => a.coingeckoId)),
       this.perpAggregates().catch(() => new Map<string, PerpAggregate>()),
+      this.facts().catch((err: Error) => {
+        this.log(`market: coin facts unavailable (${err.message})`);
+        return new Map<string, MarketFacts>();
+      }),
     ]);
-    const markets: MarketSummary[] = [];
-    for (const a of ASSETS) {
-      const [stats, venue] = await Promise.all([this.getStats(a.symbol), this.venueData(a.symbol)]);
-      const p = prices[a.coingeckoId];
-      const agg = aggs.get(a.coingeckoId);
-      await this.recordSnapshot(a.symbol, p?.usd ?? null, agg).catch(() => false);
-      const vol = volatilityContext(a.symbol, stats, p?.usd_24h_change ?? null);
-      const flags = openInterestFlags(agg?.oiChange1hPct ?? null, agg?.oiChange24hPct ?? null);
-      markets.push({
-        symbol: a.symbol,
-        name: a.name,
-        coingecko_id: a.coingeckoId,
-        price_usd: p?.usd ?? null,
-        change_24h_pct: p?.usd_24h_change ?? null,
-        funding_rate_pct: agg?.fundingRatePct ?? null,
-        open_interest_usd: agg?.openInterestUsd ?? null,
-        open_interest_change_24h_pct: agg?.oiChange24hPct ?? null,
-        open_interest_sharp: flags.sharp,
-        volatility_30d_annualized_pct: vol.realized.find((r) => r.window_days === 30)?.annualized_pct ?? null,
-        typical_daily_move_pct: vol.typical_daily_move_pct,
-        move_24h_once_every_days: vol.move_24h.once_every_days,
-        move_24h_abnormal: vol.move_24h.abnormal,
-        venue,
-      });
-    }
+    const markets = await Promise.all(
+      ASSETS.map(async (a): Promise<MarketSummary> => {
+        const tradable = await this.liveTradable(a.symbol);
+        const [stats, venue] = await Promise.all([this.getStats(a.symbol, { allowStale: true }), this.venueData(a.symbol, undefined, tradable)]);
+        const p = prices[a.coingeckoId];
+        const agg = aggs.get(a.coingeckoId);
+        await this.recordSnapshot(a.symbol, p?.usd ?? null, agg).catch(() => false);
+        const vol = volatilityContext(a.symbol, stats, p?.usd_24h_change ?? null);
+        const flags = openInterestFlags(agg?.oiChange1hPct ?? null, agg?.oiChange24hPct ?? null);
+        return {
+          symbol: a.symbol,
+          name: a.name,
+          coingecko_id: a.coingeckoId,
+          live_tradable: tradable,
+          price_usd: p?.usd ?? null,
+          change_24h_pct: p?.usd_24h_change ?? null,
+          funding_rate_pct: agg?.fundingRatePct ?? null,
+          open_interest_usd: agg?.openInterestUsd ?? null,
+          open_interest_change_24h_pct: agg?.oiChange24hPct ?? null,
+          open_interest_sharp: flags.sharp,
+          volatility_30d_annualized_pct: vol.realized.find((r) => r.window_days === 30)?.annualized_pct ?? null,
+          typical_daily_move_pct: vol.typical_daily_move_pct,
+          move_24h_once_every_days: vol.move_24h.once_every_days,
+          move_24h_abnormal: vol.move_24h.abnormal,
+          facts: facts.get(a.coingeckoId) ?? null,
+          venue,
+        };
+      }),
+    );
     return { markets, source: this.source() };
   }
 }
@@ -756,6 +806,23 @@ function toVenueMarket(v: VenueMarketData): VenueMarket {
     taker_fee_pct: v.taker_fee_pct,
     market_status: v.market_status,
     updated_at: v.updated_at,
+  };
+}
+
+const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+export function toFacts(r: CoinMarket): MarketFacts {
+  return {
+    market_cap_usd: finite(r.market_cap),
+    market_cap_rank: finite(r.market_cap_rank),
+    volume_24h_usd: finite(r.total_volume),
+    high_24h_usd: finite(r.high_24h),
+    low_24h_usd: finite(r.low_24h),
+    ath_usd: finite(r.ath),
+    ath_change_pct: finite(r.ath_change_percentage),
+    circulating_supply: finite(r.circulating_supply),
+    fully_diluted_valuation_usd: finite(r.fully_diluted_valuation),
+    image_url: typeof r.image === 'string' && r.image.startsWith('https://') ? r.image : null,
   };
 }
 

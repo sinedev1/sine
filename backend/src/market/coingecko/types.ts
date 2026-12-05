@@ -13,6 +13,26 @@ export type SimplePriceResponse = Record<
   }
 >;
 
+/** GET /coins/markets (one element). Only the fields sine reads. */
+export interface CoinMarket {
+  id: string;
+  symbol: string;
+  name: string;
+  image?: string | null;
+  current_price: number | null;
+  market_cap: number | null;
+  market_cap_rank: number | null;
+  fully_diluted_valuation: number | null;
+  total_volume: number | null;
+  high_24h: number | null;
+  low_24h: number | null;
+  price_change_percentage_24h: number | null;
+  circulating_supply: number | null;
+  ath: number | null;
+  ath_change_percentage: number | null;
+  last_updated: string | null;
+}
+
 /** GET /derivatives (one element). funding_rate is in percent per funding interval (Binance 0.01 = 0.01%). */
 export interface DerivativeTicker {
   market: string;

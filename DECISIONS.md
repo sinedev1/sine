@@ -5,7 +5,7 @@ One line of reasoning per choice. Newest at the bottom of each section.
 ## Milestone 1 (3 Dec 2026)
 
 ### Stack and layout
-- **Service lives in `backend/`, run with `cd backend && npm install && npm run dev`.** This matches the repo layout in OVERRIDES.md. There is no root package.json, so the backend stays self-contained.
+- **Service lives in `backend/`, run with `cd backend && npm install && npm run dev`.** There is no root package.json, so the backend stays self-contained.
 - **Hono + `@hono/zod-openapi` + Swagger UI.** Route schemas are zod objects, so the OpenAPI spec at `/openapi.json` (UI at `/docs`) is generated from the same code that validates and types responses.
 - **`tsx` for dev and start, with no build step.** That is one less thing to break before Dec 8. `tsc --noEmit` (`npm run typecheck`) keeps types honest.
 - **Default port 8787**, overridable with `PORT`.
@@ -49,7 +49,6 @@ One line of reasoning per choice. Newest at the bottom of each section.
 - **Market symbols are `SOL`, `BTC` and `ETH`.** Matching is case-insensitive, and a `-PERP` suffix is accepted.
 - **Every market response carries a `source` block with the CoinGecko attribution text and link**, so the app can display attribution.
 - **`GET /markets/:symbol/stats` exposes the raw `market_stats` rows.** The agent and debugging will want the full distributions.
-- **I did not commit `docs/` (the brief and overrides).** It is outside this task's scope; the owner can commit it.
 
 ## Milestone 2 (3 to 4 Dec 2026)
 
@@ -107,7 +106,7 @@ One line of reasoning per choice. Newest at the bottom of each section.
 
 ## Phoenix transaction building (4 Dec 2026, after milestone 2)
 
-Approved in OVERRIDES.md (3 Dec): a live demo with a few dollars of real USDC on mainnet, with the owner signing and sending every transaction from his own wallet.
+Approved on 3 Dec: a live demo with a few dollars of real USDC on mainnet, with the owner signing and sending every transaction from their own wallet.
 
 - **The backend builds unsigned transactions only.** The wallet is fee payer and the only signer sine asks for. The Rise SDK client is created with no RPC URL, so its own send helpers have nowhere to send to. The Solana RPC is wrapped in a reader with no send method (blockhash, `simulateTransaction` with sigVerify off, reading back signatures).
 - **Orders go to Phoenix's cross-margin account (subaccount 0).** It is the account Phoenix registers by default and needs no extra transfer instruction. `collateral_usd` x `leverage` sets the notional; the quote reports the lot-rounded size, notional and the margin that uses. Isolated subaccounts are possible later through Phoenix's isolated-order builder.
@@ -132,7 +131,7 @@ Approved in OVERRIDES.md (3 Dec): a live demo with a few dollars of real USDC on
 
 ### LLM use and budget
 - Models: `claude-haiku-5-5` for alerts, thesis drafting and on-demand recaps; `claude-opus-5-5` at effort low for the close check-in only. No `thinking` parameter. Tool choice is `auto` (forced tool choice is rejected with thinking on Opus 5.5).
-- The model is called only for notifying triggers (at most 10 per user per day) and for user requests (draft, check-in, on-demand recap). Scheduled recaps and non-notifying triggers are template only. `LLM_MAX_REQUESTS` caps requests per process; each call is at most three requests (two tool rounds), `maxRetries: 0`, with a timeout.
+- The model is called only for notifying triggers (at most 10 per user per day) and for user requests (draft, check-in, on-demand recap). Scheduled recaps and non-notifying triggers are template only. A daily dollar budget (`LLM_DAILY_BUDGET_USD`, and per user) caps spend; each call is at most three requests (two tool rounds), `maxRetries: 0`, with a timeout.
 - Facts are fetched through the same read-only tools before the call and passed in, so evidence exists even if the model calls no tool; the tools are still offered. Every call is logged and stored in `llm_calls` (tokens, cost, latency, outcome).
 - Tests, the eval and the harness never call the API: they use templates or `FixtureLlm` (recorded responses in `backend/fixtures/llm`, keyed by feature). `npm run llm:record -- --yes` is the only script that spends credit.
 

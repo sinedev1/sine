@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/api/app.js';
 import { config } from '../src/config.js';
+import { ASSETS } from '../src/market/assets.js';
 import { CANDLE_INTERVALS } from '../src/market/dto.js';
 import { countMissing, toCandles } from '../src/market/service.js';
 import { buildServices, type Services } from '../src/services.js';
@@ -23,7 +24,7 @@ const SECONDS: Record<string, number> = { '1m': 60, '5m': 300, '15m': 900, '1h':
 
 describe('GET /markets/{symbol}/candles (from recorded fixtures)', () => {
   it('serves every interval for every market: real OHLC on the interval grid, oldest first', async () => {
-    for (const symbol of ['SOL', 'BTC', 'ETH']) {
+    for (const symbol of ASSETS.map((a) => a.symbol)) {
       for (const interval of CANDLE_INTERVALS) {
         const r = await get(`/markets/${symbol}/candles?interval=${interval}`);
         expect(r.status, `${symbol} ${interval}`).toBe(200);
@@ -73,7 +74,7 @@ describe('GET /markets/{symbol}/candles (from recorded fixtures)', () => {
     expect((await get('/markets/SOL/candles?interval=2h')).status).toBe(400);
     expect((await get('/markets/SOL/candles?limit=201')).status).toBe(400);
     expect((await get('/markets/SOL/candles?limit=0')).status).toBe(400);
-    expect((await get('/markets/DOGE/candles')).status).toBe(404);
+    expect((await get('/markets/SHIB/candles')).status).toBe(404);
   });
 
   it('leaves /history unchanged', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { demoEnabledFrom } from '../src/config.js';
+import { demoAllowed, demoEnabledFrom, demoWalletsFrom } from '../src/config.js';
+import { DemoOverlayFeed, DEMO_OVERLAY_TTL_MS } from '../src/sim/demo.js';
 import { parseDatabaseSsl, pgPoolConfig } from '../src/db/index.js';
 
 describe('demoEnabledFrom (POST /demo/scenario)', () => {
@@ -20,6 +21,30 @@ describe('demoEnabledFrom (POST /demo/scenario)', () => {
     expect(demoEnabledFrom({ NODE_ENV: 'development', DEMO_ENABLED: '0' })).toBe(false);
     expect(demoEnabledFrom({ NODE_ENV: 'production', DEMO_ENABLED: '' })).toBe(false);
     expect(demoEnabledFrom({ NODE_ENV: 'development', DEMO_ENABLED: '' })).toBe(true);
+  });
+});
+
+describe('who may run a demo scenario', () => {
+  it('with DEMO_WALLETS only listed wallets may; without it, anyone outside production and nobody in production', () => {
+    const wallets = demoWalletsFrom({ DEMO_WALLETS: ' A1 , B2 ,' });
+    expect(wallets).toEqual(['A1', 'B2']);
+    expect(demoAllowed({ demoWallets: wallets, demoOpen: true }, 'A1')).toBe(true);
+    expect(demoAllowed({ demoWallets: wallets, demoOpen: true }, 'C3')).toBe(false);
+    expect(demoAllowed({ demoWallets: [], demoOpen: true }, 'C3')).toBe(true);
+    expect(demoAllowed({ demoWallets: [], demoOpen: false }, 'C3')).toBe(false);
+  });
+
+  it('a price overlay clears itself after its time limit', async () => {
+    let t = Date.parse('2026-12-04T00:00:00Z');
+    const base = { price: async () => 100, point: async () => ({ price: 100, change24hPct: 0, at: '' }) } as never;
+    const feed = new DemoOverlayFeed(base, () => new Date(t));
+    feed.set('SOL', 'dip', 0.8, -20);
+    expect(await feed.price('SOL')).toBe(80);
+    t += DEMO_OVERLAY_TTL_MS - 1000;
+    expect(await feed.price('SOL')).toBe(80);
+    t += 2000;
+    expect(await feed.price('SOL')).toBe(100);
+    expect(feed.active()).toEqual({});
   });
 });
 

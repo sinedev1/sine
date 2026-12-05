@@ -26,10 +26,10 @@ Rules:
 - One or two short sentences of plain text, 200 characters at most. No greeting, no markdown, no emoji, no headings.
 - First what happened. Then, only if it adds something, how it sits against the trader's own plan (their nearest line, or a few of their words in double quotes).
 - At most two numbers. Leave out everything the trader does not need to act on their own plan.
-- Use sine's words, never the trading terms: "plan" (not thesis), "a line you set" (not invalidation condition), "closing line" (not liquidation price), plain "long", "short", "funding" and "leverage". Never write "standard deviation", "percentile", "volatility" or "mark".
+- Use sine's words, never the trading terms: "plan" (not thesis), "a line you set" (not invalidation condition), plain "long", "short", "liquidation price", "funding" and "leverage". Never write "standard deviation", "percentile", "volatility" or "mark".
 - Every number must come from the facts given or from a tool result. Never use outside knowledge of prices, events or news.
 - Information only, never advice: do not tell the trader to buy, sell, close, hold, add, reduce or wait; never write "should", "consider", "recommend" or "suggest"; make no prediction about where price goes next.
-- No profit or loss figures at all, in dollars or as a percent of collateral (the trader may have hidden them). Use moves in price and the distance to the closing line.
+- No profit or loss figures at all, in dollars or as a percent of collateral (the trader may have hidden them). Use moves in price and the distance to the liquidation price.
 - Calm, specific, brief. Not preachy, not alarmed.`;
 
 /** Kinds that get a written alert. */
@@ -232,15 +232,21 @@ export class AgentMessenger {
 
   async feed(userId: string, opts: { limit: number; includeDismissed: boolean; positionId?: string }): Promise<FeedMessage[]> {
     const params: unknown[] = [userId, opts.limit];
-    let where = 'user_id = $1';
-    if (!opts.includeDismissed) where += ' and dismissed_at is null';
+    let where = 'm.user_id = $1';
+    if (!opts.includeDismissed) where += ' and m.dismissed_at is null';
     if (opts.positionId) {
       params.push(opts.positionId);
-      where += ` and position_id = $${params.length}`;
+      where += ` and (m.position_id::text = $${params.length} or p.external_id = $${params.length})`;
     }
+    // Alerts on a live venue position carry the venue id (phoenix:0:SOL), the id the app knows.
     const { rows } = await this.deps.db
       .asUser(userId)
-      .query<Record<string, unknown>>(`select * from agent_messages where ${where} order by created_at desc, id limit $2`, params);
+      .query<Record<string, unknown>>(
+        `select m.*, coalesce(p.external_id, m.position_id::text) as position_id
+         from agent_messages m left join positions p on p.id = m.position_id
+         where ${where} order by m.created_at desc, m.id limit $2`,
+        params,
+      );
     return rows.map(messageDto);
   }
 

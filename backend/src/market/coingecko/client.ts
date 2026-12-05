@@ -18,6 +18,7 @@ import {
   type Transport,
 } from './transport.js';
 import type {
+  CoinMarket,
   DerivativeTicker,
   DerivativeUnderlying,
   KeyInfoResponse,
@@ -56,6 +57,7 @@ const PAID_CAPABILITIES: Capability[] = [
 /** Cache TTLs from each endpoint's documented "Cache / Update Frequency" (docs.coingecko.com, Dec 2026). */
 export const ENDPOINT_TTL_MS = {
   simplePrice: { pro: 20_000, demo: 60_000 },
+  coinsMarkets: { pro: 45_000, demo: 60_000 },
   derivatives: 30_000,
   derivativesUnderlyings: 30_000,
   marketChart: 30_000,
@@ -301,6 +303,18 @@ export class CoinGeckoClient {
   }
 
   /**
+   * GET /coins/markets: market cap, rank, spot volume, 24h high/low, ATH and supply for many coin
+   * IDs in one call (up to 250 per page).
+   */
+  coinsMarkets(ids: string[]): Promise<CoinMarket[]> {
+    const ttl = this.tier === 'demo' ? ENDPOINT_TTL_MS.coinsMarkets.demo : ENDPOINT_TTL_MS.coinsMarkets.pro;
+    return this.request(
+      { path: '/coins/markets', params: { vs_currency: 'usd', ids: [...ids].sort().join(','), per_page: 250 } },
+      ttl,
+    );
+  }
+
+  /**
    * GET /derivatives: perpetual tickers for one coin across venues, largest open interest first.
    * Funding rate, open interest, basis and spread per contract.
    */
@@ -341,7 +355,8 @@ export class CoinGeckoClient {
    * GET /onchain/networks/{network}/pools/{pool}/ohlcv/{timeframe}: DEX pool candles built from
    * trades (GeckoTerminal data, on every plan). minute takes aggregate 1, 5 or 15; hour 1, 4 or 12;
    * day 1. Empty intervals are never filled (include_empty_intervals stays off), so every candle
-   * holds real trades. Newest first; the newest may still be forming.
+   * holds real trades. Newest first; the newest may still be forming. token 'quote' asks for the
+   * pool's quote token instead of its base token.
    */
   poolOhlcv(
     network: string,
@@ -350,11 +365,12 @@ export class CoinGeckoClient {
     aggregate: number,
     limit: number,
     ttlMs: number,
+    token?: 'quote',
   ): Promise<OnchainOhlcvResponse> {
     return this.request(
       {
         path: `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${timeframe}`,
-        params: { aggregate, limit, currency: 'usd' },
+        params: { aggregate, limit, currency: 'usd', token },
       },
       ttlMs,
     );

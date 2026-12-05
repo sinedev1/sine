@@ -1,13 +1,16 @@
 /**
  * The order, as its own modal screen: the market and its price at the top, the
  * side as a small toggle, one big margin amount typed on an on-screen pad,
- * one line from the live quote, the leverage behind a pill, and one confirm
- * button. Fee and the other figures sit behind a tap on the quote line.
+ * one line from the live quote, the leverage behind a pill, an optional
+ * "Why this trade?" row, and one confirm button. Fee and the other figures sit
+ * behind a tap on the quote line.
  *
  * Flow (unchanged): POST /orders/quote (debounced) -> Open -> POST /orders/build
  * -> the confirm dialog with the backend's exact figures -> the user's tap ->
  * paper: POST /tx/confirm; live: Phantom signs, the app sends, /tx/confirm polls
- * -> a short success moment -> optional thesis sheet -> back to the market.
+ * -> a short success moment -> the thesis sheet (with what was typed in "Why
+ * this trade?") -> back to the market. A live order that was sent but not yet
+ * confirmed locks the dialog (see PendingDialog): it can never be sent twice.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, useWindowDimensions, View, type ViewStyle } from "react-native";
@@ -20,17 +23,18 @@ import type { OrderRequest } from "../api/types";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { AmplitudeSlider } from "../components/AmplitudeSlider";
-import { goBack, HiddenValue, ScreenHeader } from "../components/controls";
+import { Choice, goBack, HiddenValue, ScreenHeader, TextField } from "../components/controls";
 import { NumberPad } from "../components/NumberPad";
 import { Sheet, useToast } from "../components/overlays";
-import { Button, ring, T } from "../components/primitives";
+import { Button, QuietTag, ring, T } from "../components/primitives";
 import { ErrorState, Loading } from "../components/status";
-import { ThesisSheet, type PlanTarget } from "../components/ThesisSheet";
-import { Figure, OpenDialog, type OpenFlow } from "../components/TradeDialogs";
+import { ThesisSheet, type PlanTarget, type PrePlan, type WrongIf } from "../components/ThesisSheet";
+import { Figure, OpenDialog, PendingDialog, type OpenFlow } from "../components/TradeDialogs";
 import { money, parseAmount, priceText, sizeText } from "../lib/format";
-import { waveName } from "../lib/markets";
+import { isPracticeOnly, n, waveName } from "../lib/markets";
+import { getItem, setItem } from "../lib/storage";
 import { FadeInView, FlashText, haptic, PressableScale, useBump, useShake } from "../lib/motion";
-import { maxMargin, quote as localQuote, type Side } from "../lib/trading";
+import { MAX_AMPLITUDE, maxMargin, quote as localQuote, type Side } from "../lib/trading";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
@@ -42,6 +46,15 @@ import { useQuote } from "../trading/useQuote";
 
 const toOrderSide = (x: Side) => (x === "crest" ? "long" : "short");
 const CHIPS = [0.25, 0.5, 0.75, 1] as const;
+/** The last leverage the trader chose, kept on this device. */
+const LEVERAGE_KEY = "order.leverage";
+const DEFAULT_LEVERAGE = 2;
+const WRONG: { value: WrongIf; label: Parameters<typeof s>[0] }[] = [
+  { value: "move5", label: "order.wrong5" },
+  { value: "move10", label: "order.wrong10" },
+  { value: "week", label: "order.wrongWeek" },
+  { value: "none", label: "order.wrongNone" },
+];
 
 type St = { hovered?: boolean; focused?: boolean; pressed?: boolean };
 
@@ -54,12 +67,16 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
   const toast = useToast();
   const detail = useMarket(symbol);
   const [side, setSide] = useState<Side>(initialSide);
-  const [amplitude, setAmplitude] = useState(5);
+  const [chosenLeverage, setChosenLeverage] = useState(DEFAULT_LEVERAGE);
+  const leverageTouched = useRef(false);
   const [margin, setMargin] = useState("");
   const [showError, setShowError] = useState(false);
-  const [sheet, setSheet] = useState<"amplitude" | "details" | null>(null);
+  const [sheet, setSheet] = useState<"amplitude" | "details" | "plan" | null>(null);
   const [openFlow, setOpenFlow] = useState<OpenFlow | null>(null);
   const [plan, setPlan] = useState<PlanTarget | null>(null);
+  // "Why this trade?" before the order: optional, never blocks it, carried into the plan after the fill
+  const [prePlan, setPrePlan] = useState<PrePlan>({ why: "", wrong: null });
+  const [planCarry, setPlanCarry] = useState<PrePlan | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const reduced = useReducedMotion();
   const flowSeq = useRef(0);
@@ -69,21 +86,44 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
   const signedIn = session.status === "signedIn";
   const d = detail.data && detail.data.symbol === symbol ? detail.data : null;
   const price = d?.price.usd ?? null;
+  const practice = isPracticeOnly(d);
+  // the last leverage chosen, else 2, never above what this market allows
+  const maxLeverage = Math.max(1, Math.min(MAX_AMPLITUDE, n(d?.venue?.max_leverage) ?? MAX_AMPLITUDE));
+  const amplitude = Math.min(chosenLeverage, maxLeverage);
   const free = account.portfolio.data?.account.cash_balance_usd ?? null;
   const balanceHidden = hidden.balances || (!!account.portfolio.data?.hidden && free === null);
 
   const amount = parseAmount(margin);
   const hasNumbers = Number.isFinite(amount) && amount > 0;
   const q = useQuote({ market: symbol, side: toOrderSide(side), collateral: amount, leverage: amplitude, enabled: signedIn && price !== null });
-  const quoteRefused = q.error && codeOf(q.error) ? tradeMessage(q.error) : null;
+  // not enough money: a practice account can start over (Settings); a live one cannot
+  const quoteRefused = q.error && codeOf(q.error) ? (codeOf(q.error) === "insufficient_balance" && account.simulated === true ? s("err.noFundsPractice") : tradeMessage(q.error)) : null;
   const lq = price !== null ? localQuote({ side, amplitude, margin: amount, price, balance: free ?? Number.POSITIVE_INFINITY }) : null;
   const sq = q.quote;
   const localError = lq && (hasNumbers || showError) ? lq.error : null;
-  const error = localError ? s(localError) : hasNumbers ? quoteRefused : null;
+  const error = localError ? s(localError === "err.noFunds" && account.simulated === true ? "err.noFundsPractice" : localError) : hasNumbers ? quoteRefused : null;
   const size = sq ? sq.size : (lq?.size ?? 0);
   const liquidation = sq ? sq.liquidation_price : (lq?.liquidation ?? 0);
   const blocked = !!lq?.error || (hasNumbers && !!quoteRefused);
   const tone = side === "crest" ? C.crest : C.trough;
+
+  /* ---------------------------------------------------------------- leverage */
+
+  useEffect(() => {
+    let alive = true;
+    getItem(LEVERAGE_KEY).then((v) => {
+      const x = Math.round(Number(v));
+      if (alive && v !== null && !leverageTouched.current && Number.isFinite(x) && x >= 1) setChosenLeverage(Math.min(x, MAX_AMPLITUDE));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const closeLeverage = () => {
+    setSheet(null);
+    if (leverageTouched.current) void setItem(LEVERAGE_KEY, String(amplitude));
+  };
 
   /* ---------------------------------------------------------------- open */
 
@@ -109,7 +149,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
 
   const confirmOpen = async () => {
     const f = openFlow;
-    if (!f?.build) return;
+    if (!f?.build || f.pending) return;
     const mine = flowSeq.current;
     try {
       const r = await execute(f.build, session.wallet, {
@@ -128,6 +168,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
       toast({ text: line, icon: side === "crest" ? "long" : "short", tone: side });
       const pos = r.position;
       if (pos && pos.status === "open" && !pos.has_thesis && (r.kind === "open" || r.kind === "add")) {
+        setPlanCarry(prePlan.why.trim() || (prePlan.wrong && prePlan.wrong !== "none") ? prePlan : null);
         setPlan({ id: pos.id, market: pos.market, side: pos.side, entry_price: pos.entry_price });
       } else goBack();
     } catch (e) {
@@ -139,10 +180,23 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
         setOpenFlow((x) => (x ? { ...x, error: s("trade.err.rebuilt") } : x));
         return;
       }
+      if (code === "still_pending" && e instanceof Error) {
+        // sent, not confirmed yet: lock the dialog so a second tap cannot build and send a second order
+        const pending = { signature: e.message, network: f.build.transaction.network };
+        setOpenFlow((x) => (x ? { ...x, stage: null, error: null, errorCode: code, pending } : x));
+        account.refresh();
+        return;
+      }
       setOpenFlow((x) => (x ? { ...x, stage: null, error: tradeMessage(e), errorCode: code } : x));
       haptic.error();
-      if (code === "still_pending") account.refresh();
     }
+  };
+
+  const checkPositions = () => {
+    ++flowSeq.current;
+    setOpenFlow(null);
+    account.refresh();
+    router.navigate("/");
   };
 
   useEffect(() => {
@@ -206,6 +260,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             <T step="bodyL" weight="medium">
               {waveName(symbol)}
             </T>
+            {practice && <QuietTag label={s("market.practiceOnly")} />}
           </View>
         }
         right={
@@ -249,6 +304,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             <View style={{ minHeight: 40, justifyContent: "center", alignItems: "center" }} accessibilityLiveRegion="polite">
               {summary}
             </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", columnGap: space[2], rowGap: space[1] }}>
             <PressableScale
               testID="amplitude-pill"
               haptic="selection"
@@ -275,6 +331,8 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
                 {amplitude}× {s("ticket.amplitude").toLowerCase()}
               </T>
             </PressableScale>
+            {signedIn && <PlanRow plan={prePlan} onPress={() => setSheet("plan")} />}
+            </View>
           </View>
 
           <View style={{ paddingHorizontal: space[4] }}>
@@ -315,7 +373,7 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             </View>
             <NumberPad
               value={margin}
-              keyHeight={short ? 48 : 56}
+              keyHeight={short ? 46 : 52}
               onChange={(v) => {
                 setMargin(v);
                 setShowError(false);
@@ -343,9 +401,9 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
       <Sheet
         visible={sheet === "amplitude"}
         title={s("app.amplitudeFirst")}
-        onClose={() => setSheet(null)}
+        onClose={closeLeverage}
         testID="amplitude-sheet"
-        footer={<Button big tone="hero" label={s("btn.done")} onPress={() => setSheet(null)} />}
+        footer={<Button big tone="hero" label={s("btn.done")} onPress={closeLeverage} />}
       >
         <T step="title" tone={tone} figures style={{ marginBottom: space[3] }}>
           {amplitude}×
@@ -355,14 +413,55 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
             value={amplitude}
             side={side}
             onChange={(v) => {
-              if (v !== amplitude) haptic.selection();
-              setAmplitude(v);
+              const next = Math.min(v, maxLeverage);
+              if (next !== amplitude) haptic.selection();
+              leverageTouched.current = true;
+              setChosenLeverage(next);
             }}
           />
         </View>
         <T step="body" tone={C.inkSoft} style={{ marginTop: space[3] }}>
           {s("ticket.amplitudeHint", { x: amplitude })}
         </T>
+        {maxLeverage < MAX_AMPLITUDE && (
+          <T step="small" tone={C.inkSoft} style={{ marginTop: space[2] }}>
+            {s("order.maxLeverage", { x: maxLeverage })}
+          </T>
+        )}
+      </Sheet>
+
+      <Sheet
+        visible={sheet === "plan"}
+        title={s("thesis.title")}
+        onClose={() => setSheet(null)}
+        testID="preplan-sheet"
+        footer={<Button big tone="hero" label={s("btn.done")} onPress={() => setSheet(null)} />}
+      >
+        <View style={{ gap: space[4], paddingBottom: space[2] }}>
+          <TextField
+            testID="preplan-why"
+            value={prePlan.why}
+            onChangeText={(v) => setPrePlan((p) => ({ ...p, why: v.slice(0, 280) }))}
+            placeholder={s(side === "crest" ? "thesis.whyPlaceholderLong" : "thesis.whyPlaceholderShort", { market: waveName(symbol) })}
+            accessibilityLabel={s("thesis.why")}
+            returnKeyType="done"
+            maxLength={280}
+          />
+          <View style={{ gap: space[2] }}>
+            <T step="small" weight="medium">
+              {s("order.wrongIf")}
+            </T>
+            <Choice<WrongIf>
+              label={s("order.wrongIf")}
+              value={prePlan.wrong}
+              onChange={(v) => setPrePlan((p) => ({ ...p, wrong: v }))}
+              options={WRONG.map((w) => ({ value: w.value, label: s(w.label) }))}
+            />
+          </View>
+          <T step="small" tone={C.inkSoft}>
+            {s("order.planFoot")}
+          </T>
+        </View>
       </Sheet>
 
       <Sheet visible={sheet === "details"} title={s("order.detailsTitle")} onClose={() => setSheet(null)} testID="details-sheet">
@@ -386,11 +485,16 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
       </Sheet>
 
       {done && <SuccessMoment line={done} tone={tone} />}
-      {openFlow && <OpenDialog flow={openFlow} symbol={symbol} side={side} wallet={session.wallet} onCancel={() => (++flowSeq.current, setOpenFlow(null))} onConfirm={confirmOpen} />}
+      {openFlow?.pending ? (
+        <PendingDialog pending={openFlow.pending} onCheck={checkPositions} />
+      ) : openFlow ? (
+        <OpenDialog flow={openFlow} symbol={symbol} side={side} wallet={session.wallet} onCancel={() => (++flowSeq.current, setOpenFlow(null))} onConfirm={confirmOpen} />
+      ) : null}
       {plan && (
         <ThesisSheet
           target={plan}
           mode="new"
+          prefill={planCarry}
           onClose={() => {
             setPlan(null);
             goBack();
@@ -407,6 +511,36 @@ export function OrderScreen({ symbol, initialSide }: { symbol: string; initialSi
 }
 
 const SEG = 112;
+
+/** "Why this trade?" as one quiet row; what was typed shows in place of the prompt. */
+function PlanRow({ plan, onPress }: { plan: PrePlan; onPress: () => void }) {
+  const why = plan.why.trim();
+  const wrong = plan.wrong && plan.wrong !== "none" ? s(WRONG.find((w) => w.value === plan.wrong)!.label) : null;
+  const filled = why !== "" || !!wrong;
+  const line = filled ? [why ? `“${why}”` : null, wrong ? s("order.wrongIfLine", { what: `${wrong.charAt(0).toLowerCase()}${wrong.slice(1)}` }) : null].filter(Boolean).join(" · ") : s("order.planRow");
+  return (
+    <PressableScale
+      testID="preplan-row"
+      haptic="selection"
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={filled ? `${s("thesis.title")}: ${line}` : s("order.planRow")}
+      accessibilityHint={s("order.planRowHint")}
+      hitSlop={6}
+      style={(st) => [{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 36, maxWidth: "100%", paddingHorizontal: space[2] } as ViewStyle, ring((st as St).focused)]}
+    >
+      <Icon name={filled ? "check" : "agent"} size={16} color={filled ? C.ink : C.inkSoft} />
+      <T step="small" tone={filled ? C.ink : C.inkSoft} numberOfLines={1} style={{ flexShrink: 1, fontStyle: why ? "italic" : "normal" }}>
+        {line}
+      </T>
+      {!filled && (
+        <T step="small" tone={C.inkSoft}>
+          {s("order.planOptional")}
+        </T>
+      )}
+    </PressableScale>
+  );
+}
 
 /** Long or short as one small two-part pill; the paper pill slides to the chosen side. */
 function SideSwitch({ side, onChange }: { side: Side; onChange: (s: Side) => void }) {

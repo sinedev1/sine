@@ -14,9 +14,14 @@ const RECORDED_AT = new Date('2026-12-04T00:45:20Z');
 const phoenix = new PhoenixAdapter(new PhoenixClient({ mode: 'fixture', fixturesDir: PHOENIX_FIXTURES_DIR }), () => RECORDED_AT);
 
 describe('Phoenix adapter (read-only, from recorded fixtures)', () => {
-  it('lists SOL, BTC and ETH with max leverage, fees, funding and open interest', async () => {
+  it('lists the markets Phoenix carries with max leverage, fees, funding and open interest; leaves out the rest', async () => {
     const m = await phoenix.listMarkets();
-    expect(m.map((x) => x.symbol)).toEqual(['SOL', 'BTC', 'ETH']);
+    expect(m.map((x) => x.symbol).slice(0, 3)).toEqual(['SOL', 'BTC', 'ETH']);
+    expect(m.map((x) => x.symbol)).toEqual(expect.arrayContaining(['XRP', 'HYPE', 'JUP', 'FARTCOIN']));
+    expect(m.map((x) => x.symbol)).not.toContain('PENGU'); // not on Phoenix: practice only
+    expect(m.map((x) => x.symbol)).not.toContain('BONK'); // Phoenix lists kBONK (1000 BONK), a different unit
+    expect(await phoenix.listsMarket('JUP')).toBe(true);
+    expect(await phoenix.listsMarket('WIF')).toBe(false);
     const sol = m[0]!;
     expect(sol).toMatchObject({ maxLeverage: 25, takerFee: 0.00035, fundingIntervalHours: 1, source: 'phoenix' });
     expect(sol.markPrice).toBeGreaterThan(0);
@@ -79,9 +84,13 @@ describe('markets carry the venue funding next to CoinGecko, labelled by source'
     expect(typeof body.venue.funding_rate_pct).toBe('number');
   });
 
-  it('GET /markets lists venue funding per market', async () => {
+  it('GET /markets lists venue funding for every market Phoenix carries, and none for practice-only ones', async () => {
     const body = (await (await app.request('/markets')).json()) as any;
-    for (const m of body.markets) expect(m.venue.venue).toBe('phoenix');
+    expect(body.markets.filter((m: any) => m.live_tradable).length).toBeGreaterThanOrEqual(10);
+    for (const m of body.markets) {
+      if (m.live_tradable) expect(m.venue.venue).toBe('phoenix');
+      else expect(m.venue).toBeNull();
+    }
   });
 
   it('with PERP_ADAPTER=phoenix and offline, building is off (501 not_enabled)', async () => {

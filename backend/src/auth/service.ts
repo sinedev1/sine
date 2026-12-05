@@ -15,6 +15,7 @@ import { base58Decode } from './base58.js';
 
 export const NONCE_TTL_MS = 10 * 60_000;
 export const SESSION_TTL_MS = 7 * 24 * 3600_000;
+const NONCE_PRUNE_EVERY_MS = 5 * 60_000;
 
 export class AuthError extends Error {
   constructor(
@@ -112,7 +113,17 @@ export class AuthService {
       `insert into auth_nonces (nonce, wallet_address, message, created_at, expires_at) values ($1, $2, $3, $4, $5)`,
       [nonce, wallet, message, issued.toISOString(), expires.toISOString()],
     );
+    await this.pruneNonces(issued);
     return { nonce, message, expires_at: expires.toISOString() };
+  }
+
+  private lastPrune = 0;
+
+  /** Delete expired nonces, at most once every few minutes. Never fails a sign-in. */
+  private async pruneNonces(now: Date) {
+    if (Date.now() - this.lastPrune < NONCE_PRUNE_EVERY_MS) return;
+    this.lastPrune = Date.now();
+    await this.db.query(`delete from auth_nonces where expires_at < $1`, [now.toISOString()]).catch(() => {});
   }
 
   async verify(wallet: string, nonce: string, signature: string, encoding?: 'base58' | 'base64') {

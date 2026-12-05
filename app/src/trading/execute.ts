@@ -15,11 +15,11 @@ import type { Wallet } from "../wallet/types";
 export type Stage = "confirming" | "signing" | "sending" | "settling";
 
 export class TradeError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-  ) {
+  code: string;
+  // plain fields (no parameter properties) so node's type stripping can load this file in tests
+  constructor(code: string, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
@@ -44,7 +44,12 @@ export function canExecute(tx: UnsignedTx, wallet: Wallet | null): { ok: true } 
 export async function execute(
   b: { reference: string; transaction: UnsignedTx },
   wallet: Wallet | null,
-  o: { onStage?: (s: Stage) => void; send?: (signed: Uint8Array) => Promise<string> } = {},
+  o: {
+    onStage?: (s: Stage) => void;
+    send?: (signed: Uint8Array) => Promise<string>;
+    /** how often and how long to ask /tx/confirm after sending (tests shorten it) */
+    poll?: { everyMs: number; forMs: number };
+  } = {},
 ): Promise<ConfirmResponse> {
   const tx = b.transaction;
   if (tx.simulated) {
@@ -65,12 +70,13 @@ export async function execute(
   const signature = await o.send(signed);
 
   o.onStage?.("settling");
-  const until = Date.now() + POLL_FOR_MS;
+  const until = Date.now() + (o.poll?.forMs ?? POLL_FOR_MS);
   let last = await api.confirm(b.reference, signature);
   while (last.status === "pending" && Date.now() < until) {
-    await sleep(POLL_MS);
+    await sleep(o.poll?.everyMs ?? POLL_MS);
     last = await api.confirm(b.reference, signature);
   }
+  // sent but not seen on chain yet: the caller must not offer to sign again (the message is the signature)
   if (last.status === "pending") throw new TradeError("still_pending", signature);
   if (last.status === "failed") throw new TradeError("failed_on_chain", last.chain?.explorer_url ?? signature);
   return last;

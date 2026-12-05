@@ -5,7 +5,7 @@
  * public REST API. With a Solana RPC configured it also builds UNSIGNED mainnet transactions
  * (market orders, reduce-only closes, USDC deposits, registration) for the wallet to sign and
  * send. The backend never signs and never sends: there is no send path anywhere in this module.
- * Approved by the owner on 3 Dec for a live demo with a few dollars (OVERRIDES.md); sizes are capped.
+ * Approved by the owner on 3 Dec for a live demo with a few dollars; sizes are capped.
  */
 import { ASSETS } from '../../market/assets.js';
 import { percentileRank } from '../../market/stats.js';
@@ -114,12 +114,18 @@ export class PhoenixAdapter implements PerpAdapter {
     return this.client.market(symbol);
   }
 
+  /** Display stats: one cached call for every market, falling back to the per-market endpoint. */
+  private async statsFor(symbol: string) {
+    const all = await this.client.allMarketStats().catch(() => null);
+    return all?.find((x) => x.symbol === symbol) ?? this.client.marketStats(symbol);
+  }
+
   /** Phoenix's numbers for one of sine's markets, including a funding percentile from its own history. */
   async venueMarket(symbol: string): Promise<VenueMarketData> {
     const sinceMs = this.now().getTime() - VENUE_FUNDING_LOOKBACK_DAYS * DAY_MS;
     const [m, s, f] = await Promise.all([
       this.marketConfig(symbol),
-      this.client.marketStats(symbol),
+      this.statsFor(symbol),
       this.client.fundingRates(symbol, sinceMs).catch(() => null),
     ]);
     const history = (f?.rates ?? [])
@@ -151,11 +157,19 @@ export class PhoenixAdapter implements PerpAdapter {
     };
   }
 
-  /** sine's markets (SOL, BTC, ETH) as Phoenix lists them. */
+  /** Whether Phoenix lists this symbol as an active market (one cached call for every market). */
+  async listsMarket(symbol: string): Promise<boolean> {
+    const markets = await this.client.markets();
+    return markets.some((m) => m.symbol === symbol && m.marketStatus === 'active');
+  }
+
+  /** sine's markets as Phoenix lists them. Markets Phoenix does not list are left out (practice only). */
   async listMarkets(): Promise<Market[]> {
     const out: Market[] = [];
+    const listed = new Set((await this.client.markets()).map((m) => m.symbol));
     for (const a of ASSETS) {
-      const [m, s] = await Promise.all([this.marketConfig(a.symbol), this.client.marketStats(a.symbol)]);
+      if (!listed.has(a.symbol)) continue;
+      const [m, s] = await Promise.all([this.marketConfig(a.symbol), this.statsFor(a.symbol)]);
       out.push({
         symbol: m.symbol,
         maxLeverage: m.leverageTiers[0]?.maxLeverage ?? 1,

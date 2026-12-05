@@ -1,11 +1,15 @@
 /**
- * Coin logos for the markets: small, clean SVG marks for SOL, BTC and ETH,
- * drawn here because the markets API (CoinGecko based) returns no image URL.
- * Any other symbol falls back to the flat letter disc (MarketGlyph).
+ * Coin logos for the markets. In order: the clean SVG marks drawn here for a
+ * few coins, the image URL the market payload carries (when it does), the
+ * letter discs from the brand (MarketGlyph), and for any other symbol a
+ * generated disc: its initials on a colour picked from the theme by the symbol.
  */
-import { memo, useId } from "react";
+import { memo, useId, useState } from "react";
+import { Image, Text, View } from "react-native";
 import Svg, { Circle, Defs, G, LinearGradient, Path, Stop } from "react-native-svg";
-import { MarketGlyph } from "./MarketGlyph";
+import { knownImage } from "../lib/markets";
+import { color as C, font } from "../theme/tokens";
+import { hasGlyph, MarketGlyph } from "./MarketGlyph";
 
 const SOL_BARS = [
   "M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 237.9z",
@@ -66,7 +70,65 @@ function Eth({ size }: { size: number }) {
 
 const MARKS: Record<string, (p: { size: number }) => React.JSX.Element> = { SOL: Sol, BTC: Btc, ETH: Eth };
 
-export const TokenIcon = memo(function TokenIcon({ symbol, size = 32 }: { symbol: string; size?: number }) {
+// theme colours for generated discs, each with the ink that reads on it
+const DISCS: { bg: string; fg: string }[] = [
+  { bg: C.hero, fg: C.paper },
+  { bg: C.crest, fg: C.paper },
+  { bg: C.plum, fg: C.paper },
+  { bg: C.saffron, fg: C.ink },
+  { bg: C.lilac, fg: C.ink },
+  { bg: C.sky, fg: C.ink },
+  { bg: C.rose, fg: C.ink },
+  { bg: C.clay, fg: C.ink },
+];
+
+function hash(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** A disc with the symbol's initials, the colour fixed by the symbol. */
+function InitialsDisc({ symbol, size }: { symbol: string; size: number }) {
+  const sym = symbol.toUpperCase().replace(/[^A-Z0-9]/g, "") || "?";
+  const letters = sym.slice(0, sym.length <= 3 ? sym.length : 2);
+  const d = DISCS[hash(sym) % DISCS.length];
+  const fs = size * (letters.length === 1 ? 0.46 : letters.length === 2 ? 0.38 : 0.3);
+  return (
+    <View
+      accessible={false}
+      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: d.bg, alignItems: "center", justifyContent: "center" }}
+    >
+      <Text allowFontScaling={false} numberOfLines={1} style={{ color: d.fg, fontFamily: font.semibold, fontSize: fs, lineHeight: Math.round(fs * 1.15), letterSpacing: -0.02 * fs }}>
+        {letters}
+      </Text>
+    </View>
+  );
+}
+
+function Drawn({ symbol, size }: { symbol: string; size: number }) {
+  const up = symbol.toUpperCase();
+  if (hasGlyph(up)) return <MarketGlyph symbol={up} size={size} />;
+  return <InitialsDisc symbol={up} size={size} />;
+}
+
+/** A remote logo; falls back to the drawn mark if it fails to load. */
+function Remote({ uri, symbol, size }: { uri: string; symbol: string; size: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Drawn symbol={symbol} size={size} />;
+  return (
+    <Image
+      source={{ uri }}
+      onError={() => setFailed(true)}
+      accessible={false}
+      style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: C.sand }}
+    />
+  );
+}
+
+export const TokenIcon = memo(function TokenIcon({ symbol, size = 32, image }: { symbol: string; size?: number; image?: string | null }) {
   const Mark = MARKS[symbol.toUpperCase()];
-  return Mark ? <Mark size={size} /> : <MarketGlyph symbol={symbol} size={size} />;
+  if (Mark) return <Mark size={size} />;
+  const uri = image ?? knownImage(symbol);
+  return uri ? <Remote key={uri} uri={uri} symbol={symbol} size={size} /> : <Drawn symbol={symbol} size={size} />;
 });

@@ -2,7 +2,8 @@
  * Thesis at entry, in two short steps so each one has a single job:
  *   1. why, and for how long
  *   2. what would prove it wrong (suggested from the user's words)
- * Optional and skippable. Shown after an order confirms, and from a position's
+ * Optional and skippable. Shown after an order confirms (carrying what was
+ * typed on the order screen, so nothing is typed twice), and from a position's
  * "Your plan" link to view and edit. Step 2 calls POST
  * /positions/:id/thesis/draft once to suggest conditions (nothing is saved
  * until "Save the plan"), then PUT /positions/:id/thesis. A target price saved
@@ -15,7 +16,7 @@ import type { InvalidationInput, InvalidationType, Position, Thesis } from "../a
 import { invalidationLabel } from "../api/cards";
 import { Icon } from "../brand/Icon";
 import { parseAmount } from "../lib/format";
-import { waveName } from "../lib/markets";
+import { priceDecimals, waveName } from "../lib/markets";
 import { t as s } from "../strings";
 import { color as C, radius, space } from "../theme/tokens";
 import { tradeMessage } from "../trading/messages";
@@ -38,7 +39,38 @@ const key = () => `c${++seq}`;
 
 export type PlanTarget = Pick<Position, "id" | "market" | "side" | "entry_price">;
 
-export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, onSaved }: { target: PlanTarget | null; mode: "new" | "edit"; onClose: () => void; onSaved?: (t: Thesis) => void }) {
+/** "I'm wrong if…" as picked on the order screen, before the position exists. */
+export type WrongIf = "move5" | "move10" | "week" | "none";
+/** What the trader wrote on the order screen, carried into the plan after the fill. */
+export type PrePlan = { why: string; wrong: WrongIf | null };
+
+/** The quick choice as a condition on the filled position (a price line from the real entry, or a week). */
+function prePlanConds(wrong: WrongIf | null, target: PlanTarget): Cond[] {
+  const long = target.side === "long";
+  if (wrong === "move5" || wrong === "move10") {
+    const pct = wrong === "move5" ? 0.05 : 0.1;
+    const raw = target.entry_price * (long ? 1 - pct : 1 + pct);
+    const price = Number(raw.toFixed(priceDecimals(raw)));
+    return [{ key: key(), type: "price_level", params: { price, direction: long ? "below" : "above" }, on: true, mine: true }];
+  }
+  if (wrong === "week") return [{ key: key(), type: "time_elapsed", params: { hours: 168 }, on: true }];
+  return [];
+}
+
+export const ThesisSheet = memo(function ThesisSheet({
+  target,
+  mode,
+  prefill,
+  onClose,
+  onSaved,
+}: {
+  target: PlanTarget | null;
+  mode: "new" | "edit";
+  /** new plans only: what was typed on the order screen */
+  prefill?: PrePlan | null;
+  onClose: () => void;
+  onSaved?: (t: Thesis) => void;
+}) {
   const [step, setStep] = useState<"why" | "wrong">("why");
   const [loading, setLoading] = useState(false);
   const [reasoning, setReasoning] = useState("");
@@ -46,18 +78,22 @@ export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, on
   const [targetPrice, setTargetPrice] = useState<number | null>(null);
   const [conds, setConds] = useState<Cond[]>([]);
   const [drafting, setDrafting] = useState(false);
+  const [suggested, setSuggested] = useState(false);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const targetId = target?.id ?? null;
+  // read once when the sheet opens (the caller keeps it until the sheet closes)
+  const [carried] = useState(() => (mode === "new" && prefill && target ? { why: prefill.why.trim(), conds: prePlanConds(prefill.wrong, target) } : null));
   // load the saved plan when editing
   useEffect(() => {
     setStep("why");
-    setReasoning("");
+    setReasoning(carried?.why ?? "");
     setDays(null);
     setTargetPrice(null);
-    setConds([]);
+    setConds(carried?.conds ?? []);
+    setSuggested(false);
     setNote(null);
     setError(null);
     if (!targetId || mode !== "edit") return;
@@ -74,7 +110,7 @@ export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, on
       .catch(() => {})
       .finally(() => setLoading(false));
     // keyed on the id: callers pass a fresh target object on every render
-  }, [targetId, mode]);
+  }, [targetId, mode, carried]);
 
   if (!target) return null;
   const market = target.market;
@@ -86,6 +122,7 @@ export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, on
       return;
     }
     setDrafting(true);
+    setSuggested(true);
     setError(null);
     try {
       const d = await api.draftThesis(target.id, reasoning.trim());
@@ -107,7 +144,8 @@ export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, on
   };
 
   const addPriceLine = () => {
-    const price = Math.round(target.entry_price * (long ? 0.95 : 1.05) * 100) / 100;
+    const raw = target.entry_price * (long ? 0.95 : 1.05);
+    const price = Number(raw.toFixed(priceDecimals(raw)));
     setConds((cs) => [...cs, { key: key(), type: "price_level", params: { price, direction: long ? "below" : "above" }, on: true, mine: true }]);
   };
 
@@ -118,7 +156,8 @@ export const ThesisSheet = memo(function ThesisSheet({ target, mode, onClose, on
     }
     setError(null);
     setStep("wrong");
-    if (conds.length === 0) void suggest();
+    // suggest once from the words; a choice carried from the order screen does not stop it
+    if (conds.length === 0 || (carried && !suggested)) void suggest();
   };
 
   const save = async () => {
