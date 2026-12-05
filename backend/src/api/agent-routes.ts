@@ -58,17 +58,70 @@ export const AgentMessageSchema = z
   })
   .openapi('AgentMessage');
 
+const SideEnum = z.enum(['long', 'short']);
+
+export const ChatCardSchema = z
+  .discriminatedUnion('type', [
+    z
+      .object({
+        type: z.literal('market'),
+        symbol: z.string().openapi({ example: 'SOL' }),
+        name: z.string().openapi({ example: 'Solana' }),
+        price_usd: z.number().nullable(),
+        change_24h_pct: z.number().nullable(),
+        funding_rate_pct: z.number().nullable().openapi({ description: 'Funding, percent per hour (positive: longs pay shorts)' }),
+      })
+      .openapi('ChatMarketCard'),
+    z
+      .object({
+        type: z.literal('position'),
+        position_id: z.string(),
+        market: z.string(),
+        side: SideEnum,
+        leverage: z.number(),
+        move_since_entry_pct: z.number().nullable().openapi({ description: 'Price move since entry, percent (not profit or loss)' }),
+        liquidation_distance_pct: z.number().nullable().openapi({ description: 'How far the price can move against the position before liquidation, percent' }),
+      })
+      .openapi('ChatPositionCard'),
+  ])
+  .openapi('ChatCard', {
+    description: 'Built by the server from live data (feed and your positions) for markets and positions the reply names. The model never writes these numbers.',
+  });
+
+export const ChatActionSchema = z
+  .discriminatedUnion('type', [
+    z.object({ type: z.literal('open_market'), label: z.string().max(28), symbol: z.string() }).openapi('ChatOpenMarketAction'),
+    z
+      .object({
+        type: z.literal('draft_order'),
+        label: z.string().max(28),
+        symbol: z.string(),
+        side: SideEnum,
+        leverage: z.number().nullable().openapi({ description: "Within the market's max leverage; null when not given" }),
+        margin_usd: z.number().nullable(),
+      })
+      .openapi('ChatDraftOrderAction', {
+        description: 'Only when the trader asked in that message to set up a trade. Opens a pre-filled order screen; the trader reviews and confirms. Nothing is placed.',
+      }),
+    z.object({ type: z.literal('write_plan'), label: z.string().max(28), position_id: z.string() }).openapi('ChatWritePlanAction', { description: 'For one of your open positions that has no plan' }),
+  ])
+  .openapi('ChatAction');
+
 export const ChatMessageSchema = z
   .object({
     id: z.string(),
     role: z.enum(['user', 'assistant']),
-    text: z.string().openapi({ description: 'Assistant replies: one to three short sentences, plain text. Information, not advice.' }),
+    text: z.string().openapi({
+      description: 'Assistant replies: plain text, at most about 700 characters, up to three short paragraphs separated by a blank line ("\\n\\n"). Information, not advice.',
+    }),
     created_at: z.string(),
     generator: z
       .enum(['llm', 'template'])
       .nullable()
       .openapi({ description: 'Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages.' }),
     position_id: z.string().nullable(),
+    cards: z.array(ChatCardSchema).max(3).openapi({ description: 'Zero to three cards. Always [] for user messages and template replies.' }),
+    actions: z.array(ChatActionSchema).max(2).openapi({ description: 'Zero to two buttons. Always [] for user messages and template replies.' }),
   })
   .openapi('ChatMessage');
 
@@ -187,7 +240,7 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       method: 'get',
       path: '/agent/chat',
       tags: ['Agent'],
-      summary: 'Chat history with the agent: the latest `limit` messages, oldest first',
+      summary: 'Chat history with the agent: the latest `limit` messages, oldest first, with the cards and actions each reply had',
       security,
       request: { query: z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }) },
       responses: { 200: json(z.object({ messages: z.array(ChatMessageSchema) }).openapi('ChatHistory'), 'Chat history'), ...authErrors },
@@ -205,7 +258,7 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       tags: ['Agent'],
       summary: 'Ask the agent a question; returns the stored question, the reply and up to three follow-ups',
       description:
-        'The reply is one to three short sentences grounded in your positions, plans, recent alerts and live prices. Information only, never advice or predictions. Falls back to a short template reply when the model is off, slow or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).',
+        "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario maths) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no cards or actions) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
       security,
       request: { body: { content: { 'application/json': { schema: ChatRequestSchema } }, required: true } },
       responses: {

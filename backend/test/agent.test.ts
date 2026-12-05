@@ -158,7 +158,7 @@ class SlowLlm implements Llm {
     return { text: this.text, model: 'test-model', source: 'live', usage: { requests: 1, input_tokens: 10, output_tokens: 10, cache_read_tokens: 0, cost_usd: 0 }, latency_ms: this.ms, tool_calls: [], stop_reason: 'end_turn' };
   }
   stats() {
-    return { mode: this.mode, requests: this.calls.length, input_tokens: 0, output_tokens: 0, cost_usd: 0, models: { fast: 'test-fast', strong: 'test-strong' } };
+    return { mode: this.mode, requests: this.calls.length, input_tokens: 0, output_tokens: 0, cost_usd: 0, models: { fast: 'test-fast', smart: 'test-smart', strong: 'test-strong' } };
   }
 }
 

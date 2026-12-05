@@ -15,7 +15,7 @@ import { healthAdapter, useHealth } from "../api/hooks";
 import { Icon, type IconName } from "../brand/Icon";
 import { Lockup } from "../brand/Logo";
 import { Button, LinkButton, QuietTag, T } from "../components/primitives";
-import { Enter } from "../lib/motion";
+import { Arrive } from "../lib/motion";
 import { useSession } from "../session/SessionProvider";
 import { t as s, type StringKey } from "../strings";
 import { color as C, radius, space } from "../theme/tokens";
@@ -87,17 +87,19 @@ export default function Welcome() {
 
   return (
     <View testID="welcome" style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top + space[5], paddingBottom: insets.bottom + space[4] }}>
-      <View accessible accessibilityRole="image" accessibilityLabel="sine" style={{ paddingHorizontal: space[5] }}>
-        <Lockup height={28} />
-      </View>
+      <Arrive>
+        <View accessible accessibilityRole="image" accessibilityLabel="sine" style={{ paddingHorizontal: space[5] }}>
+          <Lockup height={28} />
+        </View>
+      </Arrive>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", gap: space[4], paddingHorizontal: space[5], paddingVertical: space[3] }}>
-        <Enter index={0}>
+        <Arrive index={1}>
           <T step="title" accessibilityRole="header">
             {s("welcome.headline")}
           </T>
-        </Enter>
-        <Enter index={1} style={{ gap: space[3] }}>
+        </Arrive>
+        <Arrive index={2} style={{ gap: space[3] }}>
           {STEPS.map((x) => (
             <View key={x.line} style={{ flexDirection: "row", alignItems: "flex-start", gap: space[3] }}>
               <View style={{ width: 28, height: 28, borderRadius: radius.round, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }} accessible={false}>
@@ -108,13 +110,13 @@ export default function Welcome() {
               </T>
             </View>
           ))}
-        </Enter>
-        <Enter index={3}>
+        </Arrive>
+        <Arrive index={3}>
           <ExampleNote />
-        </Enter>
+        </Arrive>
       </ScrollView>
 
-      <Enter index={4} style={{ gap: space[3], paddingHorizontal: space[5] }}>
+      <Arrive index={4} style={{ gap: space[3], paddingHorizontal: space[5] }}>
         <View style={{ minHeight: 20 }} accessibilityLiveRegion="polite">
           {error && (
             <T step="small" weight="medium" tone={C.trough}>
@@ -155,7 +157,7 @@ export default function Welcome() {
             />
           )}
         </View>
-      </Enter>
+      </Arrive>
     </View>
   );
 }

@@ -1,37 +1,30 @@
 /**
  * The pieces of the agent thread: the user's bubble (right, ink), the agent's
- * bubble (left, sand), the typing bubble, and an agent note (an alert) shown
- * as a compact agent message. Words come from the backend; this only lays them out.
+ * bubble (left, sand; paragraphs, selectable so a long press copies), the
+ * typing bubble with a short status line while a long answer is worked out,
+ * and an agent note (an alert) shown as a compact agent message. Words come
+ * from the backend; this only lays them out.
  */
-import { useEffect, useRef } from "react";
-import { Animated, Pressable, View } from "react-native";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
 import { messageMarket } from "../../api/cards";
+import { paragraphs } from "../../api/chatContent";
+import { Arrive, sine } from "../../lib/motion";
 import type { ThreadMessage } from "../../api/chat";
 import type { AgentMessage } from "../../api/types";
-import { useReducedMotion } from "../../lib/hooks";
 import { t as s } from "../../strings";
-import { color as C, duration, ease, nativeDriver, radius, space } from "../../theme/tokens";
+import { color as C, duration, radius, space } from "../../theme/tokens";
 import { IconButton, LinkButton, T } from "../primitives";
 
 const MAX_W = "84%";
 const PAD = { paddingVertical: space[3] - 2, paddingHorizontal: space[4] } as const;
 
-/** Rises and fades in once on mount when `on` is set. */
-function useEnter(on: boolean) {
-  const reduced = useReducedMotion();
-  const v = useRef(new Animated.Value(on ? 0 : 1)).current;
-  useEffect(() => {
-    if (!on) return;
-    Animated.timing(v, { toValue: 1, duration: reduced ? 1 : duration.base, easing: ease.rise, useNativeDriver: nativeDriver }).start();
-  }, [on, reduced, v]);
-  return { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 0 : 8, 0] }) }] };
-}
-
 export function UserBubble({ m, onRetry }: { m: ThreadMessage; onRetry?: () => void }) {
-  const enter = useEnter(m.state === "sending");
   const failed = m.state === "failed";
+  // a message just sent arrives (rise 12px, fade); one loaded with the thread is simply there
   return (
-    <Animated.View style={[{ alignSelf: "flex-end", maxWidth: MAX_W, alignItems: "flex-end", gap: space[1] }, enter]}>
+    <Arrive enabled={m.state === "sending"} style={{ alignSelf: "flex-end", maxWidth: MAX_W, alignItems: "flex-end", gap: space[1] }}>
       <View style={[PAD, { borderRadius: radius.lg, borderBottomRightRadius: radius.sm, backgroundColor: C.ink, opacity: failed ? 0.6 : 1 }]}>
         <T step="body" tone={C.paper} figures selectable>
           {m.text}
@@ -39,73 +32,87 @@ export function UserBubble({ m, onRetry }: { m: ThreadMessage; onRetry?: () => v
       </View>
       {failed && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }} accessibilityLiveRegion="polite">
-          <T step="label" tone={C.trough}>
+          <T step="label" tone={C.inkSoft}>
             {s("chat.failed")}
           </T>
           {onRetry && <LinkButton label={s("chat.retry")} onPress={onRetry} />}
         </View>
       )}
-    </Animated.View>
+    </Arrive>
   );
 }
 
-export function AgentBubble({ text, fresh }: { text: string; fresh?: boolean }) {
-  const enter = useEnter(!!fresh);
+/** the blank line between paragraphs, shorter than a full line of body text */
+const PARA_GAP = 10;
+
+/**
+ * The agent's words: paragraphs (split on blank lines) with a short gap
+ * between them, all in one selectable text so a long press copies the whole
+ * reply. `footer` (cards and buttons) sits under the bubble at the same width.
+ */
+export function AgentBubble({ text, fresh, footer }: { text: string; fresh?: boolean; footer?: ReactNode }) {
+  const paras = paragraphs(text);
   return (
-    <Animated.View style={[{ alignSelf: "flex-start", maxWidth: MAX_W }, enter]}>
-      <View style={[PAD, { borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, backgroundColor: C.sand }]}>
-        <T step="body" figures selectable>
-          {text}
-        </T>
-      </View>
-    </Animated.View>
+    <Arrive enabled={!!fresh} style={[{ alignSelf: "flex-start", maxWidth: MAX_W, gap: space[2] }, footer ? { width: MAX_W } : null]}>
+      {paras.length > 0 && (
+        <View style={[PAD, { alignSelf: "flex-start", borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, backgroundColor: C.sand }]}>
+          <T step="body" figures selectable>
+            {paras.map((p, i) => (
+              <Fragment key={i}>
+                {i > 0 && <Text style={{ fontSize: PARA_GAP - 2, lineHeight: PARA_GAP }}>{"\n\n"}</Text>}
+                {p}
+              </Fragment>
+            ))}
+          </T>
+        </View>
+      )}
+      {footer}
+    </Arrive>
   );
 }
 
+/** One of the three typing dots: it breathes (opacity only) with the swell ease, offset from its neighbours. Still with reduced motion. */
 function Dot({ delay }: { delay: number }) {
   const reduced = useReducedMotion();
-  const v = useRef(new Animated.Value(0.3)).current;
+  const v = useSharedValue(reduced ? 0.6 : 0.3);
   useEffect(() => {
-    if (reduced) {
-      v.setValue(0.6);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(delay),
-        Animated.timing(v, { toValue: 1, duration: duration.base, easing: ease.swell, useNativeDriver: nativeDriver }),
-        Animated.timing(v, { toValue: 0.3, duration: duration.base, easing: ease.swell, useNativeDriver: nativeDriver }),
-        Animated.delay(480 - delay),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
+    if (reduced) return;
+    v.value = withDelay(delay, withRepeat(withTiming(1, { duration: duration.base, easing: sine.swell }), -1, true));
   }, [delay, reduced, v]);
-  return (
-    <Animated.View
-      style={{
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-        backgroundColor: C.inkSoft,
-        opacity: v,
-        transform: [{ translateY: v.interpolate({ inputRange: [0.3, 1], outputRange: [0, reduced ? 0 : -2] }) }],
-      }}
-    />
-  );
+  const style = useAnimatedStyle(() => ({ opacity: v.value }));
+  return <Animated.View style={[{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.inkSoft }, style]} />;
 }
 
+/** Status lines under the typing bubble, by time alone (they claim nothing specific): when each one shows, in ms. */
+const WAIT_LINES = [
+  { at: 2500, key: "chat.wait1" },
+  { at: 6500, key: "chat.wait2" },
+  { at: 11000, key: "chat.wait3" },
+  { at: 20000, key: "chat.wait4" },
+] as const;
+
+/** -1 until the first line is due, then the index of the line showing. */
+function useWaitLine(): number {
+  const [i, setI] = useState(-1);
+  useEffect(() => {
+    const timers = WAIT_LINES.map((w, k) => setTimeout(() => setI(k), w.at));
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  return i;
+}
+
+/** Three breathing dots while the agent writes; after a few seconds a short status line fades in under them and changes now and then. */
 export function TypingBubble() {
-  const enter = useEnter(true);
+  const line = useWaitLine();
+  const said = line >= 0 ? s(WAIT_LINES[line].key) : s("chat.typing");
   return (
-    <Animated.View
-      accessible
-      accessibilityLabel={s("chat.typing")}
-      accessibilityLiveRegion="polite"
-      style={[{ alignSelf: "flex-start" }, enter]}
-    >
+    <Arrive style={{ alignSelf: "flex-start", gap: space[1] }}>
       <View
+        accessible
+        accessibilityLabel={said}
+        accessibilityLiveRegion="polite"
         style={{
+          alignSelf: "flex-start",
           height: 44,
           paddingHorizontal: space[4],
           borderRadius: radius.lg,
@@ -120,7 +127,14 @@ export function TypingBubble() {
         <Dot delay={160} />
         <Dot delay={320} />
       </View>
-    </Animated.View>
+      {line >= 0 && (
+        <Arrive key={line} small style={{ paddingLeft: space[2] }}>
+          <T step="small" tone={C.inkSoft} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+            {said}
+          </T>
+        </Arrive>
+      )}
+    </Arrive>
   );
 }
 

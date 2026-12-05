@@ -4,24 +4,20 @@
  * Signed out (and not looking around): the welcome screen instead.
  */
 import { Redirect, Tabs } from "expo-router";
-import { useEffect } from "react";
 import { View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../../brand/Icon";
-import { haptic } from "../../lib/motion";
+import { haptic, useProgress } from "../../lib/motion";
 import { useAgentFeed } from "../../session/AgentFeedProvider";
 import { useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, font } from "../../theme/tokens";
+import { color as C, duration, ease, font } from "../../theme/tokens";
 
-/** A tab icon that gives a small lift when its tab is chosen. */
+/** A tab icon that swells a little while its tab is chosen: 320ms, swell ease, and it stays there (no pop, no overshoot). */
 function TabIcon({ name, color, focused }: { name: IconName; color: string; focused: boolean }) {
-  const lift = useSharedValue(1);
-  useEffect(() => {
-    if (focused) lift.value = withSequence(withTiming(1.14, { duration: 110 }), withTiming(1, { duration: 200 }));
-  }, [focused, lift]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: lift.value }] }));
+  const on = useProgress(focused);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: -1.5 * on.value }, { scale: 1 + 0.06 * on.value }] }));
   return (
     <Animated.View style={style}>
       <Icon name={name} size={24} color={color} strokeWidth={focused ? 2.25 : 1.75} />
@@ -38,6 +34,7 @@ export default function TabsLayout() {
   const { status, browsing } = useSession();
   const { unread } = useAgentFeed();
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   if (status === "restoring") return <View style={{ flex: 1, backgroundColor: C.paper }} />;
   if (status === "signedOut" && !browsing) return <Redirect href="/welcome" />;
   return (
@@ -45,6 +42,9 @@ export default function TabsLayout() {
       screenListeners={{ tabPress: () => void haptic.selection() }}
       screenOptions={{
         headerShown: false,
+        // switching tabs cross-fades the content: 320ms, swell
+        animation: reduced ? "none" : "fade",
+        transitionSpec: { animation: "timing", config: { duration: duration.base, easing: ease.swell } },
         tabBarActiveTintColor: C.ink,
         tabBarInactiveTintColor: C.inkSoft,
         tabBarStyle: { height: 64 + Math.max(8, insets.bottom), paddingTop: 4, paddingBottom: Math.max(8, insets.bottom), backgroundColor: C.paper, borderTopColor: C.sand, borderTopWidth: 1, elevation: 0, shadowOpacity: 0 },

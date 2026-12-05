@@ -12,6 +12,7 @@ import type { MarketService } from '../market/service.js';
 import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
+import { accountTool, listMarketsTool, marketDetailTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
 
@@ -83,6 +84,65 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
     description: "The agent's most recent alerts to the user (newest first), with kind, market and text.",
     input_schema: { type: 'object', properties: { limit: { type: 'number' } }, additionalProperties: false },
   },
+  {
+    name: 'list_markets',
+    description:
+      "Every market sine lists: price, 24h change, funding (percent per hour, positive means longs pay), typical daily move, today's move in typical daily moves, market cap and rank, and whether it can be traded live (false = practice only). Use it for what is moving, highest or lowest funding, and comparisons. sort_by: change_24h, abs_change_24h, funding, market_cap or unusual_move (largest first); limit cuts the list.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        sort_by: { type: 'string', enum: ['change_24h', 'abs_change_24h', 'funding', 'market_cap', 'unusual_move'] },
+        limit: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_market_detail',
+    description:
+      "One market in depth: price, 24h high and low, market cap and rank, all-time high and distance from it, supply, volume, open interest and its change, volatility, typical daily move, how unusual today's move is, funding (venue rate and the cross-venue range), top venues and max leverage.",
+    input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
+  },
+  {
+    name: 'get_price_path',
+    description:
+      'Recent price path of a market from candles: change, high and low over 1h, 4h, 24h, 7d and 30d (null when history is short), and up to 24 closes over the chosen span (series: 24h, 7d or 30d) to describe the shape of the move.',
+    input_schema: {
+      type: 'object',
+      properties: { market: { type: 'string' }, series: { type: 'string', enum: ['24h', '7d', '30d'] } },
+      required: ['market'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_account',
+    description: "The trader's practice account: account value, available to trade, margin in use, number of open positions, margin health and their plan score (closes that followed their plan over 30 days).",
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_trade_history',
+    description:
+      "The trader's most recent closed trades (newest first, default 5, max 20): market, side, leverage, how long it was held, whether they closed it or it was liquidated, price move from entry to exit, whether it had a plan and whether the plan was followed, and realized profit or loss (null when hidden).",
+    input_schema: { type: 'object', properties: { limit: { type: 'number' } }, additionalProperties: false },
+  },
+  {
+    name: 'what_if',
+    description:
+      "Scenario maths, no advice. For an open position: give position_id and a price or move_pct (from the current price) to get the distance to liquidation, the distance to each line in the plan, and profit or loss at that price (null when hidden). For a hypothetical new position: give market, side, leverage and margin_usd to get size, liquidation price, liquidation distance in percent and in typical daily moves, and funding cost per day at the current rate; add price or move_pct for the result at that price.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        position_id: { type: 'string' },
+        price: { type: 'number' },
+        move_pct: { type: 'number' },
+        market: { type: 'string' },
+        side: { type: 'string', enum: ['long', 'short'] },
+        leverage: { type: 'number' },
+        margin_usd: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export interface ToolDeps {
@@ -109,8 +169,11 @@ export class ToolSession {
   constructor(
     private readonly deps: ToolDeps,
     private readonly userId: string,
-    /** hidePnl: profit and loss figures come back as null (the user hides them). */
-    private readonly opts: { hidePnl?: boolean } = {},
+    /**
+     * hidePnl: profit and loss figures come back as null (the user hides them).
+     * hideAll: account money is null too (hide_pnl = all).
+     */
+    private readonly opts: { hidePnl?: boolean; hideAll?: boolean } = {},
   ) {}
 
   /** Run a tool and record it. Unknown tools and errors come back as {error}. */
@@ -123,6 +186,10 @@ export class ToolSession {
     }
     this.calls.push({ tool: name, input, output, at: this.deps.now().toISOString() });
     return output;
+  }
+
+  private hide() {
+    return { hidePnl: Boolean(this.opts.hidePnl || this.opts.hideAll), hideAll: Boolean(this.opts.hideAll) };
   }
 
   private maskPnl(f: PositionFacts): PositionFacts {
@@ -226,6 +293,18 @@ export class ToolSession {
           );
         return { saved: true, key };
       }
+      case 'list_markets':
+        return listMarketsTool(this.deps, input);
+      case 'get_market_detail':
+        return marketDetailTool(this.deps, input);
+      case 'get_price_path':
+        return pricePathTool(this.deps, input);
+      case 'get_account':
+        return accountTool(this.deps, this.userId, this.hide());
+      case 'get_trade_history':
+        return tradeHistoryTool(this.deps, this.userId, input, this.hide());
+      case 'what_if':
+        return whatIfTool(this.deps, this.userId, input, this.hide());
       default:
         return { error: `unknown tool ${name}` };
     }

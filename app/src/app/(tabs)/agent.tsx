@@ -8,22 +8,32 @@
  * The feed comes from AgentFeedProvider (one poll for the whole app). Tapping a
  * note shows why it fired. Opened from a market's "Ask the agent" chip
  * (params market + ask), questions carry that market until the chip is cleared.
+ *
+ * An agent reply can carry small cards (a market, a position) and up to two
+ * buttons: open a market, open the order screen with the agent's figures
+ * filled in (the trader still reviews and confirms), or open a position's
+ * plan. After a reply, the chips above the field are the agent's own
+ * follow-up questions; an empty thread keeps the fixed starters.
  */
 import { useMemo, useRef, useState, type ComponentRef } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
 import { useChat, type ThreadMessage } from "../../api/chat";
+import { planMarket, type ChatAction } from "../../api/chatContent";
 import type { AgentMessage } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
 import { Composer } from "../../components/chat/Composer";
+import { ReplyActions, ReplyCards, type ActionHandlers } from "../../components/chat/ReplyExtras";
 import { ConfirmDialog, useToast } from "../../components/overlays";
 import { EmptyState } from "../../components/Positions";
 import { LinkButton, T } from "../../components/primitives";
 import { Loading } from "../../components/status";
+import { Arrive, PressableScale } from "../../lib/motion";
+import { draftOrderParams } from "../../lib/orderPrefill";
 import { useAccount } from "../../session/AccountProvider";
 import { useAgentFeed } from "../../session/AgentFeedProvider";
 import { useSession } from "../../session/SessionProvider";
@@ -92,8 +102,11 @@ export default function AgentTab() {
     setTimeout(() => (settled.current = true), 400);
   };
 
+  // once a question has gone out about the market the screen was opened for, its starters give way to the agent's suggestions
+  const [askUsed, setAskUsed] = useState<string | null>(null);
   const sendNow = (q: string) => {
     atEnd.current = true;
+    if (about) setAskUsed(askKey);
     chat.send(q, about ?? undefined);
   };
 
@@ -128,6 +141,19 @@ export default function AgentTab() {
   };
   const openMarket = (market: string) => router.push({ pathname: "/market/[symbol]", params: { symbol: market } });
 
+  // the buttons under a reply; a plan needs to know its market (from the reply's own cards or the open positions)
+  const handlersFor = (m: ThreadMessage): ActionHandlers => ({
+    can: (a: ChatAction) => a.type !== "write_plan" || planMarket(a, m.cards, open) !== null,
+    run: (a: ChatAction) => {
+      if (a.type === "open_market") openMarket(a.symbol);
+      else if (a.type === "draft_order") router.push({ pathname: "/order/[symbol]", params: draftOrderParams(a) as { symbol: string } });
+      else {
+        const market = planMarket(a, m.cards, open);
+        if (market) router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: a.position_id } });
+      }
+    },
+  });
+
   const render = ({ item }: { item: Item }) => {
     switch (item.kind) {
       case "alert":
@@ -136,7 +162,18 @@ export default function AgentTab() {
         return item.m.role === "user" ? (
           <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => chat.retry(item.m.id) : undefined} />
         ) : (
-          <AgentBubble text={item.m.text} fresh={item.m.fresh} />
+          <AgentBubble
+            text={item.m.text}
+            fresh={item.m.fresh}
+            footer={
+              item.m.cards.length > 0 || item.m.actions.length > 0 ? (
+                <>
+                  <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={openMarket} />
+                  <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={handlersFor(item.m)} />
+                </>
+              ) : undefined
+            }
+          />
         );
       case "greeting":
         return <AgentBubble text={s("chat.greeting")} />;
@@ -165,18 +202,19 @@ export default function AgentTab() {
         : feed.data && !feed.data.agent_enabled
           ? s("feed.agentOff")
           : null;
+  // a fresh ask from a market: that market's starters; then the agent's own follow-ups; an empty thread: the starters
   const chips =
     chat.phase !== "ready" || chat.typing || chat.limited
       ? []
-      : hasChat && chat.suggestions.length > 0
-        ? chat.suggestions
-        : about
-          ? MARKET_STARTERS(about, open.some((p) => p.market === about))
+      : about && askUsed !== askKey
+        ? MARKET_STARTERS(about, open.some((p) => p.market === about))
+        : hasChat
+          ? chat.suggestions
           : STARTERS(heldMarket);
 
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }} testID="agent-chat">
-      <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4] }}>
+      <Arrive style={{ height: 56, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4] }}>
         <View style={{ width: 28, height: 28, borderRadius: radius.round, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }} accessible={false}>
           <Icon name="agent" size={16} color={C.hero} />
         </View>
@@ -184,7 +222,7 @@ export default function AgentTab() {
           {s("tab.agent")}
         </T>
         {userId && hasChat && (
-          <Pressable
+          <PressableScale
             testID="chat-clear"
             onPress={() => {
               setClearError(null);
@@ -193,14 +231,14 @@ export default function AgentTab() {
             accessibilityRole="button"
             accessibilityLabel={s("chat.clearLabel")}
             hitSlop={8}
-            style={({ pressed }) => ({ height: 32, paddingHorizontal: space[3], borderRadius: radius.round, justifyContent: "center", backgroundColor: pressed ? C.sand : "transparent" })}
+            style={(st) => ({ height: 32, paddingHorizontal: space[3], borderRadius: radius.round, justifyContent: "center", backgroundColor: st.pressed || st.hovered ? C.sand : "transparent" }) as ViewStyle}
           >
             <T step="small" weight="medium" tone={C.inkSoft}>
               {s("chat.clear")}
             </T>
-          </Pressable>
+          </PressableScale>
         )}
-      </View>
+      </Arrive>
 
       {!userId ? (
         <View style={{ paddingHorizontal: space[4] }}>
@@ -209,6 +247,8 @@ export default function AgentTab() {
       ) : loading ? (
         <Loading line={s("chat.loading")} />
       ) : (
+        // the thread fades in once (no rise: the composer must not move under the keyboard)
+        <Arrive lift={0} index={1} style={{ flex: 1 }}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <ScrollView
             testID="chat-thread"
@@ -231,31 +271,33 @@ export default function AgentTab() {
             ))}
           </ScrollView>
           {about && chat.phase === "ready" && (
-            <View style={{ flexDirection: "row", paddingHorizontal: space[4], paddingTop: space[2] }}>
-              <Pressable
+            <Arrive small style={{ flexDirection: "row", paddingHorizontal: space[4], paddingTop: space[2] }}>
+              <PressableScale
                 testID="chat-about"
                 onPress={() => setClearedAsk(askKey)}
                 accessibilityRole="button"
                 accessibilityLabel={s("chat.aboutClear", { market: about })}
                 hitSlop={6}
-                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space[1], height: 32, paddingLeft: space[3], paddingRight: space[2], borderRadius: radius.round, backgroundColor: pressed ? C.stone : C.sand })}
+                style={(st) => ({ flexDirection: "row", alignItems: "center", gap: space[1], height: 32, paddingLeft: space[3], paddingRight: space[2], borderRadius: radius.round, backgroundColor: st.pressed || st.hovered ? C.stone : C.sand }) as ViewStyle}
               >
                 <T step="small" weight="medium">
                   {s("chat.about", { market: about })}
                 </T>
                 <Icon name="close" size={14} color={C.inkSoft} />
-              </Pressable>
-            </View>
+              </PressableScale>
+            </Arrive>
           )}
           <Composer
             onSend={sendNow}
             disabled={chat.phase !== "ready" || chat.limited}
             busy={chat.typing}
             note={note}
+            placeholder={about ? s("chat.placeholderAbout", { market: about }) : s("chat.placeholder")}
             chips={chips}
             onChip={sendNow}
           />
         </KeyboardAvoidingView>
+        </Arrive>
       )}
 
       <AlertDetailSheet

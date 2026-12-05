@@ -29,6 +29,7 @@ import History from "lucide-react-native/icons/history";
 import Info from "lucide-react-native/icons/info";
 import Menu from "lucide-react-native/icons/menu";
 import Minus from "lucide-react-native/icons/minus";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
 import Plus from "lucide-react-native/icons/plus";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import Search from "lucide-react-native/icons/search";
@@ -70,6 +71,8 @@ const GLYPHS = {
   markets: ChartCandlestick,
   menu: Menu,
   minus: Minus,
+  /** the trader's plan for a position */
+  plan: NotebookPen,
   plus: Plus,
   refresh: RefreshCw,
   search: Search,

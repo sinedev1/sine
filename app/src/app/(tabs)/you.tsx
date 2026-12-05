@@ -15,7 +15,7 @@ import { useToast } from "../../components/overlays";
 import { ClosedRow, EmptyState, Pnl, SideTag, toSide } from "../../components/Positions";
 import { Badge, IconButton, LiveBadge, T } from "../../components/primitives";
 import { ErrorState } from "../../components/status";
-import { Enter, RowsSkeleton, Skeleton } from "../../lib/motion";
+import { Arrive, RowsSkeleton, Skeleton } from "../../lib/motion";
 import { money, pctFromPct, pnlText } from "../../lib/format";
 import { waveName } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
@@ -83,7 +83,7 @@ export default function YouTab() {
         <ErrorState failure={portfolio.error} onRetry={portfolio.refresh} />
       ) : (
         <>
-          <Enter>
+          <Arrive>
           <View style={{ marginTop: space[3], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
             <T step="small" tone={C.inkSoft}>
               {s("pf.overall")}
@@ -134,9 +134,9 @@ export default function YouTab() {
               />
             </View>
           </View>
-          </Enter>
+          </Arrive>
 
-          <Enter index={1}>
+          <Arrive index={1}>
             <View style={{ marginTop: space[3] }}>
               <ListRow
                 first
@@ -167,19 +167,22 @@ export default function YouTab() {
                 right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
               />
             </View>
-          </Enter>
+          </Arrive>
 
           {positions.length > 0 && (
             <>
-              <ListLabel label={s("pf.active")} />
+              <Arrive index={2}>
+                <ListLabel label={s("pf.active")} />
+              </Arrive>
               {positions.map((r, i) => (
-                <Enter key={r.position_id} index={i + 2}>
+                <Arrive key={r.position_id} index={i + 3}>
                   <PlanRow r={r.group === "long_term" ? { ...r, hidden: true } : r} leverage={lev(r.position_id)} distance={dist(r.position_id)} first={i === 0} />
-                </Enter>
+                </Arrive>
               ))}
             </>
           )}
 
+          <Arrive index={3 + positions.length}>
           <ListLabel label={s("nav.recap")} />
           <ListRow
             first
@@ -194,7 +197,9 @@ export default function YouTab() {
             sub={s("you.recapLine")}
             right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
           />
+          </Arrive>
 
+          <Arrive index={4 + positions.length}>
           <ListLabel label={s("you.history")} />
           {history.length === 0 ? (
             <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[3] }}>
@@ -203,6 +208,7 @@ export default function YouTab() {
           ) : (
             history.map((p, i) => <ClosedRow key={p.id} p={p} first={i === 0} hidePnl={hidden.pnl} />)
           )}
+          </Arrive>
         </>
       )}
     </TabPage>

@@ -30,7 +30,7 @@ export function NumberPad({ value, onChange, keyHeight = 56 }: { value: string; 
         <View key={k} style={{ width: "33.333%", padding: space[1] }}>
           <PressableScale
             testID={`key-${k}`}
-            scaleTo={0.9}
+            scaleTo={0.94}
             // the tick lands on touch down, as a keyboard's does
             onPressIn={() => haptic.selection()}
             onPress={() => onChange(press(value, k))}

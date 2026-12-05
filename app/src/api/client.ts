@@ -25,6 +25,8 @@ export const DEFAULT_API_URL = "https://backend-production-2f31927d.up.railway.a
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 
 const TIMEOUT_MS = 15_000;
+/** The agent can take up to 30 seconds to answer a chat question. */
+const CHAT_TIMEOUT_MS = 35_000;
 
 export type ApiFailure =
   /** could not reach the server at all (offline, wrong address, server down) */
@@ -69,9 +71,9 @@ export type PaperReset = Record<string, unknown>;
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
-async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
@@ -118,7 +120,8 @@ const seg = encodeURIComponent;
 export const api = {
   // agent chat
   chatList: (limit = 50) => get<Ok<"/agent/chat", "get">>(`/agent/chat?limit=${limit}`),
-  chatSend: (b: { message: string; market?: string; position_id?: string }) => post<Ok<"/agent/chat", "post">>("/agent/chat", b),
+  chatSend: (b: { message: string; market?: string; position_id?: string }) =>
+    request<Ok<"/agent/chat", "post">>("POST", "/agent/chat", b, CHAT_TIMEOUT_MS),
   chatClear: () => request<Ok<"/agent/chat", "delete">>("DELETE", "/agent/chat"),
   // system
   health: () => get<Ok<"/health", "get">>("/health"),

@@ -7,7 +7,10 @@
  * The calls themselves live in client.ts with the rest of the API.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { parseSuggestions, withContent, type ChatAction, type ChatCard } from "./chatContent";
 import { api, toFailure, type ApiFailure } from "./client";
+
+export type { ChatAction, ChatCard } from "./chatContent";
 
 export type ChatRole = "user" | "assistant";
 
@@ -19,15 +22,28 @@ export type ChatMessage = {
   created_at: string;
   generator: "llm" | "template" | null;
   position_id: string | null;
+  /** small cards under an agent reply (markets, the trader's positions); empty when there are none */
+  cards: ChatCard[];
+  /** up to two buttons under an agent reply; empty when there are none */
+  actions: ChatAction[];
 };
 
 export type ChatList = { messages: ChatMessage[] };
 export type ChatSend = { message: string; market?: string; position_id?: string };
 export type ChatReply = { user: ChatMessage; reply: ChatMessage; suggestions: string[] };
 
+// cards, actions and suggestions are new in the contract: read defensively (see chatContent.ts)
 export const chatApi = {
-  list: (limit = 50) => api.chatList(limit) as Promise<ChatList>,
-  send: (b: ChatSend) => api.chatSend(b) as Promise<ChatReply>,
+  list: (limit = 50): Promise<ChatList> =>
+    api.chatList(limit).then((r) => {
+      const ms = (r as { messages?: unknown }).messages;
+      return { messages: Array.isArray(ms) ? ms.map((m) => withContent(m as ChatMessage)) : [] };
+    }),
+  send: (b: ChatSend): Promise<ChatReply> =>
+    api.chatSend(b).then((r) => {
+      const x = r as unknown as { user: ChatMessage; reply: ChatMessage; suggestions?: unknown };
+      return { user: withContent(x.user), reply: withContent(x.reply), suggestions: parseSuggestions(x.suggestions) };
+    }),
   clear: () => api.chatClear() as Promise<{ ok: true }>,
 };
 
@@ -49,7 +65,7 @@ export type ChatState = {
   messages: ThreadMessage[];
   /** the agent is writing a reply */
   typing: boolean;
-  /** chips under the latest reply */
+  /** the agent's own follow-up questions from its latest reply (up to three) */
   suggestions: string[];
   /** today's questions are used up */
   limited: boolean;
@@ -114,7 +130,7 @@ export function useChat(userId: string | null): ChatState {
         if (mine !== gen.current) return;
         marketOf.current.delete(localId);
         setMessages((ms) => [...ms.filter((m) => m.id !== localId), r.user, { ...r.reply, fresh: true }]);
-        setSuggestions((r.suggestions ?? []).slice(0, 4));
+        setSuggestions(r.suggestions);
       })
       .catch((e) => {
         if (mine !== gen.current) return;
@@ -144,7 +160,7 @@ export function useChat(userId: string | null): ChatState {
       if (market) marketOf.current.set(id, market);
       setMessages((ms) => [
         ...ms,
-        { id, role: "user", text, created_at: new Date().toISOString(), generator: null, position_id: null, state: "sending" },
+        { id, role: "user", text, created_at: new Date().toISOString(), generator: null, position_id: null, cards: [], actions: [], state: "sending" },
       ]);
       post(id, text);
     },

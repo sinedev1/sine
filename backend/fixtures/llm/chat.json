@@ -1,21 +1,41 @@
 {
   "key": "chat",
   "purpose": "chat",
-  "model": "claude-haiku-5-5",
+  "model": "claude-sonnet-5-5",
   "recorded_at": "2026-12-04T12:00:00.000Z",
-  "text": "Your SOL long is 6.0% below entry, and the line you set at 80.00 is about 15% away. Nothing in your plan has been reached yet.",
+  "text": "Your SOL long is 6.0% below entry, and the line you set at $80 is about 15% away. Nothing in your plan has been reached yet.",
   "tool_calls": [
     {
       "name": "list_positions",
       "input": {}
+    },
+    {
+      "name": "get_price_path",
+      "input": {
+        "market": "SOL",
+        "series": "24h"
+      }
     }
   ],
   "usage": {
-    "requests": 1,
+    "requests": 3,
     "input_tokens": 0,
     "output_tokens": 0,
     "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
     "cost_usd": 0
   },
-  "user_prompt": "Hand-written fixture for the agent chat (no live call). Question: how is my SOL long doing against my plan?"
+  "user_prompt": "Hand-written fixture for the agent chat (no live call), in the reply-tool shape: the model looks up the position and the price path, then calls reply. Question: how is my SOL long doing against my plan?",
+  "final_input": {
+    "text": "Your SOL long is 6.0% below entry, and the line you set at $80 is about 15% away. Nothing in your plan has been reached yet.\n\nThat 6% drop is a little over one typical daily move for SOL.",
+    "show_markets": ["SOL", "NOTACOIN"],
+    "actions": [
+      {
+        "type": "open_market",
+        "symbol": "SOL",
+        "label": "Open SOL"
+      }
+    ],
+    "suggestions": ["How far is my liquidation price?", "What if SOL drops another 10%?", "How did SOL move this week?"]
+  }
 }

@@ -15,7 +15,7 @@ import { ToastLayer, TipLayer } from "../components/overlays";
 import { AccountProvider } from "../session/AccountProvider";
 import { AgentFeedProvider } from "../session/AgentFeedProvider";
 import { SessionProvider } from "../session/SessionProvider";
-import { color as C } from "../theme/tokens";
+import { color as C, duration } from "../theme/tokens";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -44,9 +44,10 @@ export default function RootLayout() {
             <ToastLayer>
               <AgentFeedProvider>
               <TipLayer>
-                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper } }}>
-                  <Stack.Screen name="(tabs)" />
-                  <Stack.Screen name="welcome" options={{ animation: "fade" }} />
+                {/* drill-ins push natively; the order comes up as a modal; signing in and out fades */}
+                <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.paper }, animation: "default", gestureEnabled: true }}>
+                  <Stack.Screen name="(tabs)" options={{ animation: "fade", animationDuration: duration.base }} />
+                  <Stack.Screen name="welcome" options={{ animation: "fade", animationDuration: duration.base }} />
                   <Stack.Screen name="market/[symbol]" />
                   <Stack.Screen name="order/[symbol]" options={{ presentation: "modal" }} />
                   <Stack.Screen name="settings" />

@@ -172,7 +172,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
         },
       },
     );
-  if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
+  if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, smart ${llm.stats().models.smart}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
   const toolDeps = { db, feed, market, paper, now };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));

@@ -4,6 +4,7 @@
  * from. Everything is read from the message's evidence (the trigger snapshot
  * stored with it); a field that is not there is left out.
  */
+import { useState } from "react";
 import { View } from "react-native";
 import { alertEvidence, type EvidenceRow } from "../../api/cards";
 import type { AgentMessage } from "../../api/types";
@@ -65,11 +66,15 @@ function Rows({ rows }: { rows: EvidenceRow[] }) {
   );
 }
 
-export function AlertDetailSheet({ m, onClose, onOpenMarket }: { m: AgentMessage | null; onClose: () => void; onOpenMarket?: (market: string) => void }) {
+export function AlertDetailSheet({ m: open, onClose, onOpenMarket }: { m: AgentMessage | null; onClose: () => void; onOpenMarket?: (market: string) => void }) {
+  // the last note stays in the sheet while it slides away
+  const [last, setLast] = useState(open);
+  if (open && open !== last) setLast(open);
+  const m = open ?? last;
   const ev = m ? alertEvidence(m, KIND_LABEL, WORDS) : null;
   const firedAt = when(ev?.firedAt ?? m?.created_at ?? null);
   return (
-    <Sheet visible={!!m} title={s("ev.title")} onClose={onClose} testID="alert-detail">
+    <Sheet visible={!!open} title={s("ev.title")} onClose={onClose} testID="alert-detail">
       {m && (
         <View style={{ paddingBottom: space[3], gap: space[2] }}>
           <T step="body" weight="medium">

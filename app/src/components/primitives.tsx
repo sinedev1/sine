@@ -142,7 +142,6 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
   return (
     <PressableScale
       ref={ref}
-      scaleTo={big ? 0.97 : 0.96}
       haptic={disabled ? "warning" : (haptic ?? (big ? "medium" : "light"))}
       onPress={onPress}
       accessibilityRole="button"
@@ -198,6 +197,7 @@ export function IconButton({
   hoverFill = C.sand,
   onPress,
   expanded,
+  haptic,
 }: {
   icon: IconName;
   /** what the button does, read by screen readers */
@@ -208,11 +208,13 @@ export function IconButton({
   hoverFill?: string;
   onPress?: () => void;
   expanded?: boolean;
+  /** a tick when it changes something (a stepper); none for back, close and links */
+  haptic?: HapticKind;
 }) {
   return (
     <PressableScale
-      haptic="selection"
-      scaleTo={0.88}
+      haptic={haptic}
+      scaleTo={0.92}
       onPress={onPress}
       hitSlop={Math.max(0, Math.ceil((TOUCH - size) / 2))}
       accessibilityRole="button"

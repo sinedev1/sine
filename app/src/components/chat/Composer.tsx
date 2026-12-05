@@ -4,25 +4,20 @@
  * Sits above the tab bar; the screen's KeyboardAvoidingView lifts it.
  */
 import { useState } from "react";
-import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
-import * as Haptics from "expo-haptics";
+import { Platform, ScrollView, TextInput, View, type ViewStyle } from "react-native";
 import { Icon } from "../../brand/Icon";
+import { Arrive, haptic, PressableScale } from "../../lib/motion";
 import { t as s } from "../../strings";
 import { color as C, font, num, radius, space, text } from "../../theme/tokens";
-import { T } from "../primitives";
+import { ring, T } from "../primitives";
 
-function tap() {
-  if (Platform.OS === "web") return;
-  try {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  } catch {
-    // haptics are a nicety; a device without them sends just the same
-  }
-}
+type St = { pressed?: boolean; hovered?: boolean; focused?: boolean };
 
 export function SuggestionChips({ items, onPick, disabled }: { items: string[]; onPick: (q: string) => void; disabled?: boolean }) {
   if (items.length === 0) return null;
+  // a new set of chips arrives as a small rise (4px); the same set stays put
   return (
+    <Arrive key={items.join("|")} small>
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
@@ -32,28 +27,34 @@ export function SuggestionChips({ items, onPick, disabled }: { items: string[]; 
       style={{ flexGrow: 0 }}
     >
       {items.map((q) => (
-        <Pressable
+        <PressableScale
           key={q}
           disabled={disabled}
+          haptic="selection"
           onPress={() => onPick(q)}
           accessibilityRole="button"
-          style={({ pressed }) => ({
-            minHeight: 36,
-            justifyContent: "center",
-            paddingHorizontal: space[3],
-            borderRadius: radius.round,
-            borderWidth: 1,
-            borderColor: C.stone,
-            backgroundColor: pressed ? C.sand : C.paper,
-            opacity: disabled ? 0.5 : 1,
-          })}
+          style={(st) => [
+            {
+              minHeight: 36,
+              maxWidth: 300,
+              justifyContent: "center",
+              paddingHorizontal: space[3],
+              borderRadius: radius.round,
+              borderWidth: 1,
+              borderColor: C.stone,
+              backgroundColor: (st as St).pressed || (st as St).hovered ? C.sand : C.paper,
+              opacity: disabled ? 0.5 : 1,
+            } as ViewStyle,
+            ring((st as St).focused),
+          ]}
         >
           <T step="small" weight="medium" numberOfLines={1}>
             {q}
           </T>
-        </Pressable>
+        </PressableScale>
       ))}
     </ScrollView>
+    </Arrive>
   );
 }
 
@@ -64,6 +65,7 @@ export function Composer({
   note,
   chips,
   onChip,
+  placeholder,
 }: {
   onSend: (text: string) => void;
   /** no typing at all (not available, limit reached, signed out) */
@@ -74,12 +76,14 @@ export function Composer({
   note?: string | null;
   chips?: string[];
   onChip?: (q: string) => void;
+  /** the field's prompt; defaults to the general one */
+  placeholder?: string;
 }) {
   const [value, setValue] = useState("");
   const canSend = !disabled && !busy && value.trim().length > 0;
   const send = () => {
     if (!canSend) return;
-    tap();
+    haptic.light();
     onSend(value);
     setValue("");
   };
@@ -89,10 +93,7 @@ export function Composer({
         <SuggestionChips
           items={chips}
           disabled={busy}
-          onPick={(q) => {
-            tap();
-            onChip?.(q);
-          }}
+          onPick={(q) => onChip?.(q)}
         />
       )}
       {note ? (
@@ -120,9 +121,9 @@ export function Composer({
             value={value}
             onChangeText={setValue}
             editable={!disabled}
-            placeholder={s("chat.placeholder")}
+            placeholder={placeholder ?? s("chat.placeholder")}
             placeholderTextColor={C.inkSoft}
-            accessibilityLabel={s("chat.placeholder")}
+            accessibilityLabel={placeholder ?? s("chat.placeholder")}
             multiline
             maxLength={1000}
             returnKeyType="send"
@@ -143,25 +144,29 @@ export function Composer({
             ]}
           />
         </View>
-        <Pressable
+        <PressableScale
           testID="chat-send"
           onPress={send}
           disabled={!canSend}
+          scaleTo={0.92}
           accessibilityRole="button"
           accessibilityLabel={s("chat.send")}
           accessibilityState={{ disabled: !canSend }}
           hitSlop={4}
-          style={({ pressed }) => ({
-            width: 44,
-            height: 44,
-            borderRadius: radius.round,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: canSend ? (pressed ? C.heroDeep : C.ink) : C.stone,
-          })}
+          style={(st) => [
+            {
+              width: 44,
+              height: 44,
+              borderRadius: radius.round,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: canSend ? ((st as St).pressed ? C.heroDeep : C.ink) : C.stone,
+            } as ViewStyle,
+            ring((st as St).focused),
+          ]}
         >
           <Icon name="arrow-up" size={20} color={C.paper} />
-        </Pressable>
+        </PressableScale>
       </View>
     </View>
   );

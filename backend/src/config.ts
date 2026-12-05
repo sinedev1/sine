@@ -73,11 +73,13 @@ export const config = {
     /** Cost guard: live model spend allowed per rolling 24 hours, all users together (USD). Past it, templates. */
     dailyBudgetUsd: Number(process.env.LLM_DAILY_BUDGET_USD ?? 3),
     /** Cost guard: live model spend allowed per user per rolling 24 hours (USD). */
-    userDailyBudgetUsd: Number(process.env.LLM_USER_DAILY_BUDGET_USD ?? 0.25),
+    userDailyBudgetUsd: Number(process.env.LLM_USER_DAILY_BUDGET_USD ?? 0.5),
     /** Write each live response to fixtures/llm (npm run llm:record). */
     record: flag(process.env.LLM_RECORD),
     models: {
       fast: process.env.LLM_FAST_MODEL?.trim() || 'claude-haiku-5-5',
+      /** The agent chat: tool use over several rounds. */
+      smart: process.env.LLM_SMART_MODEL?.trim() || 'claude-sonnet-5-5',
       strong: process.env.LLM_STRONG_MODEL?.trim() || 'claude-opus-5-5',
     },
   },

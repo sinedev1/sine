@@ -1,37 +1,67 @@
 /**
- * Things that sit over the page: the tooltip note, toasts and the confirm dialog.
- * Arrivals rise 12px (tooltips 4px) with the rise ease; nothing springs.
- * With reduced motion they appear without moving.
+ * Things that sit over the page: the tooltip note, toasts, the confirm dialog
+ * and the bottom sheet. They all move the same way (see lib/motion):
+ * - arrivals: panels and toasts rise 12px and fade in over 640ms (rise ease),
+ *   the tooltip 4px over 200ms; the sheet slides up from the bottom edge
+ *   over 640ms; the scrim fades in over 320ms.
+ * - exits: everything leaves over 320ms with the fall ease, then unmounts.
+ * Nothing springs or scales. With reduced motion they appear and go in place.
+ * Reanimated shared values: the motion runs on the UI thread.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../brand/Icon";
 import { t as s } from "../strings";
-import { color as C, duration, ease, nativeDriver, radius, space, TOUCH } from "../theme/tokens";
-import { useReducedMotion } from "../lib/hooks";
+import { color as C, duration, radius, space, TOUCH } from "../theme/tokens";
+import { LIFT, LIFT_SM, motion, sine } from "../lib/motion";
 import { Button, IconButton, ring, T } from "./primitives";
 
-/* ------------------------------------------------------------------ arrival */
+/* ------------------------------------------------------------------ arrival and exit */
 
-function useArrival(visible: boolean, rise: number, ms: number, from = 1) {
+/**
+ * One overlay's motion: `p` runs 0 to 1 as it arrives (over `ms`, rise ease)
+ * and back to 0 as it leaves (320ms, fall ease); `scrim` does the same over
+ * 320ms. `shown` stays true until the exit has finished, so a Modal can stay
+ * up while its panel leaves.
+ */
+function useOverlay(visible: boolean, ms: number = duration.slow) {
   const reduced = useReducedMotion();
-  const v = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const [shown, setShown] = useState(visible);
+  const p = useSharedValue(0);
+  const scrim = useSharedValue(0);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    // arriving: mount now; leaving: stay until the exit is done (at once with reduced motion)
+    if (visible) setShown(true);
+    else if (reduced) setShown(false);
+  }
   useEffect(() => {
-    Animated.timing(v, {
-      toValue: visible ? 1 : 0,
-      duration: reduced ? 1 : visible ? ms : duration.quick,
-      easing: visible ? ease.rise : ease.fall,
-      useNativeDriver: nativeDriver,
-    }).start();
-  }, [visible, reduced, ms, v]);
-  return {
-    opacity: v,
-    transform: [
-      { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 0 : rise, 0] }) },
-      { scale: v.interpolate({ inputRange: [0, 1], outputRange: [reduced ? 1 : from, 1] }) },
-    ],
-  };
+    if (visible) {
+      p.value = reduced ? 1 : withTiming(1, { duration: ms, easing: sine.rise });
+      scrim.value = reduced ? 1 : withTiming(1, motion.fade);
+      return;
+    }
+    if (reduced) {
+      p.value = 0;
+      scrim.value = 0;
+      return;
+    }
+    scrim.value = withTiming(0, motion.leave);
+    p.value = withTiming(0, motion.leave, (finished) => {
+      if (finished) scheduleOnRN(setShown, false);
+    });
+  }, [visible, reduced, ms, p, scrim]);
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: scrim.value }));
+  return { shown, p, scrimStyle, reduced };
+}
+
+/** Fade in and rise `lift` px with an overlay's progress (negative lifts come down from above). */
+function useLift(p: ReturnType<typeof useOverlay>["p"], lift: number) {
+  return useAnimatedStyle(() => ({ opacity: p.value, transform: [{ translateY: (1 - p.value) * lift }] }));
 }
 
 /* ------------------------------------------------------------------ tooltip */
@@ -59,9 +89,11 @@ export function TipLayer({ children }: { children: ReactNode }) {
   }, []);
   const close = useCallback(() => setOpen(null), []);
   const value = useMemo(() => ({ open, toggle, close }), [open, toggle, close]);
-  const anim = useArrival(!!open, 4, duration.quick);
-  const last = useRef("");
-  if (open) last.current = open.text;
+  const tip = useOverlay(!!open, duration.quick);
+  const anim = useLift(tip.p, LIFT_SM);
+  // the last note's words stay while it fades out
+  const [last, setLast] = useState("");
+  if (open && open.text !== last) setLast(open.text);
   return (
     <TipContext.Provider value={value}>
       {children}
@@ -91,7 +123,7 @@ export function TipLayer({ children }: { children: ReactNode }) {
             backgroundColor: C.shell,
           }}
         >
-          <T step="small">{last.current}</T>
+          <T step="small">{last}</T>
         </Pressable>
       </Animated.View>
     </TipContext.Provider>
@@ -102,7 +134,7 @@ let tipSeq = 0;
 /** A 28pt "i" after the word it explains. Tap toggles the note. */
 export function Tip({ label, text }: { label: string; text: string }) {
   const { open, toggle } = useContext(TipContext);
-  const id = useRef(`tip-${++tipSeq}`).current;
+  const [id] = useState(() => `tip-${++tipSeq}`);
   const isOpen = open?.id === id;
   return (
     <Pressable
@@ -131,14 +163,24 @@ export const useToast = () => useContext(ToastContext);
 
 const TOAST_DISC: Record<ToastTone, string> = { plain: C.hero, crest: C.crest, trough: C.trough };
 
-function ToastView({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
-  const anim = useArrival(true, -12, duration.slow);
+function ToastView({ item, onDismiss, onGone }: { item: ToastItem & { leaving?: boolean }; onDismiss: () => void; onGone: () => void }) {
+  const t = useOverlay(!item.leaving);
+  // toasts sit at the top: they come down 12px into place
+  const anim = useLift(t.p, -LIFT);
+  const gone = useRef(onGone);
+  useEffect(() => {
+    gone.current = onGone;
+  }, [onGone]);
+  useEffect(() => {
+    if (!t.shown) gone.current();
+  }, [t.shown]);
   useEffect(() => {
     const id = setTimeout(onDismiss, 5200);
     return () => clearTimeout(id);
   }, [onDismiss]);
   return (
     <Animated.View
+      pointerEvents={item.leaving ? "none" : "auto"}
       style={[
         {
           flexDirection: "row",
@@ -172,7 +214,7 @@ function ToastView({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
 }
 
 export function ToastLayer({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<ToastItem[]>([]);
+  const [items, setItems] = useState<(ToastItem & { leaving?: boolean })[]>([]);
   const insets = useSafeAreaInsets();
   const seq = useRef(0);
   const push = useCallback((t: Omit<ToastItem, "id">) => {
@@ -180,7 +222,9 @@ export function ToastLayer({ children }: { children: ReactNode }) {
     setItems((xs) => [...xs, item].slice(-3));
     AccessibilityInfo.announceForAccessibility(t.text);
   }, []);
-  const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
+  // a dismissed toast leaves first (fall ease), then is removed
+  const dismiss = useCallback((id: number) => setItems((xs) => xs.map((x) => (x.id === id && !x.leaving ? { ...x, leaving: true } : x))), []);
+  const remove = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
   return (
     <ToastContext.Provider value={push}>
       {children}
@@ -200,7 +244,7 @@ export function ToastLayer({ children }: { children: ReactNode }) {
         }}
       >
         {items.map((x) => (
-          <ToastView key={x.id} item={x} onDismiss={() => dismiss(x.id)} />
+          <ToastView key={x.id} item={x} onDismiss={() => dismiss(x.id)} onGone={() => remove(x.id)} />
         ))}
       </View>
     </ToastContext.Provider>
@@ -238,24 +282,12 @@ export function ConfirmDialog(p: {
   onCancel: () => void;
 }) {
   const tone = p.tone ?? "hero";
-  const reduced = useReducedMotion();
-  const scrim = useRef(new Animated.Value(0)).current;
-  // the dialog grows in a little as it rises: 96 to 100 percent
-  const panel = useArrival(p.visible, 12, duration.base, 0.96);
-  useEffect(() => {
-    if (!p.visible) return;
-    scrim.setValue(0);
-    Animated.timing(scrim, {
-      toValue: 1,
-      duration: reduced ? 1 : duration.base,
-      easing: ease.rise,
-      useNativeDriver: nativeDriver,
-    }).start();
-  }, [p.visible, reduced, scrim]);
+  const o = useOverlay(p.visible);
+  const panel = useLift(o.p, LIFT);
   return (
-    <Modal visible={p.visible} transparent animationType="none" onRequestClose={p.onCancel} statusBarTranslucent>
-      <View style={{ flex: 1, justifyContent: "center", padding: space[4] }}>
-        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrim }}>
+    <Modal visible={o.shown} transparent animationType="none" onRequestClose={p.onCancel} statusBarTranslucent>
+      <View style={{ flex: 1, justifyContent: "center", padding: space[4] }} pointerEvents={p.visible ? "auto" : "none"}>
+        <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim }, o.scrimStyle]}>
           <Pressable style={{ flex: 1 }} onPress={p.onCancel} accessibilityLabel={s("btn.cancel")} accessible={false} />
         </Animated.View>
         <Animated.View
@@ -346,47 +378,41 @@ export function ConfirmDialog(p: {
  */
 export function Sheet(p: { visible: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; testID?: string }) {
   const insets = useSafeAreaInsets();
-  const reduced = useReducedMotion();
   const { height: winH } = useWindowDimensions();
   // the Modal stays up while the sheet slides out
-  const [shown, setShown] = useState(p.visible);
-  // 0 open, 1 off screen
-  const off = useRef(new Animated.Value(1)).current;
-  const drag = useRef(new Animated.Value(0)).current;
+  const o = useOverlay(p.visible);
+  const drag = useSharedValue(0);
   const closeRef = useRef(p.onClose);
-  closeRef.current = p.onClose;
-
   useEffect(() => {
-    if (p.visible) {
-      setShown(true);
-      drag.setValue(0);
-      Animated.timing(off, { toValue: 0, duration: reduced ? 1 : duration.base + 60, easing: ease.rise, useNativeDriver: nativeDriver }).start();
-    } else {
-      Animated.timing(off, { toValue: 1, duration: reduced ? 1 : duration.quick + 40, easing: ease.fall, useNativeDriver: nativeDriver }).start(({ finished }) => {
-        if (finished) setShown(false);
-      });
-    }
-  }, [p.visible, reduced, off, drag]);
+    closeRef.current = p.onClose;
+  }, [p.onClose]);
+  useEffect(() => {
+    if (p.visible) drag.value = 0;
+  }, [p.visible, drag]);
 
-  const swipe = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_e, g) => drag.setValue(Math.max(0, g.dy)),
-      onPanResponderRelease: (_e, g) => {
-        if (g.dy > 90 || g.vy > 0.9) closeRef.current();
-        else Animated.timing(drag, { toValue: 0, duration: duration.quick, easing: ease.swell, useNativeDriver: nativeDriver }).start();
-      },
-      onPanResponderTerminate: () => Animated.timing(drag, { toValue: 0, duration: duration.quick, useNativeDriver: nativeDriver }).start(),
-    }),
-  ).current;
+  // a downward swipe on the top closes it; a short one settles back (200ms, swell)
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderMove: (_e, g) => drag.set(Math.max(0, g.dy)),
+        onPanResponderRelease: (_e, g) => {
+          if (g.dy > 90 || g.vy > 0.9) closeRef.current();
+          else drag.set(withTiming(0, motion.colour));
+        },
+        onPanResponderTerminate: () => drag.set(withTiming(0, motion.colour)),
+      }),
+    [drag],
+  );
 
-  const translateY = Animated.add(off.interpolate({ inputRange: [0, 1], outputRange: [0, winH] }), drag);
-  const scrimOpacity = off.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  // slides the whole way up from the bottom edge (or just appears with reduced motion)
+  const { p: progress, reduced } = o;
+  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - progress.value) * (reduced ? 0 : winH) + drag.value }] }));
 
   return (
-    <Modal visible={shown} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end" }}>
-        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim, opacity: scrimOpacity }}>
+    <Modal visible={o.shown} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end" }} pointerEvents={p.visible ? "auto" : "none"}>
+        <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim }, o.scrimStyle]}>
           <Pressable style={{ flex: 1 }} onPress={p.onClose} accessible={false} />
         </Animated.View>
         <Animated.View
@@ -407,7 +433,7 @@ export function Sheet(p: { visible: boolean; title: string; onClose: () => void;
               borderTopRightRadius: radius.lg,
               backgroundColor: C.paper,
             },
-            { transform: [{ translateY }] },
+            panel,
           ]}
         >
           <View {...swipe.panHandlers}>

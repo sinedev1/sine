@@ -2,8 +2,10 @@
  * Markets, the home tab: the account value large at the top (a tap opens the
  * wallet), your open positions as short rows, then every market GET /markets
  * returns, one row each, with a search field and Top / Movers / Funding sort
- * pills. A row opens that market's screen. Rows rise in one after another;
- * prices flash teal or red when they move; pull down to refresh. The
+ * pills. A row opens that market's screen. The balance and the rows arrive
+ * one after another on first load (never again on a poll); a sort change
+ * cross-fades the list; prices settle teal or red when they move; pull down
+ * to refresh. The
  * CoinGecko attribution closes the list.
  */
 import { useCallback, useMemo, useState } from "react";
@@ -14,11 +16,11 @@ import type { MarketSummary } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { Lockup } from "../../brand/Logo";
 import { TokenIcon } from "../../brand/TokenIcon";
-import { HiddenValue, ListLabel, ListRow, TabPage } from "../../components/controls";
+import { HiddenValue, ListLabel, ListRow, Segmented, TabPage } from "../../components/controls";
 import { OpenRow } from "../../components/Positions";
 import { Badge, LinkButton, LiveBadge, Pill, QuietTag, ring, T } from "../../components/primitives";
 import { ErrorState, StaleNote } from "../../components/status";
-import { Enter, FlashText, PressableScale, RowsSkeleton } from "../../lib/motion";
+import { Arrive, CrossFade, PressableScale, RowsSkeleton, SettleText } from "../../lib/motion";
 import { money, moneyParts, pctFromPct, priceText } from "../../lib/format";
 import { isPracticeOnly, marketFacts, marketImage, n } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
@@ -49,7 +51,6 @@ function Balance() {
     <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space[3], paddingTop: space[4], paddingBottom: space[2] }}>
       <PressableScale
         testID="balance-wallet"
-        haptic="selection"
         dim
         scaleTo={0.98}
         onPress={() => router.push("/wallet")}
@@ -69,10 +70,10 @@ function Balance() {
             <HiddenValue step="subtitle" />
           </View>
         ) : parts ? (
-          <FlashText value={equity} testID="balance" accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
+          <SettleText value={equity} testID="balance" accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
             {parts.whole}
             <T style={{ fontSize: 22, lineHeight: text("title", { size: 40 }).lineHeight, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
-          </FlashText>
+          </SettleText>
         ) : (
           <View style={{ height: 44 }} />
         )}
@@ -134,9 +135,9 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
       sub={sort === "funding" ? fundingLine(m.funding_rate_pct) : m.name}
       right={
         <View style={{ alignItems: "flex-end", gap: 2, flexShrink: 0 }}>
-          <FlashText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>
+          <SettleText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>
             {m.price_usd === null ? "–" : priceText(m.symbol, m.price_usd)}
-          </FlashText>
+          </SettleText>
           {chg !== null && (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               <Icon name={up ? "arrow-up" : "arrow-down"} size={14} color={up ? C.crest : C.trough} />
@@ -205,42 +206,49 @@ export default function MarketsTab() {
 
   return (
     <TabPage testID="markets" top={markets.data && markets.error ? <StaleNote /> : null} onRefresh={refresh}>
-      <Balance />
+      <Arrive>
+        <Balance />
+      </Arrive>
       {account.open.length > 0 && (
         <>
-          <ListLabel label={s("pos.title")} />
+          <Arrive index={1}>
+            <ListLabel label={s("pos.title")} />
+          </Arrive>
           {account.open.map((p, i) => (
-            <Enter key={p.id} index={i}>
+            <Arrive key={p.id} index={i + 2}>
               <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} onPress={() => openMarket(p.market)} />
-            </Enter>
+            </Arrive>
           ))}
         </>
       )}
-      <ListLabel label={s("home.waves")} />
+      <Arrive index={1 + (account.open.length > 0 ? account.open.length + 1 : 0)}>
+        <ListLabel label={s("home.waves")} />
+      </Arrive>
       {markets.loading && !markets.data ? (
         <RowsSkeleton rows={6} />
       ) : failed ? (
         <ErrorState failure={markets.error} onRetry={markets.refresh} />
       ) : (
         <>
-          <View style={{ gap: space[3], paddingTop: space[2], paddingBottom: space[2] }}>
+          <Arrive index={2} style={{ gap: space[3], paddingTop: space[2], paddingBottom: space[2] }}>
             <SearchField value={query} onChange={setQuery} />
-            <View style={{ flexDirection: "row", gap: space[2] }} accessibilityRole="radiogroup" accessibilityLabel={s("home.sortLabel")}>
-              {SORTS.map((o) => (
-                <Pill key={o.id} variant="small" label={s(o.label)} selected={sort === o.id} onPress={() => setSort(o.id)} />
-              ))}
-            </View>
-          </View>
+            <Segmented<Sort> label={s("home.sortLabel")} value={sort} onChange={setSort} options={SORTS.map((o) => ({ value: o.id, label: s(o.label) }))} />
+          </Arrive>
           {list.length === 0 && query.trim() !== "" ? (
-            <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[4] }}>
-              {s("home.noMatch", { q: query.trim() })}
-            </T>
+            <Arrive small>
+              <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[4] }}>
+                {s("home.noMatch", { q: query.trim() })}
+              </T>
+            </Arrive>
           ) : (
-            list.map((m, i) => (
-              <Enter key={m.symbol} index={Math.min(i, 8) + account.open.length}>
-                <MarketRow m={m} first={i === 0} sort={sort} />
-              </Enter>
-            ))
+            <CrossFade swapKey={sort}>
+              {list.map((m, i) => (
+                // while searching, rows that come back arrive at once rather than in turn
+                <Arrive key={m.symbol} index={query ? 0 : i + 3}>
+                  <MarketRow m={m} first={i === 0} sort={sort} />
+                </Arrive>
+              ))}
+            </CrossFade>
           )}
         </>
       )}

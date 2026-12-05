@@ -1,0 +1,175 @@
+/**
+ * What an agent reply can carry beside its words: up to three small cards
+ * (a market, one of the trader's positions) and up to two actions (open a
+ * market, open the order screen with figures filled in, write a plan).
+ *
+ * The backend is adding these fields; until schema.d.ts is regenerated they
+ * are typed here and read defensively. A missing or malformed field reads as
+ * an empty list, a card or action of a type this app does not know is left
+ * out, and a missing number is null (shown as nothing, never as 0).
+ * Pure functions, no React: covered by test/chat-content.test.mjs.
+ */
+
+export type Side = "long" | "short";
+
+export type MarketCard = {
+  type: "market";
+  symbol: string;
+  name: string;
+  price_usd: number | null;
+  change_24h_pct: number | null;
+  funding_rate_pct: number | null;
+};
+
+export type PositionCard = {
+  type: "position";
+  position_id: string;
+  market: string;
+  side: Side;
+  leverage: number;
+  move_since_entry_pct: number | null;
+  liquidation_distance_pct: number | null;
+};
+
+export type ChatCard = MarketCard | PositionCard;
+
+export type OpenMarketAction = { type: "open_market"; label: string; symbol: string };
+export type DraftOrderAction = { type: "draft_order"; label: string; symbol: string; side: Side; leverage: number | null; margin_usd: number | null };
+export type WritePlanAction = { type: "write_plan"; label: string; position_id: string };
+
+export type ChatAction = OpenMarketAction | DraftOrderAction | WritePlanAction;
+
+export const MAX_CARDS = 3;
+export const MAX_ACTIONS = 2;
+export const MAX_SUGGESTIONS = 3;
+const MAX_LABEL = 40;
+const MAX_SUGGESTION = 120;
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
+/** a finite number, else null */
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/** a non-empty trimmed string, else null */
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+const symbolOf = (v: unknown): string | null => {
+  const x = str(v);
+  return x && /^[A-Za-z0-9._-]{1,20}$/.test(x) ? x.toUpperCase() : null;
+};
+const sideOf = (v: unknown): Side | null => (v === "long" || v === "short" ? v : null);
+const label = (v: unknown): string | null => {
+  const x = str(v);
+  return x ? (x.length > MAX_LABEL ? `${x.slice(0, MAX_LABEL - 1).trimEnd()}…` : x) : null;
+};
+
+/** One card, or null when it is malformed or of a type this app does not know. */
+export function parseCard(raw: unknown): ChatCard | null {
+  const o = obj(raw);
+  if (!o) return null;
+  if (o.type === "market") {
+    const symbol = symbolOf(o.symbol);
+    if (!symbol) return null;
+    return {
+      type: "market",
+      symbol,
+      name: str(o.name) ?? symbol,
+      price_usd: num(o.price_usd),
+      change_24h_pct: num(o.change_24h_pct),
+      funding_rate_pct: num(o.funding_rate_pct),
+    };
+  }
+  if (o.type === "position") {
+    const id = str(o.position_id);
+    const market = symbolOf(o.market);
+    const side = sideOf(o.side);
+    const leverage = num(o.leverage);
+    if (!id || !market || !side || leverage === null || leverage <= 0) return null;
+    return {
+      type: "position",
+      position_id: id,
+      market,
+      side,
+      leverage,
+      move_since_entry_pct: num(o.move_since_entry_pct),
+      liquidation_distance_pct: num(o.liquidation_distance_pct),
+    };
+  }
+  return null;
+}
+
+/** One action, or null when it is malformed or of a type this app does not know. */
+export function parseAction(raw: unknown): ChatAction | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const l = label(o.label);
+  if (!l) return null;
+  if (o.type === "open_market") {
+    const symbol = symbolOf(o.symbol);
+    return symbol ? { type: "open_market", label: l, symbol } : null;
+  }
+  if (o.type === "draft_order") {
+    const symbol = symbolOf(o.symbol);
+    const side = sideOf(o.side);
+    if (!symbol || !side) return null;
+    const leverage = num(o.leverage);
+    const margin = num(o.margin_usd);
+    return {
+      type: "draft_order",
+      label: l,
+      symbol,
+      side,
+      leverage: leverage !== null && leverage > 0 ? leverage : null,
+      margin_usd: margin !== null && margin > 0 ? margin : null,
+    };
+  }
+  if (o.type === "write_plan") {
+    const id = str(o.position_id);
+    return id ? { type: "write_plan", label: l, position_id: id } : null;
+  }
+  return null;
+}
+
+/** The cards of a message: known, well-formed ones only, at most three. */
+export const parseCards = (raw: unknown): ChatCard[] =>
+  Array.isArray(raw) ? raw.map(parseCard).filter((c): c is ChatCard => c !== null).slice(0, MAX_CARDS) : [];
+
+/** The actions of a message: known, well-formed ones only, at most two. */
+export const parseActions = (raw: unknown): ChatAction[] =>
+  Array.isArray(raw) ? raw.map(parseAction).filter((a): a is ChatAction => a !== null).slice(0, MAX_ACTIONS) : [];
+
+/** The agent's follow-up questions: trimmed, no repeats, at most three. */
+export function parseSuggestions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const v of raw) {
+    const x = str(v);
+    if (!x || x.length > MAX_SUGGESTION || out.some((o) => o.toLowerCase() === x.toLowerCase())) continue;
+    out.push(x);
+    if (out.length === MAX_SUGGESTIONS) break;
+  }
+  return out;
+}
+
+/** A reply's text as paragraphs: split on blank lines, trimmed, empty ones dropped. */
+export function paragraphs(text: unknown): string[] {
+  if (typeof text !== "string") return [];
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split(/\n[ \t]*\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+}
+
+/** A chat message from the API with `text`, `cards` and `actions` made safe to render. */
+export function withContent<M extends object>(m: M): M & { text: string; cards: ChatCard[]; actions: ChatAction[] } {
+  const o = (m ?? {}) as Obj;
+  return { ...m, text: typeof o.text === "string" ? o.text : "", cards: parseCards(o.cards), actions: parseActions(o.actions) };
+}
+
+/**
+ * The market a write_plan action is about: from a position card for that
+ * position in the same message, else from the trader's open positions.
+ */
+export function planMarket(a: WritePlanAction, cards: ChatCard[], open: { id: string; market: string }[]): string | null {
+  for (const c of cards) if (c.type === "position" && c.position_id === a.position_id) return c.market;
+  return open.find((p) => p.id === a.position_id)?.market ?? null;
+}

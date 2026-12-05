@@ -19,7 +19,7 @@ import { ClosedRow, EmptyState } from "../components/Positions";
 import { Badge, LiveBadge, T } from "../components/primitives";
 import { ErrorState } from "../components/status";
 import { money, moneyParts, pctText, pnlText } from "../lib/format";
-import { Enter, FlashText, RowsSkeleton, Skeleton } from "../lib/motion";
+import { Arrive, RowsSkeleton, SettleText, Skeleton } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
@@ -27,10 +27,10 @@ import { color as C, font, radius, space, text } from "../theme/tokens";
 
 const short = (a: string) => (a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 
-/** A label and its value on a stone hairline; the value may be the hidden state. */
+/** A label and its value on a sand hairline (as list rows on the page); the value may be the hidden state. */
 function Fig({ label, children, first }: { label: string; children: ReactNode; first?: boolean }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[4], minHeight: 48, paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderTopColor: C.stone }}>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[4], minHeight: 48, paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderTopColor: C.sand }}>
       <T step="small" tone={C.inkSoft} style={{ flexShrink: 1 }}>
         {label}
       </T>
@@ -87,7 +87,7 @@ export default function WalletScreen() {
   const v = venue.data;
 
   return (
-    <Page title={s("wallet.title")} testID="wallet">
+    <Page title={s("wallet.title")} testID="wallet" arrive={false}>
       {portfolio.loading && !pf ? (
         <View accessibilityLabel={s("pf.loading")} style={{ gap: space[4], marginTop: space[3] }}>
           <Skeleton width="100%" height={150} style={{ borderRadius: radius.lg }} />
@@ -97,7 +97,7 @@ export default function WalletScreen() {
         <ErrorState failure={portfolio.error} onRetry={refresh} />
       ) : (
         <>
-          <Enter>
+          <Arrive>
             <View style={{ marginTop: space[3], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <T step="small" tone={C.inkSoft}>
@@ -110,10 +110,10 @@ export default function WalletScreen() {
                   <HiddenValue step="subtitle" />
                 </View>
               ) : parts ? (
-                <FlashText value={equity} testID="wallet-value" accessibilityLabel={`${s("wallet.value")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
+                <SettleText value={equity} testID="wallet-value" accessibilityLabel={`${s("wallet.value")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
                   {parts.whole}
                   <T style={{ fontSize: 22, lineHeight: text("title", { size: 40 }).lineHeight, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
-                </FlashText>
+                </SettleText>
               ) : (
                 <T step="subtitle" tone={C.inkSoft}>
                   {s("wallet.notReported")}
@@ -129,9 +129,9 @@ export default function WalletScreen() {
                 </T>
               </View>
             </View>
-          </Enter>
+          </Arrive>
 
-          <Enter index={1}>
+          <Arrive index={1}>
             <View style={{ marginTop: space[3] }}>
               <Fig first label={s("wallet.cash")}>
                 {bal(a.cash_balance_usd)}
@@ -141,10 +141,10 @@ export default function WalletScreen() {
               {/* risk is never hidden */}
               <Fig label={s("wallet.health")}>{s("wallet.healthValue", { pct: pctText(Math.max(0, Math.min(1, a.margin_health)), 0) })}</Fig>
             </View>
-          </Enter>
+          </Arrive>
 
-          <ListLabel label={s("wallet.breakdown")} />
-          <Enter index={2}>
+          <Arrive index={2}>
+            <ListLabel label={s("wallet.breakdown")} />
             <View>
               <Fig first label={s("wallet.realized")}>
                 {result(a.realized_pnl_usd)}
@@ -153,8 +153,9 @@ export default function WalletScreen() {
               <Fig label={funding !== null && funding < 0 ? s("wallet.fundingGot") : s("wallet.fundingPaid")}>{bal(funding === null ? null : Math.abs(funding))}</Fig>
               <Fig label={s("wallet.start")}>{bal(a.starting_balance_usd)}</Fig>
             </View>
-          </Enter>
+          </Arrive>
 
+          <Arrive index={3}>
           {phantom && (
             <>
               <ListLabel label={s("wallet.phoenix")} right={<LiveBadge label={s("badge.live")} />} />
@@ -208,6 +209,7 @@ export default function WalletScreen() {
           ) : (
             history.slice(0, 30).map((p, i) => <ClosedRow key={p.id} p={p} first={i === 0} hidePnl={hidden.pnl} />)
           )}
+          </Arrive>
         </>
       )}
     </Page>

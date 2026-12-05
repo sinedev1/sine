@@ -102,7 +102,7 @@ export default function RecapScreen() {
             <>
               <SectionTitle title={s("recap.attention")} />
               {data.attention!.map((a) => (
-                <T key={a} step="body" weight="medium" tone={C.trough} style={{ paddingVertical: space[2], borderTopWidth: 1, borderTopColor: C.stone }}>
+                <T key={a} step="body" weight="medium" tone={C.trough} style={{ paddingVertical: space[2], borderTopWidth: 1, borderTopColor: C.sand }}>
                   {a}
                 </T>
               ))}
@@ -115,7 +115,7 @@ export default function RecapScreen() {
               {data.positions!.map((p) => {
                 const st = STATUS[p.thesis.status] ?? STATUS.no_thesis;
                 return (
-                  <View key={p.position_id} style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: C.stone, gap: 2 }}>
+                  <View key={p.position_id} style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: C.sand, gap: 2 }}>
                     <T step="body" weight="medium">
                       {waveName(p.market)} {p.side === "long" ? s("pos.onCrest").toLowerCase() : s("pos.inTrough").toLowerCase()}
                     </T>

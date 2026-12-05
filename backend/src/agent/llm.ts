@@ -4,8 +4,9 @@
  * missing fixture, or output that fails the advice guard).
  *
  * Cost rules: the LLM is called only for a fired trigger or a
- * user request, never on a timer; the small fast model by default and the stronger one only for the
- * close check-in; output tokens are capped; every request is logged with its tokens and estimated
+ * user request, never on a timer; the small fast model by default, the mid "smart" model for the
+ * chat and the strongest one only for the close check-in; output tokens are capped; the chat's
+ * system prompt and tool list are prompt-cached; every request is logged with its tokens and estimated
  * cost; a per-process request cap stops runaways. Tests and the eval use recorded fixtures.
  *
  * Modes: off (templates only), live (Claude API), fixture (replays fixtures/llm/<key>.json,
@@ -16,7 +17,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export type LlmMode = 'off' | 'live' | 'fixture';
-export type LlmTier = 'fast' | 'strong';
+export type LlmTier = 'fast' | 'smart' | 'strong';
+export type LlmEffort = 'low' | 'medium' | 'high';
 export type LlmPurpose = 'alert' | 'checkin' | 'thesis_draft' | 'digest' | 'chat';
 
 export interface LlmRequest {
@@ -34,6 +36,22 @@ export interface LlmRequest {
   /** Fixture lookup key, e.g. "alert:abnormal_move". Falls back to the purpose. */
   fixtureKey?: string;
   userId?: string | null;
+  /** Thinking effort. Default 'low'. */
+  effort?: LlmEffort;
+  /** Rounds of tool calls allowed before the final answer. Default 2. */
+  maxToolRounds?: number;
+  /**
+   * Prompt caching: the system prompt (and with it the tool list, which renders before it) and the
+   * growing conversation are marked cache_control, so repeated requests read them from cache.
+   */
+  cache?: boolean;
+  /**
+   * Name of a tool that ends the exchange: when the model calls it, its input is the answer
+   * (LlmResult.final_input, with final_input.text as the text). It is never run through runTool.
+   * Forced tool choice is not available on the newer models, so the model is asked to call it and
+   * a plain text answer is still accepted.
+   */
+  finalTool?: string;
 }
 
 export interface LlmUsage {
@@ -41,6 +59,8 @@ export interface LlmUsage {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  /** Tokens written to the prompt cache (billed at 1.25x input). Absent in older fixtures. */
+  cache_write_tokens?: number;
   cost_usd: number;
 }
 
@@ -52,6 +72,8 @@ export interface LlmResult {
   latency_ms: number;
   tool_calls: Array<{ name: string; input: Record<string, unknown> }>;
   stop_reason: string | null;
+  /** The input of the finalTool call, when the model answered through it. */
+  final_input?: Record<string, unknown> | null;
 }
 
 export interface LlmCallRecord {
@@ -80,15 +102,19 @@ export const MODEL_PRICES: Record<string, { input: number; output: number; cache
 
 export const DEFAULT_MODELS: Record<LlmTier, string> = {
   fast: 'claude-haiku-5-5',
+  smart: 'claude-sonnet-5-5',
   strong: 'claude-opus-5-5',
 };
 
-export function costUsd(model: string, input: number, output: number, cacheRead = 0): number {
+/** 5-minute prompt-cache writes cost 1.25 times the input price. */
+const CACHE_WRITE_MULTIPLIER = 1.25;
+
+export function costUsd(model: string, input: number, output: number, cacheRead = 0, cacheWrite = 0): number {
   const p = MODEL_PRICES[model] ?? MODEL_PRICES['claude-opus-5-5']!;
-  return (input * p.input + output * p.output + cacheRead * p.cacheRead) / 1_000_000;
+  return (input * p.input + output * p.output + cacheRead * p.cacheRead + cacheWrite * p.input * CACHE_WRITE_MULTIPLIER) / 1_000_000;
 }
 
-const emptyUsage = (): LlmUsage => ({ requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost_usd: 0 });
+const emptyUsage = (): LlmUsage => ({ requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 0 });
 
 export interface LlmOptions {
   models?: Partial<Record<LlmTier, string>>;
@@ -115,7 +141,7 @@ abstract class BaseLlm implements Llm {
     this.totals.output_tokens += r.usage.output_tokens;
     this.totals.cost_usd += r.usage.cost_usd;
     this.log(
-      `llm: ${r.purpose} ${r.source} model=${r.model} outcome=${r.outcome} requests=${r.usage.requests} in=${r.usage.input_tokens} out=${r.usage.output_tokens} cost=$${r.usage.cost_usd.toFixed(5)} ms=${r.latencyMs}` +
+      `llm: ${r.purpose} ${r.source} model=${r.model} outcome=${r.outcome} requests=${r.usage.requests} in=${r.usage.input_tokens} out=${r.usage.output_tokens} cache_read=${r.usage.cache_read_tokens} cache_write=${r.usage.cache_write_tokens ?? 0} cost=$${r.usage.cost_usd.toFixed(5)} ms=${r.latencyMs}` +
         ` (process total: ${this.totals.requests} requests, $${this.totals.cost_usd.toFixed(4)})`,
     );
     try {
@@ -185,27 +211,42 @@ export class AnthropicLlm extends BaseLlm {
     const deadline = started + req.timeoutMs;
     const toolCalls: LlmResult['tool_calls'] = [];
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content: req.user }];
+    const maxToolRounds = Math.max(0, Math.floor(req.maxToolRounds ?? 2));
+    const finalTool = req.finalTool && req.tools?.some((t) => t.name === req.finalTool) ? req.finalTool : null;
+    // With caching on, the system prompt carries the breakpoint: tools render before it, so the
+    // breakpoint caches tools and system together. The top-level marker caches the conversation as
+    // it grows through the tool rounds.
+    const system: string | Anthropic.TextBlockParam[] = req.cache ? [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }] : req.system;
     let outcome: LlmCallRecord['outcome'] = 'ok';
     let stop: string | null = null;
     let text = '';
+    let finalInput: Record<string, unknown> | null = null;
     try {
       if (await this.overBudget(req.userId ?? null)) {
         outcome = 'budget';
         return null;
       }
-      // At most three requests: the answer, or up to two rounds of tool calls first.
-      for (let round = 0; round < 3; round++) {
+      // At most maxToolRounds + 1 requests: up to maxToolRounds rounds of tool calls, then the answer.
+      for (let round = 0; round <= maxToolRounds; round++) {
         const remaining = deadline - Date.now();
         if (remaining < 200) throw new Timeout();
-        const lastRound = round === 2;
+        const lastRound = round === maxToolRounds;
+        // The tool list never changes inside an exchange when a final tool is in use (a changed list
+        // would break the cache and the replayed thinking blocks); the last round is announced in a
+        // separate system message instead. Without a final tool the last round has no tools, as before.
+        const offerTools = Boolean(req.tools?.length) && (!lastRound || finalTool !== null);
+        if (lastRound && finalTool && round > 0) {
+          messages.push({ role: 'system', content: `No more lookups are available. Answer now by calling ${finalTool} with what you have.` });
+        }
         const response = await this.client.messages.create(
           {
             model,
             max_tokens: req.maxTokens,
-            output_config: { effort: 'low' },
-            system: req.system,
+            output_config: { effort: req.effort ?? 'low' },
+            system,
             messages,
-            ...(req.tools?.length && !lastRound ? { tools: req.tools, tool_choice: { type: 'auto' as const } } : {}),
+            ...(req.cache ? { cache_control: { type: 'ephemeral' as const } } : {}),
+            ...(offerTools ? { tools: req.tools, tool_choice: { type: 'auto' as const } } : {}),
           },
           { timeout: remaining },
         );
@@ -213,13 +254,20 @@ export class AnthropicLlm extends BaseLlm {
         usage.input_tokens += response.usage.input_tokens;
         usage.output_tokens += response.usage.output_tokens;
         usage.cache_read_tokens += response.usage.cache_read_input_tokens ?? 0;
+        usage.cache_write_tokens = (usage.cache_write_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0);
         stop = response.stop_reason;
         if (response.stop_reason === 'refusal') {
           outcome = 'refusal';
           return null;
         }
         const toolUses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
-        if (response.stop_reason === 'tool_use' && toolUses.length && req.runTool) {
+        const final = finalTool ? toolUses.find((t) => t.name === finalTool) : undefined;
+        if (final) {
+          finalInput = (final.input ?? {}) as Record<string, unknown>;
+          text = typeof finalInput.text === 'string' ? finalInput.text.trim() : '';
+          break;
+        }
+        if (response.stop_reason === 'tool_use' && toolUses.length && req.runTool && !lastRound) {
           messages.push({ role: 'assistant', content: response.content });
           const results: Anthropic.ToolResultBlockParam[] = [];
           for (const t of toolUses) {
@@ -250,7 +298,7 @@ export class AnthropicLlm extends BaseLlm {
         if (outcome === 'ok') outcome = 'error';
         return null;
       }
-      const result: LlmResult = { text, model, source: 'live', usage, latency_ms: Date.now() - started, tool_calls: toolCalls, stop_reason: stop };
+      const result: LlmResult = { text, model, source: 'live', usage, latency_ms: Date.now() - started, tool_calls: toolCalls, stop_reason: stop, final_input: finalInput };
       if (this.recordDir) writeFixture(this.recordDir, req.fixtureKey ?? req.purpose, req, result);
       return result;
     } catch (err) {
@@ -258,7 +306,7 @@ export class AnthropicLlm extends BaseLlm {
       if (outcome === 'error') this.log(`llm: ${req.purpose} failed: ${err instanceof Anthropic.APIError ? `${err.status} ${err.name}` : (err as Error).name}`);
       return null;
     } finally {
-      usage.cost_usd = costUsd(model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens);
+      usage.cost_usd = costUsd(model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens ?? 0);
       if (usage.requests > 0 || outcome !== 'ok') {
         await this.record({ userId: req.userId ?? null, purpose: req.purpose, model, source: 'live', usage, latencyMs: Date.now() - started, outcome });
       }
@@ -276,6 +324,8 @@ export interface LlmFixture {
   usage: LlmUsage;
   /** The prompt the response answered, for reference. */
   user_prompt: string;
+  /** The final tool's input (chat: the reply tool), when the model answered through it. */
+  final_input?: Record<string, unknown> | null;
 }
 
 function fixturePath(dir: string, key: string) {
@@ -293,6 +343,7 @@ function writeFixture(dir: string, key: string, req: LlmRequest, r: LlmResult) {
     tool_calls: r.tool_calls,
     usage: r.usage,
     user_prompt: req.user,
+    ...(r.final_input ? { final_input: r.final_input } : {}),
   };
   writeFileSync(fixturePath(dir, key), JSON.stringify(f, null, 2) + '\n');
 }
@@ -319,7 +370,8 @@ export class FixtureLlm extends BaseLlm {
     for (const t of f.tool_calls) await req.runTool?.(t.name, t.input).catch(() => null);
     const usage = emptyUsage();
     await this.record({ userId: req.userId ?? null, purpose: req.purpose, model: f.model, source: 'fixture', usage, latencyMs: 0, outcome: 'ok' });
-    return { text: f.text, model: f.model, source: 'fixture', usage, latency_ms: 0, tool_calls: f.tool_calls, stop_reason: 'end_turn' };
+    const text = typeof f.final_input?.text === 'string' ? f.final_input.text : f.text;
+    return { text, model: f.model, source: 'fixture', usage, latency_ms: 0, tool_calls: f.tool_calls, stop_reason: 'end_turn', final_input: f.final_input ?? null };
   }
 }
 

@@ -19,7 +19,7 @@ export function CheckinCard({ c, onDismiss }: { c: CloseCheckin; onDismiss: () =
   const inv = card.invalidation?.status;
   const body = c.message?.body ?? null;
   return (
-    <View testID="checkin" style={{ padding: space[4], borderRadius: radius.md, backgroundColor: C.sand, gap: space[2] }}>
+    <View testID="checkin" style={{ padding: space[4], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="wave" size={18} color={C.hero} />
         <T step="body" weight="medium" accessibilityRole="header" style={{ flex: 1 }}>

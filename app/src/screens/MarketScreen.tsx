@@ -7,6 +7,11 @@
  * Long and Short sit in a bar at the bottom; with a position open the bar
  * closes it.
  *
+ * Motion: the sections arrive one after another when the price first comes
+ * in (price, the agent, the chart, your position, the stats); a timeframe
+ * change dims the old candles and cross-fades the new ones in; a hairline
+ * fades in under the header on scroll.
+ *
  * Rendering: the polls (price, candles, account) re-render this screen every
  * few seconds. The charts are memoized and get stable props (the position
  * object is memoized on its numbers, onScrub is a state setter), so a poll or
@@ -18,7 +23,8 @@
  * Without real price data the chart says so; it never draws a made-up line.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Linking, ScrollView, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Linking, useWindowDimensions, View, type ViewStyle } from "react-native";
+import Animated from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
@@ -39,7 +45,7 @@ import { CandleChart, IntervalPills } from "../components/CandleChart";
 import { WaveChart, type StagePosition } from "../components/WaveChart";
 import { money, pctFromPct, priceParts, priceText } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { Enter, FadeInView, FlashText, haptic, PressableScale, Skeleton } from "../lib/motion";
+import { Arrive, CrossFade, FadeTo, haptic, PressableScale, ScrollHairline, SettleText, Skeleton, useScrollHairline } from "../lib/motion";
 import { isPracticeOnly, waveName } from "../lib/markets";
 import { historySeries } from "../lib/series";
 import { useAccount } from "../session/AccountProvider";
@@ -51,7 +57,8 @@ import { color as C, font, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
 
 
-export function MarketScreen({ symbol }: { symbol: string }) {
+/** `openPlan`: a position id; its plan sheet opens once that position is on screen (from the agent's "write a plan" action). */
+export function MarketScreen({ symbol, openPlan = null }: { symbol: string; openPlan?: string | null }) {
   const insets = useSafeAreaInsets();
   const { height: winH } = useWindowDimensions();
   const session = useSession();
@@ -80,6 +87,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
   const [chartW, setChartW] = useState(0);
   const [note, setNote] = useState<AgentMessage | null>(null);
   const close = useCloseFlow();
+  const { scrollProps, hairline } = useScrollHairline();
   const agentNote = useAgentFeed().latestFor(symbol);
 
   const signedIn = session.status === "signedIn";
@@ -95,6 +103,19 @@ export function MarketScreen({ symbol }: { symbol: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [posId, position?.market, position?.side, position?.entry_price],
   );
+
+  // opened for a plan (the agent's "write a plan"): open the sheet once the position is here, once per request
+  // (adjusted while rendering, once the open positions are known, so the sheet opens with the screen)
+  const [planHandled, setPlanHandled] = useState<{ id: string; found: boolean } | null>(null);
+  if (openPlan && account.portfolio.data && planHandled?.id !== openPlan) {
+    const found = !!position && position.id === openPlan;
+    setPlanHandled({ id: openPlan, found });
+    if (found) setPlan(position.has_thesis ? "edit" : "new");
+  }
+  const planGone = planHandled && !planHandled.found ? planHandled.id : null;
+  useEffect(() => {
+    if (planGone) toast({ text: s("chat.planGone"), icon: "info", tone: "plain" });
+  }, [planGone, toast]);
 
   // the plan's one line, when there is one
   const [reasoning, setReasoning] = useState<string | null>(null);
@@ -179,6 +200,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           </View>
         }
       />
+      <ScrollHairline style={hairline} />
       {stale && <StaleNote />}
       {unknown ? (
         <ErrorState failure={null} title={s("app.errorUnknownMarket")} onRetry={() => router.replace("/")} />
@@ -189,9 +211,10 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           <ErrorState failure={detail.error} onRetry={detail.refresh} />
         )
       ) : (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] }}>
+        <Animated.ScrollView {...scrollProps} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] }}>
           {/* price, or the held candle */}
-          <FlashText
+          <Arrive>
+          <SettleText
             value={scrub ? null : price}
             accessibilityLabel={`${s("market.price")} ${priceText(symbol, scrub ? scrub.c : price)}`}
             numberOfLines={1}
@@ -201,7 +224,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           >
             {(scrub ? priceParts(symbol, scrub.c) : parts).whole}
             <T style={{ fontSize: 24, lineHeight: 60, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
-          </FlashText>
+          </SettleText>
           {scrub ? (
             <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ marginTop: space[1] }}>
               {new Date(scrub.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · O {priceText(symbol, scrub.o)} H {priceText(symbol, scrub.h)} L {priceText(symbol, scrub.l)}
@@ -217,10 +240,11 @@ export function MarketScreen({ symbol }: { symbol: string }) {
               </T>
             </View>
           ) : null}
+          </Arrive>
 
           {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
           {!scrub && (move24h || agentNote || signedIn) && (
-            <View style={{ marginTop: space[3], gap: space[2] }}>
+            <Arrive index={1} style={{ marginTop: space[3], gap: space[2] }}>
               {move24h && (
                 <T testID="move-24h" step="small" tone={C.inkSoft} figures>
                   {move24h}
@@ -238,13 +262,16 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                   />
                 </View>
               )}
-            </View>
+            </Arrive>
           )}
 
           {/* chart: candles, or the line from /history while candles are not served; real data only */}
+          <Arrive index={2}>
           <View style={{ marginTop: space[3], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
             {chartW > 0 && candlesReady && candleRows ? (
-              <FadeInView key={candles.data!.interval} style={{ opacity: switching ? 0.35 : 1 }}>
+              // while a new timeframe loads the old candles dim; the new ones fade up in their place
+              <FadeTo opacity={switching ? 0.35 : 1}>
+              <CrossFade swapKey={candles.data!.interval}>
                 <CandleChart
                   width={chartW}
                   height={chartH}
@@ -255,7 +282,8 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                   onScrub={setScrub}
                   aria={candleAria}
                 />
-              </FadeInView>
+              </CrossFade>
+              </FadeTo>
             ) : chartW > 0 && lineReady ? (
               <WaveChart
                 width={chartW}
@@ -281,13 +309,13 @@ export function MarketScreen({ symbol }: { symbol: string }) {
           <View style={{ marginTop: space[2] }}>
             <IntervalPills value={interval} onChange={pickInterval} />
           </View>
+          </Arrive>
 
           {/* your position here */}
           {position && (
-            <Enter>
+            <Arrive index={3}>
             <PressableScale
               testID="position-card"
-              haptic="selection"
               scaleTo={0.98}
               onPress={() => setSheet("position")}
               accessibilityRole="button"
@@ -325,7 +353,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
                 </T>
               ) : null}
             </PressableScale>
-            </Enter>
+            </Arrive>
           )}
 
           {practice && account.simulated === false && (
@@ -334,7 +362,9 @@ export function MarketScreen({ symbol }: { symbol: string }) {
             </T>
           )}
 
-          <MarketStats symbol={symbol} d={d} summary={summary} position={position} positionHidden={pHidden} />
+          <Arrive index={4}>
+            <MarketStats symbol={symbol} d={d} summary={summary} position={position} positionHidden={pHidden} />
+          </Arrive>
 
           {/* where the numbers come from, kept on the page (CoinGecko attribution) */}
           <View testID="market-sources" style={{ gap: space[2], marginTop: space[5], paddingTop: space[3], borderTopWidth: 1, borderTopColor: C.sand }}>
@@ -360,7 +390,7 @@ export function MarketScreen({ symbol }: { symbol: string }) {
               </T>
             )}
           </View>
-        </ScrollView>
+        </Animated.ScrollView>
       )}
 
       {/* the bar at the bottom */}
@@ -432,7 +462,6 @@ function NoteCard({ m, onPress }: { m: AgentMessage; onPress: () => void }) {
   return (
     <PressableScale
       testID="market-agent-note"
-      haptic="selection"
       scaleTo={0.98}
       onPress={onPress}
       accessibilityRole="button"

@@ -57,3 +57,17 @@ export function checkAlertShape(text: string): boolean {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
   return text.length > 20 && text.length <= 280 && sentences.length >= 1 && sentences.length <= 3;
 }
+
+/**
+ * Chat, when the trader hides profit and loss: true when the text states a profit or loss amount.
+ * Unlike mentionsPnl, a dollar price alone ("SOL is at $94") is allowed, because the chat writes
+ * prices with a $ sign; dollar amounts tied to gains or losses, and percent of margin, are not.
+ */
+export function mentionsPnlAmount(text: string): boolean {
+  return (
+    /\d\s?%\s+(of|on) (your |the )?(collateral|margin)\b/i.test(text) ||
+    /\b(profit|loss|losses|p&l|pnl|gains?)\b[^.]{0,25}\d/i.test(text) ||
+    /\b(up|down|lost|made|gained|losing|making|earned|ahead|behind|in the red|in the green)\b[^.\d$]{0,12}\$\s?\d/i.test(text) ||
+    /\$\s?[\d,]+(\.\d+)?\s*(profit|loss|gain|up|down|ahead|behind|in the red|in the green)\b/i.test(text)
+  );
+}
