@@ -279,12 +279,10 @@ export class PaperAdapter implements PerpAdapter {
     const balance = n(a.balance_usd);
     let posEquity = 0;
     let margin = 0;
-    let maint = 0;
     let upnl = 0;
     for (const p of positions) {
       posEquity += p.collateralUsd - (p.fundingPaidUsd ?? 0) + (p.unrealizedPnlUsd ?? 0);
       margin += p.collateralUsd;
-      maint += p.maintenanceMarginUsd ?? 0;
       upnl += p.unrealizedPnlUsd ?? 0;
     }
     return {
@@ -292,7 +290,8 @@ export class PaperAdapter implements PerpAdapter {
       collateralUsd: balance + posEquity,
       marginUsedUsd: margin,
       freeCollateralUsd: balance,
-      health: positions.length ? marginHealth(posEquity, maint) : 1,
+      // isolated margin: each position is liquidated on its own, so the account shows the one closest to it
+      health: positions.reduce((h, p) => Math.min(h, p.marginHealth ?? 1), 1),
       unrealizedPnlUsd: upnl,
       riskTier: null,
       startingBalanceUsd: n(a.starting_balance_usd),

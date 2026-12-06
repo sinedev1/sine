@@ -9,6 +9,9 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { findAsset } from '../market/assets.js';
 import { checkAdvice } from './guard.js';
 import { marketQuote, type ChatToolDeps } from './chat-tools.js';
+import { fundingFactsCard, positionFactsCard, scenarioFactsCard, type FactsCard, type FactsHide, type FactsPosition } from './chat-facts.js';
+
+export type { FactsCard, FactRow } from './chat-facts.js';
 
 export type ChatCard =
   | { type: 'market'; symbol: string; name: string; price_usd: number | null; change_24h_pct: number | null; funding_rate_pct: number | null }
@@ -20,14 +23,17 @@ export type ChatCard =
       leverage: number;
       move_since_entry_pct: number | null;
       liquidation_distance_pct: number | null;
-    };
+    }
+  | FactsCard;
 
 export type ChatAction =
   | { type: 'open_market'; label: string; symbol: string }
   | { type: 'draft_order'; label: string; symbol: string; side: 'long' | 'short'; leverage: number | null; margin_usd: number | null }
   | { type: 'write_plan'; label: string; position_id: string };
 
-export const MAX_CARDS = 3;
+/** Cards in all; at most MAX_FACTS of them facts cards. */
+export const MAX_CARDS = 4;
+export const MAX_FACTS = 2;
 export const MAX_ACTIONS = 2;
 export const MAX_LABEL = 28;
 export const MAX_SUGGESTION = 40;
@@ -45,7 +51,21 @@ export const REPLY_TOOL: Anthropic.Tool = {
         description: 'The answer: plain text, at most about 700 characters, up to 3 short paragraphs separated by a blank line. No markdown, lists or emoji.',
       },
       show_markets: { type: 'array', items: { type: 'string' }, description: 'Tickers (for example SOL) to show as market cards, only ones the answer is about. Up to 3 cards in total.' },
-      show_positions: { type: 'array', items: { type: 'string' }, description: "position_id values of the trader's open positions the answer is about, shown as position cards." },
+      show_positions: { type: 'array', items: { type: 'string' }, description: "position_id values of the trader's open positions the answer is about, shown as position cards with live numbers." },
+      show_facts: {
+        type: 'array',
+        description:
+          'Up to 2 figure cards the server builds from real data, so your text can stay short. position: the full figures of one open position (P&L, size, leverage, entry, price now, liquidation price and distance, plan). scenario: the result of your latest what_if call in this turn (give its position_id; omit it for a hypothetical position). funding: what funding costs or pays one open position per hour and per day at the current rate. A live position card is added for the same position.',
+        items: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['position', 'scenario', 'funding'] },
+            position_id: { type: 'string' },
+          },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+      },
       actions: {
         type: 'array',
         description: 'Up to 2 buttons. open_market: symbol. draft_order (only when the trader asked in this message to set up a trade): symbol, side, leverage, margin_usd. write_plan: position_id of an open position with no plan.',
@@ -89,27 +109,71 @@ export interface CardPosition {
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 
-/** Cards for the named positions (first) and markets. Unknown names are dropped; at most MAX_CARDS. */
+/** What facts cards need besides the positions: hide settings, the time, the turn's what_if results and the funding rate. */
+export interface FactsContext {
+  hide: FactsHide;
+  asOf: string;
+  /** what_if outputs from this turn, oldest first. */
+  whatIfs: Array<Record<string, unknown>>;
+  /** Funding, percent per hour, for a market; null when unknown. */
+  funding: (market: string) => Promise<number | null>;
+}
+
+/** Facts cards for what the model named (at most MAX_FACTS). Unknown positions and missing scenarios are dropped. */
+export async function buildFacts(named: unknown, positions: CardPosition[], ctx: FactsContext): Promise<FactsCard[]> {
+  const out: FactsCard[] = [];
+  const seen = new Set<string>();
+  for (const it of Array.isArray(named) ? named : []) {
+    if (out.length >= MAX_FACTS) break;
+    if (!it || typeof it !== 'object') continue;
+    const o = it as Record<string, unknown>;
+    const id = typeof o.position_id === 'string' ? o.position_id.trim() : '';
+    const pos = id ? (positions.find((x) => x.position_id === id) as (CardPosition & FactsPosition) | undefined) : undefined;
+    const key = `${String(o.kind)}:${pos?.position_id ?? id}`;
+    if (seen.has(key)) continue;
+    let card: FactsCard | null = null;
+    if (o.kind === 'position' && pos) card = positionFactsCard(pos, ctx.hide, ctx.asOf);
+    else if (o.kind === 'funding' && pos) card = fundingFactsCard(pos, await ctx.funding(pos.market).catch(() => null), ctx.hide, ctx.asOf);
+    else if (o.kind === 'scenario') {
+      const w = [...ctx.whatIfs].reverse().find((x) => !('error' in x) && (id ? x.position_id === id : x.mode === 'new_position' || !x.position_id));
+      card = w ? scenarioFactsCard(w, ctx.hide, ctx.asOf) : null;
+    }
+    if (!card) continue;
+    seen.add(key);
+    out.push(card);
+  }
+  return out;
+}
+
+const positionCard = (p: CardPosition): ChatCard => ({
+  type: 'position',
+  position_id: p.position_id,
+  market: p.market,
+  side: p.side === 'short' ? 'short' : 'long',
+  leverage: p.leverage ?? 1,
+  move_since_entry_pct: p.price_move_since_entry_pct,
+  liquidation_distance_pct: p.liquidation_distance_pct,
+});
+
+/**
+ * Cards for what the model named: facts cards first (snapshots), then the named positions (live
+ * cards; one is added for each facts card's position), then markets. Unknown names are dropped; at
+ * most MAX_CARDS in all.
+ */
 export async function buildCards(
   deps: Pick<ChatToolDeps, 'feed' | 'market'>,
-  named: { show_markets?: unknown; show_positions?: unknown },
+  named: { show_markets?: unknown; show_positions?: unknown; show_facts?: unknown },
   positions: CardPosition[],
+  facts?: FactsContext,
 ): Promise<ChatCard[]> {
-  const cards: ChatCard[] = [];
+  const cards: ChatCard[] = facts ? await buildFacts(named.show_facts, positions, facts) : [];
   const seen = new Set<string>();
-  for (const id of strings(named.show_positions)) {
-    const p = positions.find((x) => x.position_id === id.trim());
+  const ids = [...strings(named.show_positions).map((x) => x.trim()), ...cards.flatMap((c) => (c.type === 'facts' && c.position_id ? [c.position_id] : []))];
+  for (const id of ids) {
+    const p = positions.find((x) => x.position_id === id);
     if (!p || seen.has(`p:${p.position_id}`) || cards.length >= MAX_CARDS) continue;
     seen.add(`p:${p.position_id}`);
-    cards.push({
-      type: 'position',
-      position_id: p.position_id,
-      market: p.market,
-      side: p.side === 'short' ? 'short' : 'long',
-      leverage: p.leverage ?? 1,
-      move_since_entry_pct: p.price_move_since_entry_pct,
-      liquidation_distance_pct: p.liquidation_distance_pct,
-    });
+    cards.push(positionCard(p));
   }
   for (const s of strings(named.show_markets)) {
     const a = findAsset(s.trim());

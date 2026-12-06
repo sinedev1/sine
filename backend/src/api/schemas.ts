@@ -293,8 +293,11 @@ export const PortfolioSchema = z
       funding_paid_usd: nnum,
       total_pnl_usd: nnum.openapi({ description: 'Equity minus starting balance' }),
       total_pnl_pct: nnum,
-      margin_health: num,
-      risk_tier: z.string().nullable(),
+      margin_health: num.openapi({
+        description:
+          '1 minus maintenance margin over the collateral backing it, for the part of the account closest to liquidation: the Phoenix margin account, or the practice position (isolated). 0 = liquidation starts; lower is riskier. Never hidden.',
+      }),
+      risk_tier: z.string().nullable().openapi({ description: 'Phoenix riskTier of the worst margin account (safe, atRisk, cancellable, liquidatable, backstopLiquidatable, highRisk); null for practice' }),
     }),
     open_positions: z.number(),
     positions: z.array(PositionSchema),

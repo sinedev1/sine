@@ -83,6 +83,32 @@ export const ChatCardSchema = z
         liquidation_distance_pct: z.number().nullable().openapi({ description: 'How far the price can move against the position before liquidation, percent' }),
       })
       .openapi('ChatPositionCard'),
+    z
+      .object({
+        type: z.literal('facts'),
+        kind: z.enum(['position', 'scenario', 'funding']),
+        title: z.string().openapi({ example: 'Your live SOL long' }),
+        position_id: z.string().nullable().openapi({ description: 'The position the figures are about; null for a hypothetical position' }),
+        market: z.string(),
+        side: SideEnum.nullable(),
+        rows: z.array(
+          z
+            .object({
+              label: z.string().openapi({ example: 'From liquidation' }),
+              value: z.string().openapi({ example: '2.3%' }),
+              sub: z.string().nullable().optional().openapi({ example: 'Long · 25×' }),
+              tone: z.enum(['gain', 'loss', 'risk']).nullable().optional(),
+              pnl: z.boolean().optional().openapi({ description: 'A profit, loss or money result: leave it out while the trader hides P&L' }),
+            })
+            .openapi('ChatFactRow'),
+        ),
+        warning: z.string().nullable().openapi({ description: 'For example: the scenario crosses the liquidation price' }),
+        note: z.string().nullable().openapi({ example: 'Estimate. Excludes fees and funding.' }),
+        as_of: z.string().openapi({ description: 'When the figures were read (ISO). A snapshot: it does not update.' }),
+      })
+      .openapi('ChatFactsCard', {
+        description: 'Figures for one position, a scenario (from the what_if tool) or funding cost, built by the server from real data at as_of. A snapshot, unlike the position card, which the app keeps live.',
+      }),
   ])
   .openapi('ChatCard', {
     description: 'Built by the server from live data (feed and your positions) for markets and positions the reply names. The model never writes these numbers.',
@@ -120,7 +146,7 @@ export const ChatMessageSchema = z
       .nullable()
       .openapi({ description: 'Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages.' }),
     position_id: z.string().nullable(),
-    cards: z.array(ChatCardSchema).max(3).openapi({ description: 'Zero to three cards. Always [] for user messages and template replies.' }),
+    cards: z.array(ChatCardSchema).max(4).openapi({ description: 'Zero to four cards (at most two facts cards). Always [] for user messages; a template reply about a position carries its facts and position cards.' }),
     actions: z.array(ChatActionSchema).max(2).openapi({ description: 'Zero to two buttons. Always [] for user messages and template replies.' }),
   })
   .openapi('ChatMessage');
@@ -258,7 +284,7 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       tags: ['Agent'],
       summary: 'Ask the agent a question; returns the stored question, the reply and up to three follow-ups',
       description:
-        "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no cards or actions) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
+        "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
       security,
       request: { body: { content: { 'application/json': { schema: ChatRequestSchema } }, required: true } },
       responses: {

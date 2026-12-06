@@ -54,6 +54,8 @@ describe('Phoenix adapter (read-only, from recorded fixtures)', () => {
     expect(a.collateralUsd).toBeGreaterThan(0);
     expect(a.health).toBeGreaterThan(0);
     expect(a.riskTier).toBe('safe');
+    // liquidation is per margin account, so the account's health is the account closest to it, not a sum
+    expect(a.health).toBeCloseTo(Math.min(...positions.map((p) => p.marginHealth ?? 1)), 9);
   });
 
   it('returns an empty account for a wallet with no trader account', async () => {

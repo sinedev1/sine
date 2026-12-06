@@ -93,7 +93,8 @@ export function nextFundingAt(nowMs: number, intervalSeconds: number, lastFundin
 }
 
 const ui = (x: PhoenixUiNumber | undefined | null): number => (x ? Number(x.ui) : 0);
-const RISK_ORDER = ['safe', 'atRisk', 'highRisk', 'cancellable', 'liquidatable', 'backstopLiquidatable'];
+/** Phoenix risk tiers from safest to worst (SDK margin/compute.ts computeRiskTier: highRisk is below even the backstop margin). */
+export const RISK_ORDER = ['safe', 'atRisk', 'cancellable', 'liquidatable', 'backstopLiquidatable', 'highRisk'];
 
 export class PhoenixAdapter implements PerpAdapter {
   readonly id = 'phoenix';
@@ -241,10 +242,12 @@ export class PhoenixAdapter implements PerpAdapter {
     const state = await this.client.traderState(wallet);
     let equity = 0;
     let initial = 0;
-    let maintenance = 0;
     let free = 0;
     let upnl = 0;
     let worst = 'safe';
+    // Phoenix liquidates per margin account (riskTier "liquidatable" once effective collateral < maintenance
+    // margin, SDK margin/compute.ts computeRiskTier), so health is the account closest to that line, not a sum.
+    let minHealth = 1;
     for (const sub of state.snapshot.subaccounts ?? []) {
       const m = sub.margin;
       if (!m) {
@@ -254,9 +257,9 @@ export class PhoenixAdapter implements PerpAdapter {
       }
       equity += ui(m.effectiveCollateral);
       initial += ui(m.initialMargin);
-      maintenance += ui(m.maintenanceMargin);
       free += ui(m.withdrawableQuoteCollateral);
       upnl += ui(m.unrealizedPnl);
+      minHealth = Math.min(minHealth, health(m) ?? 1);
       if (RISK_ORDER.indexOf(m.riskTier) > RISK_ORDER.indexOf(worst)) worst = m.riskTier;
     }
     return {
@@ -264,7 +267,7 @@ export class PhoenixAdapter implements PerpAdapter {
       collateralUsd: equity,
       marginUsedUsd: initial,
       freeCollateralUsd: free,
-      health: equity > 0 ? Math.max(0, Math.min(1, 1 - maintenance / equity)) : maintenance > 0 ? 0 : 1,
+      health: minHealth,
       unrealizedPnlUsd: upnl,
       riskTier: worst,
     };

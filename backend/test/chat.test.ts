@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asksToSetUpTrade, cleanSuggestions, validateActions, type CardPosition } from '../src/agent/chat-reply.js';
-import { chatSuggestions, chatTemplate, shapeChatReply } from '../src/agent/chat.js';
+import { asksAboutPosition, chatSuggestions, chatTemplate, shapeChatReply } from '../src/agent/chat.js';
 import { checkAdvice, mentionsPnlAmount } from '../src/agent/guard.js';
 import { FixtureLlm, type Llm, type LlmRequest, type LlmResult } from '../src/agent/llm.js';
 import { ToolSession } from '../src/agent/tools.js';
@@ -69,14 +69,26 @@ describe('agent chat (LLM off: template replies)', () => {
   }, 60_000);
   afterAll(async () => h?.shutdown());
 
-  it('post returns the stored question and a template reply, with follow-ups and no cards', async () => {
+  it('post returns the stored question and a template reply, with follow-ups and the position as a facts card', async () => {
     const r = await h.call('POST', '/agent/chat', { message: 'How is my SOL long doing against my plan?', market: 'SOL' });
     expect(r.status).toBe(200);
     expect(Object.keys(r.body).sort()).toEqual(['reply', 'suggestions', 'user']);
     expect(Object.keys(r.body.user).sort()).toEqual(MSG_KEYS);
     expect(Object.keys(r.body.reply).sort()).toEqual(MSG_KEYS);
     expect(r.body.user).toMatchObject({ role: 'user', text: 'How is my SOL long doing against my plan?', generator: null, position_id: pid, cards: [], actions: [] });
-    expect(r.body.reply).toMatchObject({ role: 'assistant', generator: 'template', position_id: pid, cards: [], actions: [] });
+    expect(r.body.reply).toMatchObject({ role: 'assistant', generator: 'template', position_id: pid, actions: [] });
+    // A template answer about a position still carries its exact figures: a facts snapshot, then the live position card.
+    const [facts, live] = r.body.reply.cards;
+    expect(r.body.reply.cards).toHaveLength(2);
+    expect(facts).toMatchObject({ type: 'facts', kind: 'position', title: 'Your SOL long', position_id: pid, market: 'SOL', side: 'long', as_of: r.body.reply.created_at });
+    const row = (label: string) => facts.rows.find((x: any) => x.label === label);
+    expect(row('Unrealized P&L')).toMatchObject({ pnl: true, tone: 'loss' });
+    expect(row('Unrealized P&L').value).toMatch(/^−\$\d+\.\d\d$/);
+    expect(row('Size')).toMatchObject({ sub: 'Long · 3×' });
+    expect(row('Price now')).toEqual({ label: 'Price now', value: '$94.00' });
+    expect(row('From liquidation').value).toMatch(/^\d+\.\d%$/);
+    expect(row('Nearest line')).toMatchObject({ value: '14.9% away', sub: 'SOL at or below 80.00' });
+    expect(live).toMatchObject({ type: 'position', position_id: pid });
     expect(r.body.reply.text).toMatch(/Your SOL long: price is 6\.0% below entry; your line \(SOL at or below 80\.00\) is 14\.9% away\./);
     expect(r.body.reply.text.length).toBeLessThanOrEqual(320);
     expect(checkAdvice(r.body.reply.text).ok).toBe(true);
@@ -228,11 +240,12 @@ describe('agent chat with a model (scripted, no network)', () => {
     expect(r.body.reply.generator).toBe('llm');
     expect(r.body.reply.text).toBe(llm.final.text);
     const cards = r.body.reply.cards;
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(4);
     expect(cards[0]).toMatchObject({ type: 'position', position_id: pid, market: 'SOL', side: 'long', leverage: 3, move_since_entry_pct: expect.closeTo(-6, 1) });
     expect(cards[0].liquidation_distance_pct).toBeGreaterThan(0);
     expect(cards[1]).toMatchObject({ type: 'position', position_id: planless, market: 'ETH', side: 'short', leverage: 2 });
     expect(cards[2]).toEqual({ type: 'market', symbol: 'SOL', name: 'Solana', price_usd: 94, change_24h_pct: -6, funding_rate_pct: 0.0025 });
+    expect(cards[3]).toMatchObject({ type: 'market', symbol: 'ETH' });
     expect(r.body.suggestions).toEqual(['What if SOL drops 10%?', 'How is ETH doing?']);
   });
 
@@ -271,12 +284,62 @@ describe('agent chat with a model (scripted, no network)', () => {
 
   it('history returns the cards and actions stored with each reply', async () => {
     const msgs = (await h.call('GET', '/agent/chat')).body.messages;
-    const withCards = msgs.find((m: any) => m.cards.length === 3);
+    const withCards = msgs.find((m: any) => m.cards.length === 4);
     expect(withCards.role).toBe('assistant');
     expect(withCards.cards[2]).toMatchObject({ type: 'market', symbol: 'SOL', price_usd: 94 });
     const withDraft = msgs.find((m: any) => m.actions.some((a: any) => a.type === 'draft_order'));
     expect(withDraft.actions[1]).toEqual({ type: 'open_market', label: 'Open SOL', symbol: 'SOL' });
     for (const m of msgs.filter((x: any) => x.role === 'user')) expect([m.cards, m.actions]).toEqual([[], []]);
+  });
+
+  it('builds facts cards (position, scenario from what_if, funding) from real data, each with its live position card', async () => {
+    llm.toolCalls = [{ name: 'what_if', input: { position_id: pid, move_pct: -1 } }];
+    llm.final = {
+      text: 'A 1% drop would leave your long further from your line, and well clear of liquidation.',
+      show_facts: [{ kind: 'scenario', position_id: pid }, { kind: 'position', position_id: pid }, { kind: 'funding', position_id: pid }, { kind: 'position', position_id: 'nope' }],
+    };
+    const r = await h.call('POST', '/agent/chat', { message: 'What would a 1% move mean?' });
+    llm.toolCalls = [];
+    const cards = r.body.reply.cards;
+    expect(cards.map((c: any) => c.type)).toEqual(['facts', 'facts', 'position']); // at most two facts cards
+    const [scenario, position, live] = cards;
+    expect(scenario).toMatchObject({ kind: 'scenario', title: 'If SOL falls 1.0%', position_id: pid, note: 'Estimate. Excludes fees and funding.', warning: null, as_of: r.body.reply.created_at });
+    expect(scenario.rows[0]).toEqual({ label: 'Price', value: '$93.06', sub: '−1.0% from now' });
+    expect(scenario.rows.find((x: any) => x.label === 'Est. P&L')).toMatchObject({ pnl: true, tone: 'loss' });
+    expect(scenario.rows.find((x: any) => x.label === 'Your line')).toMatchObject({ value: '$80.00' });
+    expect(position).toMatchObject({ kind: 'position', position_id: pid });
+    expect(live).toMatchObject({ type: 'position', position_id: pid });
+
+    // A scenario past liquidation says so in a warning; funding states who pays.
+    llm.toolCalls = [{ name: 'what_if', input: { position_id: pid, price: 50 } }];
+    llm.final = { text: 'At $50 the position would already be liquidated.', show_facts: [{ kind: 'scenario', position_id: pid }, { kind: 'funding', position_id: pid }] };
+    const deep = await h.call('POST', '/agent/chat', { message: 'And at $50?' });
+    llm.toolCalls = [];
+    const [sc, funding] = deep.body.reply.cards;
+    expect(sc.warning).toMatch(/^This price is past your liquidation price \(\$\d+\.\d\d\)/);
+    expect(sc.rows.find((x: any) => x.label === 'From liquidation')).toEqual({ label: 'From liquidation', value: 'Past it', tone: 'risk' });
+    expect(sc.rows.find((x: any) => x.label === 'Margin at risk').value).toBe('−$100.00');
+    expect(funding).toMatchObject({ kind: 'funding', title: 'Funding on your SOL long' });
+    expect(funding.rows[0]).toEqual({ label: 'Funding rate', value: '+0.0025% an hour', sub: 'Longs pay shorts' });
+    expect(funding.rows[1]).toEqual({ label: 'Your long', value: 'Pays' });
+    expect(funding.rows[3].label).toBe('Est. cost per day');
+
+    // No what_if in this turn: no scenario card is made up.
+    llm.final = { text: 'Nothing to show.', show_facts: [{ kind: 'scenario', position_id: pid }] };
+    expect((await h.call('POST', '/agent/chat', { message: 'scenario?' })).body.reply.cards).toEqual([]);
+    llm.final = null;
+  });
+
+  it('the prompt keeps figures in cards, answers in the tone asked, and raises a risk only when it is new', async () => {
+    llm.text = 'Ha.';
+    await h.call('POST', '/agent/chat', { message: 'Can you have some humor?' });
+    const sys = llm.calls.at(-1)!.system!;
+    expect(sys).toMatch(/Figures go in cards, not sentences/);
+    expect(sys).toMatch(/in the tone it was asked/);
+    expect(sys).toMatch(/new or has changed materially since it was last mentioned/);
+    expect(sys).toMatch(/never about liquidation or losses as if they did not matter/);
+    expect(llm.calls.at(-1)!.tools!.find((t) => t.name === 'reply')!.input_schema.properties).toHaveProperty('show_facts');
+    llm.text = '';
   });
 
   it('falls back to the template, with no cards or actions, when the reply fails the advice guard', async () => {
@@ -536,6 +599,18 @@ describe('chat helpers', () => {
     expect(chatTemplate({ question: 'funding on BONK?', positions: [], focus: null, prices: [{ market: 'BONK', price_usd: 0.00002, change_24h_pct: 9, funding_rate_pct_per_hour: -0.001 }], hidePnl: false })).toBe(
       'BONK funding is -0.0010% per hour, so shorts pay longs.',
     );
+  });
+
+  it('suggestions follow the state of the position', () => {
+    const base = { position_id: 'p1', market: 'SOL', side: 'long', size: 1, entry_price: 100, mark_price: 98, price_move_since_entry_pct: -2, leverage: 25, collateral_usd: 4, unrealized_pnl_usd: -2, pnl_pct_of_collateral: -50, liquidation_price: 96, liquidation_distance_pct: 2.3, opened_at: null } as any;
+    expect(chatSuggestions('hi', [{ ...base, plan: null }], null, [])).toEqual(['Where is my liquidation price?', 'What would a 1% move mean?', 'What goes in a plan?']);
+    const far = { ...base, liquidation_distance_pct: 40, plan: { in_your_words: 'x', horizon_ends_at: null, target: null, lines: [] } };
+    expect(chatSuggestions('hi', [far], null, [], { fundingAgainst: true })).toEqual(['How much am I paying in funding?', 'How far is price from my line?', 'How is my SOL long doing?']);
+    expect(chatSuggestions('hi', [], null, ['BTC'])[0]).toBe('What are top traders doing in BTC?');
+    expect(asksAboutPosition("What's my position at")).toBe(true);
+    expect(asksAboutPosition('Is anything close to liquidation?')).toBe(true);
+    expect(asksAboutPosition('what is liquidation?')).toBe(false);
+    expect(asksAboutPosition('Can you have some humor?')).toBe(false);
   });
 
   it('suggestions are short; model suggestions are cleaned', () => {

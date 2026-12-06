@@ -74,6 +74,8 @@ describe('reframed portfolio and hide_pnl', () => {
     const r = await h.call('GET', '/portfolio');
     expect(r.body.account).toMatchObject({ equity_usd: null, cash_balance_usd: null, total_pnl_usd: null, total_pnl_pct: null });
     expect(r.body.account.margin_health).toBeGreaterThan(0);
+    // isolated practice margin: the account shows the position closest to liquidation
+    expect(r.body.account.margin_health).toBeCloseTo(Math.min(...r.body.positions.map((p: any) => p.margin_health)), 5);
     expect(r.body.positions[0]).toMatchObject({ collateral_usd: null, notional_usd: null, hidden: true });
     expect(r.body.positions[0].liquidation_price).toBeGreaterThan(0);
     expect(r.body.reframed.portfolio).toMatchObject({ hidden: true, equity_usd: null });

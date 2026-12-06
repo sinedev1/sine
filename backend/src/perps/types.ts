@@ -62,7 +62,7 @@ export interface Account {
   collateralUsd: number;
   marginUsedUsd: number;
   freeCollateralUsd: number;
-  /** 0 = liquidatable, 1 = no margin used. */
+  /** 1 − maintenance margin / backing collateral for the margin account (or isolated position) closest to liquidation. 0 = liquidatable, 1 = no margin used. */
   health: number;
   unrealizedPnlUsd?: number | null;
   /** Venue-specific risk label, e.g. Phoenix riskTier. */
