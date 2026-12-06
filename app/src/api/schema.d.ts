@@ -45,6 +45,504 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/fingerprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How you trade: a few figures and patterns from your closed trades
+         * @description Plain code over the trade record (practice and live). Under 8 closed trades with a known result: enough false, no figures. Every pattern carries its sample and period. No model call.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                    days?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Fingerprint */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Fingerprint"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A position over the market's candles, with its events, lines and a few facts
+         * @description Open or closed, practice or live. No model call.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path: {
+                    /** @description An open position by the id the app knows (uuid, or phoenix:0:SOL), or a closed one by row uuid */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Replay */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PositionReplay"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/markets/notable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Markets where something measurably unusual is happening
+         * @description Rules in code: funding at the edge of its own 30-day range (95th percentile or 5th), open interest up or down 10% in 24 hours while price moved under 1.5%, a 24-hour move of 2.5 typical daily moves or more, and your own position inside your liquidation alert level. One item per market, your markets first, at most 6. An empty list is a valid answer. Never a prediction.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Notable markets */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotableMarkets"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changed since you last opened the app
+         * @description Compares now with the figures stored by POST /agent/brief/seen. Reading does not move that baseline. No model call.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                    /** @description Minutes east of UTC (UTC+1 is 60), for the greeting */
+                    tz_offset_min?: number | null;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Brief */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DailyBrief"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/brief/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store this open as the baseline for the next brief */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watches/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What sine understood from your words: a watch to confirm (never saved here)
+         * @description The one place a model may be called: text to a structured rule through a strict tool. The rule-based parser is the fallback and wins when both understood but disagree; every rule is validated (listed markets, your open positions, values in range) and the summary is built from the rule. understood false: note says what can be watched.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WatchDraftRequest"];
+                };
+            };
+            responses: {
+                /** @description Draft */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WatchDraftResult"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your watches, oldest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Watches */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            watches: components["schemas"]["Watch"][];
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Save a watch you confirmed
+         * @description The rule is validated again and the summary rebuilt from it. At most 20 watches.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WatchCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Watch"];
+                    };
+                };
+                /** @description invalid_rule or watch_limit */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/watches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Pause or resume a watch */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WatchUpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Watch"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Watch not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a watch */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Watch not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/markets": {
         parameters: {
             query?: never;
@@ -1857,7 +2355,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the agent a question; returns the stored question, the reply and up to three follow-ups
-         * @description The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).
+         * @description The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) write_plan (for your open position without a plan) and confirm_watch (when you asked to be told about something: a drafted watch, saved only by POST /watches; always first). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).
          */
         post: {
             parameters: {
@@ -3000,6 +3498,153 @@ export interface components {
                 cost_usd: number;
             };
         };
+        Fingerprint: {
+            as_of: string;
+            period_days: number;
+            /** @description Closed trades in the period, both accounts */
+            trades: number;
+            /** @description At least 8 closed trades with a known result; false: stats and patterns are [] ("Not enough trades yet") */
+            enough: boolean;
+            stats: components["schemas"]["FingerprintStat"][];
+            patterns: components["schemas"]["FingerprintPattern"][];
+            /** @description Money rows withheld by hide_pnl (?reveal=true shows them) */
+            hidden: boolean;
+        };
+        FingerprintStat: {
+            /** @enum {string} */
+            key: "avg_hold" | "median_leverage" | "top_market" | "plan_share" | "avg_win" | "avg_loss" | "fees_total" | "funding_total";
+            label: string;
+            /** @description Formatted */
+            value: string;
+            /** @description A money row; left out while P&L is hidden */
+            pnl?: boolean;
+        };
+        FingerprintPattern: {
+            id: string;
+            /** @example You held losing trades 2.1× longer than winning ones. */
+            text: string;
+            /** @example 31 trades, 90 days */
+            sample: string;
+        };
+        Error: {
+            error: {
+                code: string;
+                message: string;
+            };
+        };
+        PositionReplay: {
+            as_of: string;
+            market: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            /** @enum {string} */
+            interval: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /** @description A little before the open to a little after the close (or now). [] when the candle source is unavailable */
+            candles: {
+                t: string;
+                o: number;
+                h: number;
+                l: number;
+                c: number;
+            }[];
+            markers: {
+                at: string;
+                price: number | null;
+                /** @enum {string} */
+                kind: "opened" | "added" | "reduced" | "alert" | "plan_changed" | "closed";
+                title: string;
+            }[];
+            /** @description Entry, your plan lines and target, liquidation when known */
+            lines: {
+                /** @example Entry */
+                label: string;
+                price: number;
+            }[];
+            /** @description Best and worst point while open (price and what it meant in dollars; a percent from entry while P&L is hidden), funding paid, how each part of the plan read at the close */
+            facts: {
+                label: string;
+                value: string;
+                pnl?: boolean;
+            }[];
+        };
+        NotableMarkets: {
+            as_of: string;
+            items: components["schemas"]["NotableMarket"][];
+            /** @example Selected for relevance, not predicted returns. */
+            note: string;
+        };
+        NotableMarket: {
+            symbol: string;
+            /** @enum {string} */
+            tag: "Funding" | "Market structure" | "Volatility" | "Your position";
+            title: string;
+            body: string;
+            held: boolean;
+        };
+        DailyBrief: {
+            as_of: string;
+            /** @description When the app was last opened (POST /agent/brief/seen); null on the first open */
+            since: string | null;
+            /** @description false: opened within the last 4 hours, first open, or nothing to say */
+            show: boolean;
+            /** @example Good morning. */
+            greeting: string;
+            /** @description Practice account value; null on the live server or while all money is hidden */
+            account: {
+                value_usd: number | null;
+                change_usd: number | null;
+            } | null;
+            /** @description Only sections with something true. Quiet: one positions section "Nothing significant has changed." (with show false) */
+            sections: components["schemas"]["BriefSection"][];
+            hidden: boolean;
+        };
+        BriefSection: {
+            /** @enum {string} */
+            key: "positions" | "market" | "costs" | "plan" | "watch";
+            title: string;
+            body: string;
+        };
+        WatchDraftResult: {
+            understood: boolean;
+            watch: components["schemas"]["WatchDraft"];
+            note: string | null;
+        };
+        WatchDraft: {
+            text: string;
+            /** @example SOL funding above the top 10% of its last 30 days */
+            summary: string;
+            rule: components["schemas"]["WatchRule"];
+        } | null;
+        WatchRule: {
+            /** @enum {string} */
+            metric: "funding" | "liq_distance" | "price" | "open_interest_change" | "holding_cost" | "plan_condition";
+            market: string | null;
+            position_id: string | null;
+            /** @enum {string} */
+            op: "above" | "below";
+            value: number;
+            /** @description 30d (funding percentile), 1h or 24h (open interest change), else null */
+            window: string | null;
+            /** @description funding: percentile or %/h; liq_distance and open_interest_change: %; price: usd; holding_cost: usd/day; plan_condition: lines */
+            unit: string;
+        };
+        WatchDraftRequest: {
+            text: string;
+        };
+        Watch: components["schemas"]["WatchDraft"] & {
+            id: string;
+            paused: boolean;
+            created_at: string;
+            last_fired_at: string | null;
+        };
+        WatchCreateRequest: {
+            text: string;
+            rule: components["schemas"]["WatchRule"];
+            summary?: string;
+        };
+        WatchUpdateRequest: {
+            paused: boolean;
+        };
         MarketList: {
             markets: components["schemas"]["MarketSummary"][];
             source: components["schemas"]["DataSource"];
@@ -3083,12 +3728,6 @@ export interface components {
              */
             mode: "live" | "offline";
             generated_at: string;
-        };
-        Error: {
-            error: {
-                code: string;
-                message: string;
-            };
         };
         MarketDetail: {
             /** @example SOL */
@@ -4274,7 +4913,7 @@ export interface components {
             /** @description A profit, loss or money result: leave it out while the trader hides P&L */
             pnl?: boolean;
         };
-        ChatAction: components["schemas"]["ChatOpenMarketAction"] | components["schemas"]["ChatDraftOrderAction"] | components["schemas"]["ChatWritePlanAction"];
+        ChatAction: components["schemas"]["ChatOpenMarketAction"] | components["schemas"]["ChatDraftOrderAction"] | components["schemas"]["ChatWritePlanAction"] | components["schemas"]["ChatConfirmWatchAction"];
         ChatOpenMarketAction: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -4308,6 +4947,16 @@ export interface components {
             type: "write_plan";
             label: string;
             position_id: string;
+        };
+        /** @description You asked to be told about something: what sine understood, as a card to confirm. Saved only when the app posts it to POST /watches (text, rule, summary) */
+        ChatConfirmWatchAction: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "confirm_watch";
+            label: string;
+            watch: components["schemas"]["WatchDraft"];
         };
         ChatReply: {
             user: components["schemas"]["ChatMessage"];
@@ -4375,8 +5024,32 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+            reflection: components["schemas"]["RecapReflection"];
             created_at: string;
         };
+        /** @description Template sentences over counted facts; null when no trade closed in the period (or on recaps written before it existed) */
+        RecapReflection: {
+            /** @description Trades closed in the period, both accounts */
+            trades: number;
+            /** @description How many of them had a plan */
+            plans: number;
+            /** @description Sum of known results (net, or the estimate); null when none is known or money is hidden */
+            net_usd: number | null;
+            /** @description Fees plus funding of trades with an exact result; null when none or money is hidden */
+            costs_usd: number | null;
+            /** @description One point per UTC day of the period; [] while money is hidden */
+            curve: {
+                /** @example 2026-12-01 */
+                day: string;
+                cumulative_usd: number;
+            }[];
+            /** @example All 6 closed trades with a known leverage stayed within your 10× limit. */
+            consistent: string | null;
+            /** @example Your largest loss was the SOL long closed on Tuesday, which had no plan. */
+            review: string | null;
+            /** @example What led you to close the SOL long when you did? */
+            question: string | null;
+        } | null;
         DemoAccess: {
             allowed: boolean;
         };
