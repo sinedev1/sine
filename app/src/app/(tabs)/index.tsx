@@ -148,15 +148,32 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
           <TokenIcon symbol={m.symbol} size={42} image={marketImage(m)} />
         </View>
       }
+      // the ticker never cuts off; the badge sits on the second line, where a long coin name gives way to it
       title={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
-          <T step="body" weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {m.symbol}
-          </T>
-          {practice && <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />}
-        </View>
+        <T step="body" weight="medium">
+          {m.symbol}
+        </T>
       }
-      sub={sort === "funding" ? fundingLine(m.funding_rate_pct) : m.name}
+      sub={
+        sort === "funding" ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: space[1] }}>
+            <T step="small" tone={C.inkSoft} figures>
+              {fundingLine(m.funding_rate_pct)}
+            </T>
+            {practice && <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />}
+          </View>
+        ) : practice ? (
+          // the badge wraps under the name when both do not fit; only a name longer than the whole line is cut
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: space[1], minWidth: 0 }}>
+            <T step="small" tone={C.inkSoft} numberOfLines={1} style={{ flexShrink: 1 }}>
+              {m.name}
+            </T>
+            <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />
+          </View>
+        ) : (
+          m.name
+        )
+      }
       right={
         <View style={{ alignItems: "flex-end", gap: space[1], flexShrink: 0, paddingLeft: space[2] }}>
           <SettleText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>

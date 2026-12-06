@@ -503,7 +503,7 @@ export function ListRow({
           title
         )}
         {typeof sub === "string" ? (
-          <T step="small" tone={C.inkSoft} numberOfLines={1}>
+          <T step="small" tone={C.inkSoft} numberOfLines={2}>
             {sub}
           </T>
         ) : (

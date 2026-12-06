@@ -105,6 +105,15 @@ export type HapticKind = keyof typeof haptic;
 type PressState = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
 
 const APressable = Animated.createAnimatedComponent(Pressable);
+const web = Platform.OS === "web";
+
+/** "#7D89CF" → "125, 137, 207" (also #rgb); anything else reads as black. */
+function rgbOf(hex: string): string {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
+  const v = parseInt(full, 16);
+  return Number.isFinite(v) && full.length === 6 ? `${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}` : "0, 0, 0";
+}
 
 /**
  * A Pressable that dips a little while pressed: down over 120ms, back over
@@ -134,17 +143,19 @@ export const PressableScale = forwardRef<
   const [st, setSt] = useState<PressState>({ pressed: false, hovered: false, focused: false });
   const p = useSharedValue(0);
   const to = reduced ? 1 : scaleTo;
+  // on the web the whole shadow is one box-shadow string (react-native-web would turn an animated
+  // shadowOpacity/shadowOffset alone into a black, unblurred slab); native animates opacity and offset only
+  const webRgb = lift && web ? rgbOf(lift.shadowColor) : null;
   const anim = useAnimatedStyle(() => {
     const base = {
       transform: [{ scale: 1 - (1 - to) * p.value }],
       opacity: dim ? 1 - 0.3 * p.value : 1,
     };
     if (!lift) return base;
-    return {
-      ...base,
-      shadowOpacity: lift.shadowOpacity * (1 - 0.5 * p.value),
-      shadowOffset: { width: 0, height: lift.shadowOffset.height * (1 - 0.6 * p.value) },
-    };
+    const opacity = lift.shadowOpacity * (1 - 0.5 * p.value);
+    const y = lift.shadowOffset.height * (1 - 0.6 * p.value);
+    if (webRgb) return { ...base, boxShadow: `0px ${y.toFixed(2)}px ${lift.shadowRadius}px rgba(${webRgb}, ${opacity.toFixed(3)})` };
+    return { ...base, shadowOpacity: opacity, shadowOffset: { width: 0, height: y } };
   });
   const set = (k: keyof PressState, v: boolean) => setSt((s) => (s[k] === v ? s : { ...s, [k]: v }));
   const resolved = typeof style === "function" ? style(st) : style;
@@ -182,7 +193,7 @@ export const PressableScale = forwardRef<
         set("focused", false);
         onBlur?.(e);
       }}
-      style={[lift ? { shadowColor: lift.shadowColor, shadowRadius: lift.shadowRadius, elevation: lift.elevation } : null, resolved, anim]}
+      style={[lift && !web ? { shadowColor: lift.shadowColor, shadowRadius: lift.shadowRadius, elevation: lift.elevation } : null, resolved, anim]}
     >
       {typeof children === "function" ? children(st) : children}
     </APressable>
@@ -477,14 +488,17 @@ export function SettleIn({
     // mount only, as useArrive
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const anim = useAnimatedStyle(() => ({
-    opacity: v.value,
-    transform: [{ translateY: (1 - v.value) * lift }],
-    shadowOpacity: level.shadowOpacity * (0.5 + 0.5 * v.value),
-    shadowOffset: { width: 0, height: level.shadowOffset.height * (2 - v.value) },
-  }));
+  // the web gets the whole shadow as one box-shadow string, as in PressableScale
+  const webRgb = web ? rgbOf(level.shadowColor) : null;
+  const anim = useAnimatedStyle(() => {
+    const opacity = level.shadowOpacity * (0.5 + 0.5 * v.value);
+    const y = level.shadowOffset.height * (2 - v.value);
+    const base = { opacity: v.value, transform: [{ translateY: (1 - v.value) * lift }] };
+    if (webRgb) return { ...base, boxShadow: `0px ${y.toFixed(2)}px ${level.shadowRadius}px rgba(${webRgb}, ${opacity.toFixed(3)})` };
+    return { ...base, shadowOpacity: opacity, shadowOffset: { width: 0, height: y } };
+  });
   return (
-    <Animated.View {...rest} style={[{ shadowColor: level.shadowColor, shadowRadius: level.shadowRadius, elevation: level.elevation }, style, anim]}>
+    <Animated.View {...rest} style={[web ? null : { shadowColor: level.shadowColor, shadowRadius: level.shadowRadius, elevation: level.elevation }, style, anim]}>
       {children}
     </Animated.View>
   );

@@ -159,7 +159,8 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
       accessibilityState={{ disabled: !!disabled }}
       style={(s: State) => {
         let bg = FILL[tone];
-        if (disabled) bg = C.stone;
+        // a disabled outline button stays an outline, so it never reads as a grey slab beside the one real action
+        if (disabled) bg = tone === "quiet" ? "transparent" : C.stone;
         else if (tone === "hero" && s.pressed) bg = C.heroDeep;
         else if (tone === "quiet" && (s.hovered || s.pressed)) bg = C.sand;
         else if (tone !== "quiet" && s.hovered) bg = C.ink;
@@ -170,7 +171,7 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
             borderRadius: radius.round,
             backgroundColor: bg,
             borderWidth: tone === "quiet" ? 1 : 0,
-            borderColor: C.ink,
+            borderColor: disabled ? C.stone : C.ink,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
@@ -188,7 +189,12 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
           <>
             {/* the sheen: the fill lifted a few percent at the top; gone while pressed or hovered, so the press reads as the fill deepening */}
             {solid && !st.pressed && !st.hovered && <GradientFill spec={SHEEN[tone as Exclude<ButtonTone, "quiet">]} radius={radius.round} />}
-            {icon && <Icon name={icon} size={big ? 24 : 20} color={fg} />}
+            {/* in a View: on the web a bare svg would paint under the absolutely placed sheen and leave an empty slot that pushes the label right */}
+            {icon && (
+              <View>
+                <Icon name={icon} size={big ? 24 : 20} color={fg} />
+              </View>
+            )}
             <T step={big ? (label.length > 16 ? "bodyL" : "subtitle") : "body"} weight="medium" tone={fg} numberOfLines={1}>
               {label}
             </T>

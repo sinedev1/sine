@@ -9,7 +9,7 @@
  * Reanimated shared values: the motion runs on the UI thread.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, KeyboardAvoidingView, PanResponder, Platform, Pressable, ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,6 +17,7 @@ import { Icon, type IconName } from "../brand/Icon";
 import { t as s } from "../strings";
 import { color as C, duration, elevation, radius, space, TOUCH } from "../theme/tokens";
 import { LIFT, LIFT_SM, motion, sine } from "../lib/motion";
+import { FrameModal, useAppFrame } from "./AppFrame";
 import { Button, IconButton, ring, T } from "./primitives";
 
 /**
@@ -318,7 +319,7 @@ export function ConfirmDialog(p: {
   const o = useOverlay(p.visible);
   const panel = useLift(o.p, LIFT);
   return (
-    <Modal visible={o.shown} transparent animationType="none" onRequestClose={p.onCancel} statusBarTranslucent>
+    <FrameModal visible={o.shown} transparent animationType="none" onRequestClose={p.onCancel} statusBarTranslucent>
       <View style={{ flex: 1, justifyContent: "center", padding: space[4] }} pointerEvents={p.visible ? "auto" : "none"}>
         <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim }, o.scrimStyle]}>
           <Pressable style={{ flex: 1 }} onPress={p.onCancel} accessibilityLabel={s("btn.cancel")} accessible={false} />
@@ -396,7 +397,7 @@ export function ConfirmDialog(p: {
           )}
         </Animated.View>
       </View>
-    </Modal>
+    </FrameModal>
   );
 }
 
@@ -410,7 +411,7 @@ export function ConfirmDialog(p: {
  */
 export function Sheet(p: { visible: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; testID?: string }) {
   const insets = useSafeAreaInsets();
-  const { height: winH } = useWindowDimensions();
+  const { height: winH } = useAppFrame();
   // the Modal stays up while the sheet slides out
   const o = useOverlay(p.visible);
   const drag = useSharedValue(0);
@@ -442,7 +443,7 @@ export function Sheet(p: { visible: boolean; title: string; onClose: () => void;
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - progress.value) * (reduced ? 0 : winH) + drag.value }] }));
 
   return (
-    <Modal visible={o.shown} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
+    <FrameModal visible={o.shown} transparent animationType="none" onRequestClose={p.onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end" }} pointerEvents={p.visible ? "auto" : "none"}>
         <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim }, o.scrimStyle]}>
           <Pressable style={{ flex: 1 }} onPress={p.onClose} accessible={false} />
@@ -487,6 +488,6 @@ export function Sheet(p: { visible: boolean; title: string; onClose: () => void;
           )}
         </Animated.View>
       </KeyboardAvoidingView>
-    </Modal>
+    </FrameModal>
   );
 }

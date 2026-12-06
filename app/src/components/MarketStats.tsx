@@ -2,12 +2,13 @@
  * The market screen's Stats: funding first (rate, who pays whom, the cost of
  * a day on $100 when the period is known, the range across venues, where it
  * sits in its last 30 days, and what your position has paid), then a two
- * column grid of figures, and the largest perp venues (the 24 hour move in
- * context sits under the price on the market screen). Every figure that is missing is left out, never shown as 0.
+ * column grid of figures (the 24 hour move in context sits under the price
+ * on the market screen). Every figure that is missing is left out, never
+ * shown as 0. Labels and figures wrap rather than cut off.
  *
  * Fields read: MarketDetail `funding`, `open_interest`, `price.volume_24h_usd`,
- * `volatility` (typical_daily_move_pct, realized[30d].annualized_pct), `venue` (Phoenix: funding_rate_pct,
- * funding_interval_hours, max_leverage, taker_fee_pct), `venues`; the list
+ * `volatility.typical_daily_move_pct`, `venue` (Phoenix: funding_rate_pct,
+ * funding_interval_hours, max_leverage, taker_fee_pct); the list
  * item (MarketSummary) as a fallback before the detail loads; and `facts`
  * (market cap, rank, 24h high/low, all-time high, supply, FDV) once the
  * backend sends it.
@@ -35,14 +36,14 @@ function Grid({ cells }: { cells: Cell[] }) {
           accessibilityLabel={`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}`}
           style={{ width: "50%", paddingVertical: space[3], paddingRight: i % 2 === 0 ? space[3] : 0, paddingLeft: i % 2 === 1 ? space[3] : 0, borderTopWidth: i < 2 ? 0 : 1, borderTopColor: C.sand, gap: 2 }}
         >
-          <T step="small" tone={C.inkSoft} numberOfLines={1}>
+          <T step="small" tone={C.inkSoft}>
             {c.label}
           </T>
-          <T step="body" weight="medium" figures numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+          <T step="body" weight="medium" figures>
             {c.value}
           </T>
           {c.sub ? (
-            <T step="small" tone={c.subTone ?? C.inkSoft} figures numberOfLines={1}>
+            <T step="small" tone={c.subTone ?? C.inkSoft} figures>
               {c.sub}
             </T>
           ) : null}
@@ -158,8 +159,6 @@ export const MarketStats = memo(function MarketStats({
   add("hi", s("market.high24h"), n(facts.high_24h_usd), (v) => priceText(symbol, v));
   add("lo", s("market.low24h"), n(facts.low_24h_usd), (v) => priceText(symbol, v));
   add("typ", s("market.typical"), n(d?.volatility.typical_daily_move_pct) ?? n(summary?.typical_daily_move_pct), (v) => pctFromPct(v, 1), s("market.typicalSub"));
-  const vol30 = n(d?.volatility.realized.find((r) => r.window_days === 30)?.annualized_pct) ?? n(summary?.volatility_30d_annualized_pct);
-  add("rv", s("market.volatility"), vol30, (v) => s("market.volatilityValue", { pct: pctFromPct(v, 0) }));
   const rank = n(facts.market_cap_rank);
   add("cap", s("market.cap"), n(facts.market_cap_usd), compactUsd, rank !== null ? s("market.rank", { rank: Math.round(rank) }) : null);
   add("fdv", s("market.fdv"), n(facts.fully_diluted_valuation_usd), compactUsd);
@@ -170,7 +169,7 @@ export const MarketStats = memo(function MarketStats({
   add("lev", s("market.maxLev"), n(venue?.max_leverage), (v) => `${v}×`);
   add("fee", s("market.fee"), n(venue?.taker_fee_pct), (v) => pctFromPct(v, 3));
 
-  const venues = (d?.venues ?? []).filter((v) => n(v.volume_24h_usd) !== null || n(v.funding_rate_pct) !== null).slice(0, 5);
+  const onPhoenix = cells.some((c) => c.key === "lev" || c.key === "fee");
 
   return (
     <View testID="market-stats">
@@ -181,37 +180,10 @@ export const MarketStats = memo(function MarketStats({
           <Grid cells={cells} />
         </Card>
       )}
-      {venues.length > 0 && (
-        <>
-          <ListLabel label={s("market.venues")} />
-          <Card>
-          {venues.map((v, i) => {
-            const vol = n(v.volume_24h_usd);
-            const fr = n(v.funding_rate_pct);
-            const line =
-              vol !== null && fr !== null
-                ? s("market.venueLine", { vol: compactUsd(vol), rate: `${fr < 0 ? "-" : ""}${rateText(fr)}` })
-                : vol !== null
-                  ? s("market.venueVolume", { vol: compactUsd(vol) })
-                  : `${s("market.funding")} ${fr! < 0 ? "-" : ""}${rateText(fr!)}`;
-            return (
-              <View
-                key={`${v.exchange_id}-${v.symbol}`}
-                accessible
-                accessibilityLabel={`${v.exchange}: ${line}`}
-                style={{ minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[3], borderTopWidth: i === 0 ? 0 : 1, borderTopColor: C.sand }}
-              >
-                <T step="body" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {v.exchange}
-                </T>
-                <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
-                  {line}
-                </T>
-              </View>
-            );
-          })}
-          </Card>
-        </>
+      {onPhoenix && (
+        <T step="small" tone={C.inkSoft} style={{ marginTop: space[2] }}>
+          {s("market.phoenixNote")}
+        </T>
       )}
     </View>
   );

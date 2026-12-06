@@ -2,7 +2,8 @@
  * Pulse: one raised card on the market screen with what other traders are
  * doing here, each block with one job.
  *
- * - the backend's first plain sentence, as the card's summary;
+ * - a summary sentence only when it says something no block on the card
+ *   already shows (pulseSummary): with no block, the note; else usually none;
  * - top traders (Hyperliquid): one Long/Short split bar by position value and
  *   one line with the counts; with your position open here and that side's
  *   average entry known, one line setting your entry beside theirs. A tap
@@ -34,6 +35,7 @@ import {
   pulseView,
   splitPct,
   pickFlow,
+  pulseSummary,
   topCountLine,
   traderLine,
   type FlowBar,
@@ -132,6 +134,7 @@ export const MarketPulse = memo(function MarketPulse({
   const [sheet, setSheet] = useState(false);
   const closeSheet = useCallback(() => setSheet(false), []);
   const view = pulseView(pulse);
+  const summary = pulseSummary(pulse);
 
   if (!pulse) return loading ? <PulseSkeleton /> : null;
   if (view.kind === "hide") return null;
@@ -142,7 +145,6 @@ export const MarketPulse = memo(function MarketPulse({
   const bookShown = !!book && book.bid_share_pct !== null;
   // the bar shows whichever window has enough trades to mean something (perp first); thin windows are left out
   const flowPick = pickFlow(pulse);
-  const summary = view.kind === "note" ? view.line : (pulse.reading[0] ?? null);
   const yours = entryLine(tt, side, entry, fmt);
   const from = fromLine(pulse);
   const ask = () => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()), q: askQuestion(symbol, pulse) } });
@@ -219,7 +221,7 @@ function FlowBarBlock({ bar }: { bar: FlowBar }) {
     <View testID={`pulse-flow-${bar.kind}`} style={{ gap: space[1] }}>
       <BarLabels left={s("pulse.buys", { pct: buy })} right={s("pulse.sells", { pct: sell })} />
       <SplitBar share={bar.share} height={10} left={C.crest} right={C.trough} label={s("pulse.flowBar", { label: bar.label, buy, sell })} />
-      <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
+      <T step="small" tone={C.inkSoft} figures>
         {bar.label}
       </T>
     </View>
@@ -333,12 +335,12 @@ function TopTradersSheet({
                 </T>
               </View>
               {second ? (
-                <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
+                <T step="small" tone={C.inkSoft} figures>
                   {second}
                 </T>
               ) : null}
               {month && (
-                <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
+                <T step="small" tone={C.inkSoft} figures>
                   {month}
                 </T>
               )}

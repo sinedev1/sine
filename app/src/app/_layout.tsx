@@ -13,6 +13,7 @@ import {
   BricolageGrotesque_700Bold,
   useFonts,
 } from "@expo-google-fonts/bricolage-grotesque";
+import { AppFrame } from "../components/AppFrame";
 import { ToastLayer, TipLayer } from "../components/overlays";
 import { AccountProvider } from "../session/AccountProvider";
 import { AgentFeedProvider } from "../session/AgentFeedProvider";
@@ -44,6 +45,8 @@ export default function RootLayout() {
     {/* keyboard-controller: the keyboard's frame on the UI thread, so the agent's composer and the tab bar move with it frame by frame */}
     <KeyboardProvider>
       <StatusBar style="dark" />
+      {/* on a desktop browser the app runs in a phone-sized column (AppFrame); elsewhere this is the window */}
+      <AppFrame>
       <View style={{ flex: 1, backgroundColor: C.paper }}>
         <SessionProvider>
           <AccountProvider>
@@ -68,6 +71,7 @@ export default function RootLayout() {
           </AccountProvider>
         </SessionProvider>
       </View>
+      </AppFrame>
     </KeyboardProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>

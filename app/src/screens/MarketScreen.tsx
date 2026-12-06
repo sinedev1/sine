@@ -28,7 +28,7 @@
  * Without real price data the chart says so; it never draws a made-up line.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Linking, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Linking, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,6 +41,7 @@ import { TokenIcon } from "../brand/TokenIcon";
 import { ScreenHeader } from "../components/controls";
 import { Sheet, SHEET_LEAVE_MS, TipTag, useToast } from "../components/overlays";
 import { MarketStats } from "../components/MarketStats";
+import { useAppFrame } from "../components/AppFrame";
 import { MarketPulse } from "../components/MarketPulse";
 import { GradientFill } from "../components/surface";
 import { Pnl, SideTag, toSide } from "../components/Positions";
@@ -76,7 +77,7 @@ const CHART_H_KEY = "chartHeight";
 /** `openPlan`: a position id; its plan sheet opens once that position is on screen (from the agent's "write a plan" action). */
 export function MarketScreen({ symbol, openPlan = null }: { symbol: string; openPlan?: string | null }) {
   const insets = useSafeAreaInsets();
-  const { height: winH } = useWindowDimensions();
+  const { height: winH } = useAppFrame();
   const session = useSession();
   const account = useAccount();
   const hidden = useHidden();
@@ -313,8 +314,9 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             <T style={{ fontSize: 20, lineHeight: 46, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
           </SettleText>
           {scrub ? (
-            <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ marginTop: space[1] }}>
-              {new Date(scrub.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · O {priceText(symbol, scrub.o)} H {priceText(symbol, scrub.h)} L {priceText(symbol, scrub.l)} C {priceText(symbol, scrub.c)}
+            // the held candle's time is on the chart and its close is the big price: here only open, high and low
+            <T step="small" tone={C.inkSoft} figures style={{ marginTop: space[1] }}>
+              {`O ${priceText(symbol, scrub.o)}  H ${priceText(symbol, scrub.h)}  L ${priceText(symbol, scrub.l)}`}
             </T>
           ) : shownChange !== null ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], marginTop: space[1] }}>
@@ -429,7 +431,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
                 <Pnl value={position.unrealized_pnl_usd} hidden={hidden.pnl || position.hidden} />
               </View>
-              <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
+              <T step="small" tone={C.inkSoft} figures>
                 {[
                   `${s("extra.entryLine")} ${priceText(symbol, position.entry_price)}`,
                   position.liquidation_distance_pct != null ? s("pos.fromLine", { pct: pctFromPct(position.liquidation_distance_pct, 1) }) : null,
@@ -438,7 +440,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                   .join(" · ")}
               </T>
               {reasoning ? (
-                <T step="small" numberOfLines={1} style={{ fontStyle: "italic" }}>
+                <T step="small" numberOfLines={2} style={{ fontStyle: "italic" }}>
                   “{reasoning}”
                 </T>
               ) : !position.has_thesis ? (
@@ -476,9 +478,11 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
 
           {/* where the numbers come from, kept on the page (CoinGecko attribution) */}
           <View testID="market-sources" style={{ gap: space[2], marginTop: space[5], paddingTop: space[3], borderTopWidth: 1, borderTopColor: C.sand }}>
-            <T step="small" tone={C.inkSoft}>
-              {useLine ? s("market.chartLineWave") : s("market.chartLine")}
-            </T>
+            {useLine && (
+              <T step="small" tone={C.inkSoft}>
+                {s("market.chartLineWave")}
+              </T>
+            )}
             {!useLine && candles.data?.pool && (
               <T step="small" tone={C.inkSoft}>
                 {s("market.pool", { dex: candles.data.pool.dex, pair: candles.data.pool.pair })}
@@ -584,7 +588,7 @@ function NoteCard({ m, onPress }: { m: AgentMessage; onPress: () => void }) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="agent" size={14} color={C.hero} />
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: SEV_TONE[m.severity ?? "low"] ?? C.inkSoft }} accessible={false} />
-        <T step="small" weight="medium" numberOfLines={1} style={{ flex: 1 }}>
+        <T step="small" weight="medium" numberOfLines={2} style={{ flex: 1 }}>
           {m.title}
         </T>
         <T step="label" weight="regular" tone={C.inkSoft} figures>

@@ -303,6 +303,35 @@ export function pulseView(p: MarketPulse | null): { kind: "hide" } | { kind: "no
   return line ? { kind: "note", line } : { kind: "hide" };
 }
 
+/** What a backend reading sentence is about, by its wording (see backend pulseReading). */
+function readingTopic(line: string): "top" | "flow" | "book" | null {
+  if (/most profitable|top traders/i.test(line)) return "top";
+  if (/order book|\bbids?\b|\basks?\b/i.test(line)) return "book";
+  if (/buyers|sellers|trades\)|volume/i.test(line)) return "flow";
+  return null;
+}
+
+/**
+ * The card's summary sentence, said once: with no block, the note line; with
+ * blocks, the first reading about flow or the book whose fact the card does
+ * not already show as a bar or line, else none (a reading about top traders
+ * repeats the top traders block).
+ */
+export function pulseSummary(p: MarketPulse | null): string | null {
+  const v = pulseView(p);
+  if (v.kind === "note") return v.line;
+  if (v.kind === "hide" || !p) return null;
+  const f = pickFlow(p);
+  const flowShown = !!(f.bar || f.line);
+  const bookShown = !!p.book && p.book.bid_share_pct !== null;
+  for (const line of p.reading) {
+    const topic = readingTopic(line);
+    if (topic === "flow" && !flowShown) return line;
+    if (topic === "book" && !bookShown) return line;
+  }
+  return null;
+}
+
 /** Whole percent, never 0 or 100 unless it really is: a 99.6 share reads 99, not 100. */
 export function wholePct(v: number): number {
   const r = Math.round(v);

@@ -132,10 +132,12 @@ export default function Welcome() {
           disabled={busy !== null}
           onPress={() => busy === null && go("practice")}
         />
+        {/* on the web Phantom cannot sign in: a smaller, quiet outline, so practice is clearly the one action */}
         <Button
-          big
+          big={!web}
           tone="quiet"
           icon="wallet"
+          style={web ? { alignSelf: "stretch" } : undefined}
           label={busy === "phantom" ? s("welcome.waitingPhantom") : s("welcome.phantom")}
           disabled={busy !== null || web}
           accessibilityHint={live ? s("welcome.phantomHint") : s("welcome.phantomHintPractice")}

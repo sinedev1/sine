@@ -193,3 +193,19 @@ test("neither window has 50 trades (or the count is unknown): no flow bar, only 
   assert.deepEqual(P.pulseView(onlyThin), { kind: "note", line: "Few trades." });
   assert.equal(P.fromLine(onlyThin), null);
 });
+
+test("the summary sentence never repeats a fact the card already shows", () => {
+  const top = "16 of the 50 most profitable Hyperliquid traders this month hold SOL: 4 long, 12 short.";
+  const flow = "Sellers took 62% of SOL perp volume over the last 12 minutes (180 trades).";
+  const book = "The SOL order book within 1% of price holds more bids than asks, 54% to 46%.";
+  // every block shown: no summary
+  assert.equal(P.pulseSummary(P.toPulse({ ...full, reading: [top, flow, book] })), null);
+  // flow too thin for a bar: a flow reading would add something, but the backend only writes one with enough trades
+  const thin = P.toPulse({ ...full, flow: { ...full.flow, trades: 10 }, spot_flow: null, book: null, reading: [top, flow] });
+  assert.equal(P.pulseSummary(thin), flow);
+  // the book missing from the card: its reading is not a repeat
+  assert.equal(P.pulseSummary(P.toPulse({ ...full, book: null, reading: [top, book] })), book);
+  // no blocks: the note line, as before
+  assert.equal(P.pulseSummary(P.toPulse({ notes: ["Few trades."] })), "Few trades.");
+  assert.equal(P.pulseSummary(null), null);
+});

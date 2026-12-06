@@ -9,7 +9,8 @@
  * bottom by `useTabBarSpace()` so nothing hides behind it.
  */
 import { useEffect, type ComponentProps } from "react";
-import { Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { Platform, View, type ViewStyle } from "react-native";
+import { useAppFrame } from "./AppFrame";
 import type { Tabs } from "expo-router";
 import Animated, { interpolate, interpolateColor, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -109,7 +110,7 @@ function TabItem({
 
 export function FloatingTabBar({ state, descriptors, emitter, navigateToTab, insets, icons }: BarProps & { icons: Record<string, IconName> }) {
   const reduced = useReducedMotion();
-  const { width: screenW } = useWindowDimensions();
+  const { width: screenW } = useAppFrame();
   const pos = useSharedValue(state.index);
   const slot = useSharedValue(0);
   useEffect(() => {

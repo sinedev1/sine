@@ -65,10 +65,11 @@ export function EmptyState({ line, action, onAction }: { line: string; action?: 
 export const LIQ_WARN_PCT = 15;
 
 /**
- * An open position as one row: coin logo, market, side and leverage with the
- * distance to liquidation, the result. The distance is risk, so it always
- * shows (hiding the numbers hides only the result); within `warnPct` it turns
- * the warning tone, as on the You tab.
+ * An open position as one row: coin logo, then the market with its side and
+ * leverage on the first line and the distance to liquidation on its own
+ * second line, the result at the right. The distance is risk, so it always
+ * shows in full (hiding the numbers hides only the result); within `warnPct`
+ * it turns the warning tone, as on the You tab.
  */
 export function OpenRow({ p, hidePnl, onPress, first, warnPct = LIQ_WARN_PCT, roomy }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean; warnPct?: number; roomy?: boolean }) {
   const dist = p.liquidation_distance_pct;
@@ -82,19 +83,28 @@ export function OpenRow({ p, hidePnl, onPress, first, warnPct = LIQ_WARN_PCT, ro
       onPress={onPress}
       accessibilityLabel={[p.market, `${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`, distLine].filter(Boolean).join(", ")}
       lead={<TokenIcon symbol={p.market} size={40} />}
-      title={p.market}
+      title={<MarketSide market={p.market} side={toSide(p.side)} leverage={p.leverage} />}
       sub={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
-          <SideTag side={toSide(p.side)} amplitude={p.leverage} />
-          {distLine && (
-            <T testID="open-row-liq" step="small" tone={near ? C.trough : C.inkSoft} weight={near ? "medium" : "regular"} figures numberOfLines={1} style={{ flexShrink: 1 }}>
-              {`· ${distLine}`}
-            </T>
-          )}
-        </View>
+        distLine ? (
+          <T testID="open-row-liq" step="small" tone={near ? C.trough : C.inkSoft} weight={near ? "medium" : "regular"} figures>
+            {distLine}
+          </T>
+        ) : undefined
       }
       right={<Pnl value={p.unrealized_pnl_usd} hidden={hidePnl || p.hidden} />}
     />
+  );
+}
+
+/** A position row's first line: the ticker (never cut) and the side tag, which drops under it if the row is too narrow. */
+export function MarketSide({ market, side, leverage }: { market: string; side: Side; leverage: number | null }) {
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: 2 }}>
+      <T step="body" weight="medium">
+        {market}
+      </T>
+      {leverage !== null && <SideTag side={side} amplitude={leverage} />}
+    </View>
   );
 }
 

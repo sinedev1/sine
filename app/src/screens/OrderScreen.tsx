@@ -13,7 +13,7 @@
  * confirmed locks the dialog (see PendingDialog): it can never be sent twice.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useWindowDimensions, View, type ViewStyle } from "react-native";
+import { View, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,6 +23,7 @@ import type { OrderRequest } from "../api/types";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { AmplitudeSlider } from "../components/AmplitudeSlider";
+import { useAppFrame } from "../components/AppFrame";
 import { Choice, goBack, HiddenValue, ScreenHeader, Segmented, TextField } from "../components/controls";
 import { NumberPad } from "../components/NumberPad";
 import { Sheet, useToast } from "../components/overlays";
@@ -72,7 +73,7 @@ export function OrderScreen({
   initialMargin?: string | null;
 }) {
   const insets = useSafeAreaInsets();
-  const { height: winH } = useWindowDimensions();
+  const { height: winH } = useAppFrame();
   const session = useSession();
   const account = useAccount();
   const hidden = useHidden();
@@ -246,7 +247,7 @@ export function OrderScreen({
           ring((st as St).focused),
         ]}
       >
-        <T step="small" tone={C.ink} figures numberOfLines={1} style={{ flexShrink: 1 }}>
+        <T step="small" tone={C.ink} figures style={{ flexShrink: 1, textAlign: "center" }}>
           {s("order.summary", { size: sizeText(symbol, size), asset: symbol, price: priceText(symbol, liquidation) })}
         </T>
         <Icon name="info" size={16} color={C.inkSoft} />
@@ -547,7 +548,7 @@ function PlanRow({ plan, onPress }: { plan: PrePlan; onPress: () => void }) {
       style={(st) => [{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 36, maxWidth: "100%", paddingHorizontal: space[2] } as ViewStyle, ring((st as St).focused)]}
     >
       <Icon name={filled ? "check" : "agent"} size={16} color={filled ? C.ink : C.inkSoft} />
-      <T step="small" tone={filled ? C.ink : C.inkSoft} numberOfLines={1} style={{ flexShrink: 1, fontStyle: why ? "italic" : "normal" }}>
+      <T step="small" tone={filled ? C.ink : C.inkSoft} numberOfLines={2} style={{ flexShrink: 1, fontStyle: why ? "italic" : "normal" }}>
         {line}
       </T>
       {!filled && (

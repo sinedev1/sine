@@ -6,6 +6,7 @@
  * The gear opens settings.
  * Risk is never hidden: the closing-line sentence always shows.
  */
+import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import type { ReframedPosition } from "../../api/types";
@@ -13,12 +14,13 @@ import { Icon } from "../../brand/Icon";
 import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListLabel, ListRow, TabPage, Toggle } from "../../components/controls";
 import { useToast } from "../../components/overlays";
-import { ClosedRow, EmptyState, Pnl, SideTag, toSide } from "../../components/Positions";
+import { ClosedRow, EmptyState, MarketSide, Pnl, toSide } from "../../components/Positions";
 import { Badge, IconButton, LiveBadge, T } from "../../components/primitives";
 import { ErrorState } from "../../components/status";
 import { Card, HeroField } from "../../components/surface";
 import { Arrive, RowsSkeleton, Skeleton } from "../../lib/motion";
 import { money, pctFromPct, pnlText } from "../../lib/format";
+import { fitFontSize } from "../../lib/hooks";
 import { waveName } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
 import { useHidden, useSession } from "../../session/SessionProvider";
@@ -33,17 +35,10 @@ function PlanRow({ r, leverage, distance, first }: { r: ReframedPosition; levera
       first={first}
       onPress={() => router.push({ pathname: "/market/[symbol]", params: { symbol: r.market } })}
       lead={<TokenIcon symbol={r.market} size={40} />}
-      title={
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <T step="body" weight="medium" numberOfLines={1}>
-            {waveName(r.market)}
-          </T>
-          {leverage !== null && <SideTag side={toSide(r.side)} amplitude={leverage} />}
-        </View>
-      }
-      // risk is never hidden
+      title={<MarketSide market={waveName(r.market)} side={toSide(r.side)} leverage={leverage} />}
+      // risk is never hidden, and never cut: on its own line, wrapping if it must
       sub={
-        <T step="small" tone={LEVEL_TONE[r.liquidation.level]} weight={r.liquidation.level === "ok" ? "regular" : "medium"} figures numberOfLines={distance !== null ? 1 : 2}>
+        <T step="small" tone={LEVEL_TONE[r.liquidation.level]} weight={r.liquidation.level === "ok" ? "regular" : "medium"} figures>
           {distance !== null ? s("pos.fromLine", { pct: pctFromPct(distance, 1) }) : r.liquidation.sentence}
         </T>
       }
@@ -63,6 +58,7 @@ export default function YouTab() {
   const positions = rf?.positions ?? [];
   const total = rf?.portfolio.total_pnl_usd ?? null;
   const equity = portfolio.data?.account.equity_usd ?? null;
+  const [figureW, setFigureW] = useState(0);
 
   const gear = <IconButton icon="settings" label={s("you.settings")} size={44} onPress={() => router.push("/settings")} />;
 
@@ -87,9 +83,19 @@ export default function YouTab() {
         <>
           <Arrive>
             <HeroField testID="you-hero" style={{ marginTop: space[3], gap: space[2] }}>
-              <T step="small" tone={onHero.soft}>
-                {s("pf.overall")}
-              </T>
+              {/* the label with the percent beside it; the figure gets the whole width below */}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                <T step="small" tone={onHero.soft}>
+                  {s("pf.overall")}
+                </T>
+                {!rf.portfolio.hidden && total !== null && rf.portfolio.total_pnl_pct != null && (
+                  <View style={{ height: 24, paddingHorizontal: space[2], borderRadius: radius.round, justifyContent: "center", backgroundColor: total >= 0 ? C.crestSoft : C.troughSoft }}>
+                    <T step="small" weight="semibold" tone={total >= 0 ? C.crest : C.trough} figures>
+                      {`${total >= 0 ? "+" : "\u2212"}${pctFromPct(Math.abs(rf.portfolio.total_pnl_pct))}`}
+                    </T>
+                  </View>
+                )}
+              </View>
               {rf.portfolio.hidden ? (
                 <HiddenValue step="subtitle" />
               ) : total === null ? (
@@ -97,18 +103,20 @@ export default function YouTab() {
                   {s("pos.pnlUnknown")}
                 </T>
               ) : (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }} onLayout={(e) => setFigureW(e.nativeEvent.layout.width - 28 - space[2])}>
                   <Icon name={total >= 0 ? "arrow-up" : "arrow-down"} size={28} color={total >= 0 ? C.crest : C.trough} />
-                  <T step="title" tone={onHero.text} figures numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ flexShrink: 1 }}>
+                  {/* shrinks to fit on one line (the web has no adjustsFontSizeToFit) */}
+                  <T
+                    step="title"
+                    tone={onHero.text}
+                    figures
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.6}
+                    style={{ flexShrink: 1, fontSize: fitFontSize(pnlText(total), figureW, 36, 22), lineHeight: Math.round(fitFontSize(pnlText(total), figureW, 36, 22) * 1.15) }}
+                  >
                     {pnlText(total)}
                   </T>
-                  {rf.portfolio.total_pnl_pct != null && (
-                    <View style={{ height: 26, paddingHorizontal: space[2], borderRadius: radius.round, justifyContent: "center", backgroundColor: total >= 0 ? C.crestSoft : C.troughSoft }}>
-                      <T step="small" weight="semibold" tone={total >= 0 ? C.crest : C.trough} figures>
-                        {`${total >= 0 ? "+" : "\u2212"}${pctFromPct(Math.abs(rf.portfolio.total_pnl_pct))}`}
-                      </T>
-                    </View>
-                  )}
                 </View>
               )}
               {rf.plan_score?.sentence ? (

@@ -27,3 +27,14 @@ export function useNow(ms: number): number {
   }, [ms]);
   return now;
 }
+
+/**
+ * A font size that fits `text` on one line in `width` points: `max` when it
+ * fits, else smaller, never under `min`. For the web, where
+ * adjustsFontSizeToFit does nothing; native keeps that too. `em` is a
+ * generous average glyph width for figures in the brand face.
+ */
+export function fitFontSize(text: string, width: number, max: number, min: number, em = 0.62): number {
+  if (!(width > 0) || text.length === 0) return max;
+  return Math.max(min, Math.min(max, Math.floor(width / (text.length * em))));
+}
