@@ -99,12 +99,13 @@ test("challengeHosts: once per position with a plan, on the newest card for it",
   assert.deepEqual([...H.challengeHosts(msgs, [])], []);
 });
 
-test("leverage set: the position's own and the nearest common steps, at most four, lowest first", () => {
-  assert.deepEqual(K.leverageSet(10), [3, 5, 10, 20]);
-  assert.deepEqual(K.leverageSet(3), [2, 3, 5, 10]);
-  assert.deepEqual(K.leverageSet(7.5), [3, 5, 7.5, 10]);
+test("leverage set: the position's own and the nearest common steps, three, lowest first", () => {
+  assert.deepEqual(K.leverageSet(10), [5, 10, 20]);
+  assert.deepEqual(K.leverageSet(3), [2, 3, 5]);
+  assert.deepEqual(K.leverageSet(7.5), [5, 7.5, 10]);
+  assert.deepEqual(K.leverageSet(15), [10, 15, 20]);
   assert.ok(K.leverageSet(40).every((x) => x <= 40));
-  assert.ok(K.leverageSet(40).length <= 4);
+  assert.ok(K.leverageSet(40).length <= 3);
 });
 
 const words = (k) => ({ "calc.chipHalf": "What if I close half?", "calc.chipLeverage": "Compare leverage", "calc.chipStress": "Stress test", "calc.chipStressAll": "Stress test my positions" })[k];

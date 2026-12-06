@@ -18,8 +18,11 @@ export interface IntentPosition {
   collateral_usd: number | null;
 }
 
-/** Default leverages to compare when the trader names fewer than two. */
-export const COMPARE_DEFAULTS = [2, 5, 10, 20] as const;
+/** Common leverages to compare when the trader names fewer than two: three columns fit a phone. */
+export const COMPARE_DEFAULTS = [2, 5, 10] as const;
+const COMPARE_STEPS = [2, 3, 5, 10, 20] as const;
+/** The position's own leverage with the two common steps nearest to it by ratio. */
+export const aroundOwn = (own: number): number[] => [own, ...COMPARE_STEPS.filter((x) => Math.abs(x - own) > 0.05).sort((a, b) => Math.abs(Math.log(a / own)) - Math.abs(Math.log(b / own))).slice(0, 2)];
 /** Margin for a comparison when neither the message nor a position gives one. */
 export const COMPARE_DEFAULT_MARGIN = 100;
 
@@ -72,7 +75,7 @@ export function calcFromText(message: string, ctx: { focus: IntentPosition | nul
       let leverages = [...new Set(levs)];
       if (leverages.length < 2) {
         const own = p?.market === market && p.leverage ? Math.round(p.leverage * 10) / 10 : null;
-        leverages = [...new Set([...(own ? [own] : []), ...leverages, ...COMPARE_DEFAULTS])].slice(0, MAX_LEVERAGES);
+        leverages = [...new Set([...leverages, ...(own ? aroundOwn(own) : COMPARE_DEFAULTS)])].slice(0, 3);
       }
       if (margin > 0) return { kind: 'compare_leverage', market, side, margin_usd: margin, leverages: leverages.slice(0, MAX_LEVERAGES).sort((a, b) => a - b) };
     }

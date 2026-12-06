@@ -41,13 +41,14 @@ export type CalcChip = { key: CalcChipKey; question: string; request: CalcReques
 const STEPS = [2, 3, 5, 10, 20];
 
 /**
- * Up to four leverages to compare for a position: its own, and the common
- * steps nearest to it (by ratio), lowest first. Never more than `max`.
+ * Three leverages to compare for a position: its own, and the two common
+ * steps nearest to it (by ratio), lowest first. Three columns fit a phone;
+ * four do not. Never more than `max`.
  */
 export function leverageSet(current: number, max = 20): number[] {
   const own = Math.round(current * 10) / 10;
   const steps = STEPS.filter((x) => x <= Math.max(max, 2) && Math.abs(x - own) > 0.05);
-  const near = [...steps].sort((a, b) => Math.abs(Math.log(a / own)) - Math.abs(Math.log(b / own)) || a - b).slice(0, 3);
+  const near = [...steps].sort((a, b) => Math.abs(Math.log(a / own)) - Math.abs(Math.log(b / own)) || a - b).slice(0, 2);
   return [...new Set([...(own > 0 ? [own] : []), ...near])].sort((a, b) => a - b);
 }
 

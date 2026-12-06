@@ -144,7 +144,7 @@ describe('calculator questions in chat', () => {
   it('recognises the calculator questions and fills them from the position', () => {
     expect(calcFromText('What if I close half?', ctx)).toEqual({ kind: 'partial_close', position_id: 'p1', close_pct: 50 });
     expect(calcFromText('close 25% of my SOL', ctx)).toEqual({ kind: 'partial_close', position_id: 'p1', close_pct: 25 });
-    expect(calcFromText('Compare leverage', ctx)).toEqual({ kind: 'compare_leverage', market: 'SOL', side: 'long', margin_usd: 100, leverages: [2, 5, 10, 20] });
+    expect(calcFromText('Compare leverage', ctx)).toEqual({ kind: 'compare_leverage', market: 'SOL', side: 'long', margin_usd: 100, leverages: [5, 10, 20] });
     expect(calcFromText('2x vs 5x on ETH short with $50', ctx)).toEqual({ kind: 'compare_leverage', market: 'ETH', side: 'short', margin_usd: 50, leverages: [2, 5] });
     expect(calcFromText('What will funding cost me over 3 days?', ctx)).toEqual({ kind: 'funding_cost', position_id: 'p1', hours: 72 });
     expect(calcFromText('Stress test', ctx)).toEqual({ kind: 'stress', position_id: 'p1', moves_pct: [-10, -5, -2, 2, 5, 10] });

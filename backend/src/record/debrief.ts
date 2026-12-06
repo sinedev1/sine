@@ -10,7 +10,8 @@ import type { Side } from '../perps/types.js';
 import { heldLabel } from './math.js';
 
 const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
-const fmtSize = (x: number) => Number(x.toPrecision(6)).toString();
+/** Three significant figures, never fewer than the whole number: 3.25297 reads 3.25, 1234.5 reads 1,235. */
+const fmtSize = (x: number) => Number(x.toPrecision(Math.max(3, Math.floor(Math.log10(Math.abs(x) || 1)) + 1))).toLocaleString('en-US', { maximumFractionDigits: 8 });
 
 export type DebriefEventKind = 'opened' | 'added' | 'reduced' | 'alert' | 'plan_changed' | 'closed';
 export interface DebriefEvent {
