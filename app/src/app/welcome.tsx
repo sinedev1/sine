@@ -18,7 +18,7 @@ import { Button, LinkButton, QuietTag, T } from "../components/primitives";
 import { Arrive } from "../lib/motion";
 import { useSession } from "../session/SessionProvider";
 import { t as s, type StringKey } from "../strings";
-import { color as C, radius, space } from "../theme/tokens";
+import { color as C, elevation, radius, space } from "../theme/tokens";
 import { tradeMessage } from "../trading/messages";
 import type { WalletKind } from "../wallet/types";
 
@@ -34,7 +34,7 @@ function ExampleNote() {
     <View
       accessible
       accessibilityLabel={`${s("welcome.exampleTag")}. ${s("welcome.exampleTitle")}. ${s("welcome.exampleBody")}`}
-      style={{ padding: space[4], borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, backgroundColor: C.sand, gap: space[1] }}
+      style={{ padding: space[4], borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, backgroundColor: C.shell, gap: space[1], ...elevation.raised }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginBottom: space[1] }}>
         <Icon name="agent" size={14} color={C.hero} />

@@ -1,12 +1,13 @@
 /**
- * Wallet: the account in one place. Account value, cash available to trade,
+ * Wallet: the account in one place. Account value on the indigo hero; cash available to trade,
  * margin in open positions and the result on them, then the breakdown
  * (closed results, fees, funding, starting balance), all from GET /portfolio
  * via AccountProvider. Practice or real is said plainly: play money on paper;
  * with Phantom, the Phoenix account's USDC and the wallet address
  * (GET /venue/account), with a row to the venue screen for deposits.
  * Activity is the closed positions. The hide-numbers setting applies as on
- * You; margin health (risk) always shows.
+ * You; margin health (risk) always shows. Each group of figures sits on its
+ * own raised card.
  */
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -18,12 +19,13 @@ import { HiddenValue, ListLabel, ListRow, Page } from "../components/controls";
 import { ClosedRow, EmptyState } from "../components/Positions";
 import { Badge, LiveBadge, T } from "../components/primitives";
 import { ErrorState } from "../components/status";
+import { Card, HeroField } from "../components/surface";
 import { money, moneyParts, pctText, pnlText } from "../lib/format";
 import { Arrive, RowsSkeleton, SettleText, Skeleton } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, font, radius, space, text } from "../theme/tokens";
+import { color as C, font, onHero, radius, space, text } from "../theme/tokens";
 
 const short = (a: string) => (a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 
@@ -98,41 +100,52 @@ export default function WalletScreen() {
       ) : (
         <>
           <Arrive>
-            <View style={{ marginTop: space[3], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
+            <HeroField testID="wallet-hero" style={{ marginTop: space[3], gap: space[2] }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                <T step="small" tone={C.inkSoft}>
+                <T step="small" tone={onHero.soft}>
                   {s("wallet.value")}
                 </T>
-                {live ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
+                {live ? <LiveBadge onDark label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
               </View>
               {hidden.balances || (equity === null && serverHid) ? (
-                <View style={{ height: 44, justifyContent: "center" }}>
-                  <HiddenValue step="subtitle" />
+                <View style={{ height: 52, justifyContent: "center" }}>
+                  <HiddenValue step="subtitle" onDark />
                 </View>
               ) : parts ? (
-                <SettleText value={equity} testID="wallet-value" accessibilityLabel={`${s("wallet.value")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
+                <SettleText
+                  value={equity}
+                  base={onHero.text}
+                  up={C.crestSoft}
+                  down={C.troughSoft}
+                  testID="wallet-value"
+                  accessibilityLabel={`${s("wallet.value")}: ${money(equity!)}`}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                  style={[text("title", { size: 44 }), { fontVariant: ["tabular-nums"] }]}
+                >
                   {parts.whole}
-                  <T style={{ fontSize: 22, lineHeight: text("title", { size: 40 }).lineHeight, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
+                  <T style={{ fontSize: 24, lineHeight: text("title", { size: 44 }).lineHeight, fontFamily: font.medium, color: onHero.soft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
                 </SettleText>
               ) : (
-                <T step="subtitle" tone={C.inkSoft}>
+                <T step="subtitle" tone={onHero.soft}>
                   {s("wallet.notReported")}
                 </T>
               )}
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2], marginTop: space[1] }}>
-                <Icon name={live ? "wallet" : "info"} size={16} color={C.inkSoft} />
-                <T step="small" tone={C.inkSoft} style={{ flex: 1 }}>
-                  <T step="small" weight="medium">
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2], marginTop: space[2] }}>
+                <Icon name={live ? "wallet" : "info"} size={16} color={onHero.soft} />
+                <T step="small" tone={onHero.soft} style={{ flex: 1 }}>
+                  <T step="small" weight="medium" tone={onHero.text}>
                     {live ? s("wallet.realTitle") : s("wallet.practiceTitle")}.{" "}
                   </T>
                   {live ? s("wallet.realLine") : s("wallet.practiceLine")}
                 </T>
               </View>
-            </View>
+            </HeroField>
           </Arrive>
 
           <Arrive index={1}>
-            <View style={{ marginTop: space[3] }}>
+            <Card style={{ marginTop: space[5] }}>
               <Fig first label={s("wallet.cash")}>
                 {bal(a.cash_balance_usd)}
               </Fig>
@@ -140,19 +153,19 @@ export default function WalletScreen() {
               <Fig label={s("wallet.unrealized")}>{result(a.unrealized_pnl_usd)}</Fig>
               {/* risk is never hidden */}
               <Fig label={s("wallet.health")}>{s("wallet.healthValue", { pct: pctText(Math.max(0, Math.min(1, a.margin_health)), 0) })}</Fig>
-            </View>
+            </Card>
           </Arrive>
 
           <Arrive index={2}>
             <ListLabel label={s("wallet.breakdown")} />
-            <View>
+            <Card>
               <Fig first label={s("wallet.realized")}>
                 {result(a.realized_pnl_usd)}
               </Fig>
               <Fig label={s("wallet.fees")}>{bal(a.fees_paid_usd)}</Fig>
               <Fig label={funding !== null && funding < 0 ? s("wallet.fundingGot") : s("wallet.fundingPaid")}>{bal(funding === null ? null : Math.abs(funding))}</Fig>
               <Fig label={s("wallet.start")}>{bal(a.starting_balance_usd)}</Fig>
-            </View>
+            </Card>
           </Arrive>
 
           <Arrive index={3}>
@@ -166,7 +179,7 @@ export default function WalletScreen() {
                   {s("wallet.venueFailed")}
                 </T>
               ) : (
-                <View>
+                <Card>
                   {v.registered ? (
                     <>
                       <Fig first label={s("wallet.usdc")}>
@@ -184,9 +197,11 @@ export default function WalletScreen() {
                       {short(v.wallet || wallet?.address || "")}
                     </T>
                   </Fig>
-                </View>
+                </Card>
               )}
+              <Card style={{ marginTop: space[3] }}>
               <ListRow
+                first
                 testID="wallet-venue"
                 onPress={() => router.push("/venue")}
                 lead={
@@ -198,6 +213,7 @@ export default function WalletScreen() {
                 sub={s("wallet.venueRowLine")}
                 right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
               />
+              </Card>
             </>
           )}
 
@@ -207,7 +223,13 @@ export default function WalletScreen() {
               {s("empty.history")}
             </T>
           ) : (
-            history.slice(0, 30).map((p, i) => <ClosedRow key={p.id} p={p} first={i === 0} hidePnl={hidden.pnl} />)
+            <Card testID="activity-card">
+              {history.slice(0, 30).map((p, i) => (
+                <Arrive key={p.id} small index={i}>
+                  <ClosedRow p={p} first={i === 0} hidePnl={hidden.pnl} />
+                </Arrive>
+              ))}
+            </Card>
           )}
           </Arrive>
         </>

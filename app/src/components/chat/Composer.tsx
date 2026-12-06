@@ -1,15 +1,18 @@
 /**
  * The bottom of the agent thread: optional suggestion chips, a calm note
  * (limit reached, not available), and one text field with a send button.
- * Sits above the tab bar; the screen's KeyboardAvoidingView lifts it.
+ * Sits above the tab bar; the screen's KeyboardAvoidingView lifts it. The
+ * bar is a shell dock with a soft shadow falling up onto the thread; the
+ * field is a paper well in it; send is the indigo primary with its sheen.
  */
 import { useState } from "react";
 import { Platform, ScrollView, TextInput, View, type ViewStyle } from "react-native";
 import { Icon } from "../../brand/Icon";
 import { Arrive, haptic, PressableScale } from "../../lib/motion";
 import { t as s } from "../../strings";
-import { color as C, font, num, radius, space, text } from "../../theme/tokens";
+import { color as C, dockShadow, font, gradient as G, num, radius, space, text, tinted } from "../../theme/tokens";
 import { ring, T } from "../primitives";
+import { GradientFill } from "../surface";
 
 type St = { pressed?: boolean; hovered?: boolean; focused?: boolean };
 
@@ -88,7 +91,7 @@ export function Composer({
     setValue("");
   };
   return (
-    <View style={{ paddingTop: space[2], paddingBottom: space[2], gap: space[2], backgroundColor: C.paper }}>
+    <View style={{ paddingTop: space[3], paddingBottom: space[2], gap: space[2], backgroundColor: C.shell, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, ...dockShadow }}>
       {chips && chips.length > 0 && !disabled && (
         <SuggestionChips
           items={chips}
@@ -110,9 +113,7 @@ export function Composer({
             paddingHorizontal: space[4],
             paddingVertical: Platform.OS === "ios" ? 10 : 6,
             borderRadius: 22,
-            backgroundColor: C.shell,
-            borderWidth: 1,
-            borderColor: C.sand,
+            backgroundColor: C.paper,
             opacity: disabled ? 0.6 : 1,
           }}
         >
@@ -153,6 +154,7 @@ export function Composer({
           accessibilityLabel={s("chat.send")}
           accessibilityState={{ disabled: !canSend }}
           hitSlop={4}
+          lift={canSend ? tinted(C.hero) : undefined}
           style={(st) => [
             {
               width: 44,
@@ -160,12 +162,17 @@ export function Composer({
               borderRadius: radius.round,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: canSend ? ((st as St).pressed ? C.heroDeep : C.ink) : C.stone,
+              backgroundColor: canSend ? ((st as St).pressed ? C.heroDeep : C.hero) : C.stone,
             } as ViewStyle,
             ring((st as St).focused),
           ]}
         >
-          <Icon name="arrow-up" size={20} color={C.paper} />
+          {(st) => (
+            <>
+              {canSend && !st.pressed && <GradientFill spec={G.buttonHero} radius={radius.round} />}
+              <Icon name="arrow-up" size={20} color={C.paper} />
+            </>
+          )}
         </PressableScale>
       </View>
     </View>

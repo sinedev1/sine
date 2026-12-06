@@ -15,7 +15,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, type IconName } from "../brand/Icon";
 import { t as s } from "../strings";
-import { color as C, duration, radius, space, TOUCH } from "../theme/tokens";
+import { color as C, duration, elevation, radius, space, TOUCH } from "../theme/tokens";
 import { LIFT, LIFT_SM, motion, sine } from "../lib/motion";
 import { Button, IconButton, ring, T } from "./primitives";
 
@@ -124,10 +124,9 @@ export function TipLayer({ children }: { children: ReactNode }) {
           style={{
             paddingVertical: space[3],
             paddingHorizontal: space[4],
-            borderWidth: 1,
-            borderColor: C.ink,
-            borderRadius: radius.md,
+            borderRadius: radius.lg,
             backgroundColor: C.shell,
+            ...elevation.floating,
           }}
         >
           <T step="small">{last}</T>
@@ -220,8 +219,9 @@ function ToastView({ item, onDismiss, onGone }: { item: ToastItem & { leaving?: 
           alignItems: "center",
           gap: space[3],
           padding: space[3],
-          borderRadius: radius.md,
+          borderRadius: radius.lg,
           backgroundColor: C.ink,
+          ...elevation.floating,
         },
         anim,
       ]}
@@ -337,10 +337,9 @@ export function ConfirmDialog(p: {
               paddingTop: space[7],
               paddingHorizontal: space[6],
               paddingBottom: space[6],
-              borderWidth: 1,
-              borderColor: C.ink,
-              borderRadius: radius.lg,
+              borderRadius: radius.xl,
               backgroundColor: C.paper,
+              ...elevation.overlay,
             },
             panel,
           ]}
@@ -404,8 +403,8 @@ export function ConfirmDialog(p: {
 /* ------------------------------------------------------------------ sheet */
 
 /**
- * A sheet that slides up from the bottom edge: paper, ink hairline on top,
- * radius 20 on the top corners, a grabber, the same scrim as the dialog.
+ * A sheet that slides up from the bottom edge: paper, lifted on the overlay
+ * shadow (no outline), radius 28 on the top corners, a grabber, the same scrim as the dialog.
  * It slides back down when closed, and a downward swipe on its top closes it.
  * Scrolls when tall.
  */
@@ -458,13 +457,11 @@ export function Sheet(p: { visible: boolean; title: string; onClose: () => void;
               width: "100%",
               maxWidth: 640,
               alignSelf: "center",
-              borderTopWidth: 1,
-              borderLeftWidth: 1,
-              borderRightWidth: 1,
-              borderColor: C.ink,
-              borderTopLeftRadius: radius.lg,
-              borderTopRightRadius: radius.lg,
+              borderTopLeftRadius: radius.xl,
+              borderTopRightRadius: radius.xl,
               backgroundColor: C.paper,
+              ...elevation.overlay,
+              shadowOffset: { width: 0, height: -8 },
             },
             panel,
           ]}

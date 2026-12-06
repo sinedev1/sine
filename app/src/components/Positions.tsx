@@ -10,6 +10,7 @@ import { TokenIcon } from "../brand/TokenIcon";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
 import { pctFromPct, pnlText } from "../lib/format";
+import { FlashBack } from "../lib/motion";
 import type { Side } from "../lib/trading";
 import { HiddenValue, ListRow } from "./controls";
 import { LinkButton, T } from "./primitives";
@@ -28,7 +29,7 @@ export function SideTag({ side, amplitude, step = "small" }: { side: Side; ampli
   );
 }
 
-/** A result: arrow and "Up $12.40", or the calm hidden state. */
+/** A result: arrow and "Up $12.40", or the calm hidden state. When it changes, a soft teal or red wash behind it settles away (FlashBack). */
 export function Pnl({ value, big, hidden }: { value: number | null; big?: boolean; hidden?: boolean }) {
   if (hidden) return <HiddenValue step={big ? "subtitle" : "body"} compact={!big} />;
   if (value === null)
@@ -40,12 +41,12 @@ export function Pnl({ value, big, hidden }: { value: number | null; big?: boolea
   const up = value >= 0;
   const tone = up ? C.crest : C.trough;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+    <FlashBack value={value} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
       <Icon name={up ? "arrow-up" : "arrow-down"} size={big ? 22 : 16} color={tone} />
       <T step={big ? "subtitle" : "body"} weight="medium" tone={tone} figures numberOfLines={1}>
         {pnlText(value)}
       </T>
-    </View>
+    </FlashBack>
   );
 }
 

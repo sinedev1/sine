@@ -1,6 +1,7 @@
 /**
- * Markets, the home tab: the account value large at the top (a tap opens the
- * wallet), your open positions as short rows, then every market GET /markets
+ * Markets, the home tab: the account value large at the top on the indigo
+ * hero with a slow drifting wave (a tap opens the wallet), your open
+ * positions as rows on one raised card, then every market GET /markets
  * returns, one row each, with a search field and Top / Movers / Funding sort
  * pills. A row opens that market's screen. The balance and the rows arrive
  * one after another on first load (never again on a poll); a sort change
@@ -9,7 +10,7 @@
  * CoinGecko attribution closes the list.
  */
 import { useCallback, useMemo, useState } from "react";
-import { Linking, Platform, Pressable, TextInput, View, type ViewStyle } from "react-native";
+import { Linking, Platform, Pressable, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { useMarkets } from "../../api/hooks";
 import type { MarketSummary } from "../../api/types";
@@ -19,15 +20,16 @@ import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListLabel, ListRow, Segmented, TabPage } from "../../components/controls";
 import { OpenRow } from "../../components/Positions";
 import { TipTag } from "../../components/overlays";
-import { Badge, LinkButton, LiveBadge, Pill, ring, T } from "../../components/primitives";
+import { Badge, LinkButton, LiveBadge, Pill, T } from "../../components/primitives";
+import { Card, HeroField } from "../../components/surface";
 import { ErrorState, StaleNote } from "../../components/status";
-import { Arrive, CrossFade, PressableScale, RowsSkeleton, SettleText } from "../../lib/motion";
+import { Arrive, CrossFade, RowsSkeleton, SettleText } from "../../lib/motion";
 import { money, moneyParts, pctFromPct, priceText } from "../../lib/format";
 import { isPracticeOnly, marketFacts, marketImage, n } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
 import { useHidden, useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, font, num, radius, space, text } from "../../theme/tokens";
+import { color as C, elevation, font, num, onHero, radius, space, text } from "../../theme/tokens";
 
 const openMarket = (symbol: string) => router.push({ pathname: "/market/[symbol]", params: { symbol } });
 
@@ -49,39 +51,43 @@ function Balance() {
   }
   const parts = equity !== null ? moneyParts(equity) : null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space[3], paddingTop: space[4], paddingBottom: space[2] }}>
-      <PressableScale
-        testID="balance-wallet"
-        dim
-        scaleTo={0.98}
-        onPress={() => router.push("/wallet")}
-        accessibilityRole="button"
-        accessibilityHint={s("home.openWallet")}
-        style={(st) => [{ flexShrink: 1, gap: space[1] } as ViewStyle, ring(st.focused)]}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <T step="small" tone={C.inkSoft}>
-            {s("home.balance")}
-          </T>
-          {live ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
-          <Icon name="chevron-right" size={16} color={C.inkSoft} />
-        </View>
+    <HeroField testID="balance-wallet" onPress={() => router.push("/wallet")} accessibilityHint={s("home.openWallet")} style={{ marginTop: space[3] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        <T step="small" tone={onHero.soft}>
+          {s("home.balance")}
+        </T>
+        {live ? <LiveBadge onDark label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
+        <View style={{ flex: 1 }} />
+        <Icon name="chevron-right" size={18} color={onHero.soft} />
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space[3], marginTop: space[3], minHeight: 56 }}>
         {balanceHidden ? (
-          <View style={{ height: 44, justifyContent: "center" }}>
-            <HiddenValue step="subtitle" />
+          <View style={{ height: 52, justifyContent: "center" }}>
+            <HiddenValue step="subtitle" onDark />
           </View>
         ) : parts ? (
-          <SettleText value={equity} testID="balance" accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`} numberOfLines={1} style={[text("title", { size: 40 }), { fontVariant: ["tabular-nums"] }]}>
+          <SettleText
+            value={equity}
+            base={onHero.text}
+            up={C.crestSoft}
+            down={C.troughSoft}
+            testID="balance"
+            accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
+            style={[text("title", { size: 44 }), { fontVariant: ["tabular-nums"], flexShrink: 1 }]}
+          >
             {parts.whole}
-            <T style={{ fontSize: 22, lineHeight: text("title", { size: 40 }).lineHeight, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
+            <T style={{ fontSize: 24, lineHeight: text("title", { size: 44 }).lineHeight, fontFamily: font.medium, color: onHero.soft, fontVariant: ["tabular-nums"] }}>{parts.fraction}</T>
           </SettleText>
         ) : (
-          <View style={{ height: 44 }} />
+          <View style={{ height: 52 }} />
         )}
-      </PressableScale>
-      {/* deposits exist only on the live venue; on a practice backend there is nowhere to deposit */}
-      {kind === "phantom" && live && <Pill icon="plus" label={s("home.deposit")} onPress={() => router.push("/venue")} />}
-    </View>
+        {/* deposits exist only on the live venue; on a practice backend there is nowhere to deposit */}
+        {kind === "phantom" && live && <Pill variant="light" icon="plus" label={s("home.deposit")} onPress={() => router.push("/venue")} />}
+      </View>
+    </HeroField>
   );
 }
 
@@ -124,7 +130,12 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
       testID={`market-${m.symbol}`}
       onPress={() => openMarket(m.symbol)}
       accessibilityLabel={`${m.symbol}, ${m.name}${practice ? `, ${s("market.practiceOnly")}` : ""}, ${m.price_usd === null ? "price not available" : priceText(m.symbol, m.price_usd)}${chg === null ? "" : `, ${up ? s("extra.rising") : s("extra.falling")} ${pctFromPct(Math.abs(chg))} today`}`}
-      lead={<TokenIcon symbol={m.symbol} size={40} image={marketImage(m)} />}
+      lead={
+        // the logo sits on a shell disc that lifts a little off the page
+        <View style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: C.shell, ...elevation.raised }}>
+          <TokenIcon symbol={m.symbol} size={40} image={marketImage(m)} />
+        </View>
+      }
       title={
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
           <T step="body" weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
@@ -139,17 +150,24 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
           <SettleText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>
             {m.price_usd === null ? "–" : priceText(m.symbol, m.price_usd)}
           </SettleText>
-          {chg !== null && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              <Icon name={up ? "arrow-up" : "arrow-down"} size={14} color={up ? C.crest : C.trough} />
-              <T step="small" weight="medium" tone={up ? C.crest : C.trough} figures>
-                {pctFromPct(Math.abs(chg))}
-              </T>
-            </View>
-          )}
+          {chg !== null && <ChangePill pct={chg} />}
         </View>
       }
     />
+  );
+}
+
+/** The 24h change as a small tinted pill: arrow, sign and figure on crestSoft or troughSoft (never colour alone). */
+function ChangePill({ pct }: { pct: number }) {
+  const up = pct >= 0;
+  const tone = up ? C.crest : C.trough;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 22, paddingLeft: 5, paddingRight: space[2], borderRadius: radius.round, backgroundColor: up ? C.crestSoft : C.troughSoft }}>
+      <Icon name={up ? "arrow-up" : "arrow-down"} size={12} color={tone} />
+      <T step="label" weight="semibold" tone={tone} figures>
+        {`${up ? "+" : "\u2212"}${pctFromPct(Math.abs(pct))}`}
+      </T>
+    </View>
   );
 }
 
@@ -217,14 +235,18 @@ export default function MarketsTab() {
           <Arrive index={1}>
             <ListLabel label={s("pos.title")} />
           </Arrive>
-          {account.open.map((p, i) => (
-            <Arrive key={p.id} index={i + 2}>
-              <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} warnPct={warnPct} onPress={() => openMarket(p.market)} />
-            </Arrive>
-          ))}
+          <Arrive index={2}>
+            <Card testID="open-card">
+              {account.open.map((p, i) => (
+                <Arrive key={p.id} small index={i + 2}>
+                  <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} warnPct={warnPct} onPress={() => openMarket(p.market)} />
+                </Arrive>
+              ))}
+            </Card>
+          </Arrive>
         </>
       )}
-      <Arrive index={1 + (account.open.length > 0 ? account.open.length + 1 : 0)}>
+      <Arrive index={account.open.length > 0 ? 3 : 1}>
         <ListLabel label={s("home.waves")} />
       </Arrive>
       {markets.loading && !markets.data ? (

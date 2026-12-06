@@ -12,7 +12,7 @@ import { haptic, useProgress } from "../../lib/motion";
 import { useAgentFeed } from "../../session/AgentFeedProvider";
 import { useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, duration, ease, font } from "../../theme/tokens";
+import { color as C, dockShadow, duration, ease, font } from "../../theme/tokens";
 
 /** A tab icon that swells a little while its tab is chosen: 320ms, swell ease, and it stays there (no pop, no overshoot). */
 function TabIcon({ name, color, focused }: { name: IconName; color: string; focused: boolean }) {
@@ -47,7 +47,8 @@ export default function TabsLayout() {
         transitionSpec: { animation: "timing", config: { duration: duration.base, easing: ease.swell } },
         tabBarActiveTintColor: C.ink,
         tabBarInactiveTintColor: C.inkSoft,
-        tabBarStyle: { height: 64 + Math.max(8, insets.bottom), paddingTop: 4, paddingBottom: Math.max(8, insets.bottom), backgroundColor: C.paper, borderTopColor: C.sand, borderTopWidth: 1, elevation: 0, shadowOpacity: 0 },
+        // the bar floats over the page: a shell fill and a soft shadow falling upward, no hard rule
+        tabBarStyle: { height: 64 + Math.max(8, insets.bottom), paddingTop: 4, paddingBottom: Math.max(8, insets.bottom), backgroundColor: C.shell, borderTopWidth: 0, ...dockShadow },
         tabBarLabelStyle: { fontFamily: font.medium, fontSize: 12, lineHeight: 16, letterSpacing: 0.2 },
         sceneStyle: { backgroundColor: C.paper },
       }}

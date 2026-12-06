@@ -13,8 +13,9 @@
 import { api, errorCode, ApiRequestError } from "./client";
 import type { CandlePool } from "./types";
 import { usePolled } from "./hooks";
+import { CANDLE_LIMIT_MAX, type IntervalId } from "../lib/chartView";
 
-export type CandleInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+export type CandleInterval = IntervalId;
 export const CANDLE_INTERVALS: { id: CandleInterval; label: string; spoken: string; history: "15m" | "1h" | "1d" }[] = [
   { id: "1m", label: "1m", spoken: "1 minute", history: "15m" },
   { id: "5m", label: "5m", spoken: "5 minutes", history: "15m" },
@@ -23,8 +24,13 @@ export const CANDLE_INTERVALS: { id: CandleInterval; label: string; spoken: stri
   { id: "4h", label: "4h", spoken: "4 hours", history: "1d" },
   { id: "1d", label: "1d", spoken: "1 day", history: "1d" },
 ];
-/** How many candles to ask for; the chart shows the newest ~56. */
-export const CANDLE_LIMIT = 60;
+/**
+ * How many candles to ask for: all the API serves (200). There is no paging
+ * (no "before"), so the chart pans and zooms within these, and zooming out
+ * further moves to a larger interval. The backend fetches and caches the full
+ * 200 whatever the limit, so asking for all of them costs nothing extra.
+ */
+export const CANDLE_LIMIT = CANDLE_LIMIT_MAX;
 
 /** t is epoch milliseconds. */
 export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number | null };

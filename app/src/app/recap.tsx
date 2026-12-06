@@ -2,6 +2,8 @@
  * The recap (GET /digests/latest): one result for the period, where each plan
  * stands, anything that needs attention. Made on the cadence in settings;
  * "Make one now" asks for the current period (POST /digests).
+ * The result, the attention list and the plans each sit on a raised card and
+ * arrive one after another.
  */
 import { useState } from "react";
 import { View } from "react-native";
@@ -13,11 +15,13 @@ import { HiddenValue, Page, SectionTitle } from "../components/controls";
 import { EmptyState } from "../components/Positions";
 import { Button, LinkButton, T } from "../components/primitives";
 import { ErrorState, Loading } from "../components/status";
+import { Card, Surface } from "../components/surface";
+import { Arrive } from "../lib/motion";
 import { pnlText } from "../lib/format";
 import { waveName } from "../lib/markets";
 import { useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, radius, space } from "../theme/tokens";
+import { color as C, space } from "../theme/tokens";
 import { tradeMessage } from "../trading/messages";
 
 const STATUS: Record<string, { key: Parameters<typeof s>[0]; tone: string }> = {
@@ -53,7 +57,7 @@ export default function RecapScreen() {
   };
 
   return (
-    <Page title={s("nav.recap")} line={settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")} testID="recap">
+    <Page title={s("nav.recap")} line={settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")} testID="recap" arrive={false}>
       {settings?.digest_cadence === "off" && (
         <View style={{ marginTop: space[4], gap: space[2] }}>
           <T step="small" weight="medium">
@@ -72,7 +76,8 @@ export default function RecapScreen() {
         <EmptyState line={s("recap.none")} action={s("recap.changeCadence")} onAction={() => router.push("/settings")} />
       ) : (
         <>
-          <View style={{ marginTop: space[5], padding: space[5], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[2] }}>
+          <Arrive>
+          <Surface style={{ marginTop: space[5], padding: space[5], gap: space[2] }}>
             <T step="small" tone={C.inkSoft} figures>
               {s("recap.range", { from: day(d.period_start), to: day(d.period_end) })}
             </T>
@@ -92,30 +97,36 @@ export default function RecapScreen() {
                 {s("recap.counts", { opened: data.activity.opened, closed: data.activity.closed })}
               </T>
             )}
-          </View>
+          </Surface>
+          </Arrive>
 
-          <T step="bodyL" figures style={{ marginTop: space[5] }}>
-            {d.body}
-          </T>
+          <Arrive index={1}>
+            <T step="bodyL" figures style={{ marginTop: space[5] }}>
+              {d.body}
+            </T>
+          </Arrive>
 
           {(data.attention ?? []).length > 0 && (
-            <>
+            <Arrive index={2}>
               <SectionTitle title={s("recap.attention")} />
-              {data.attention!.map((a) => (
-                <T key={a} step="body" weight="medium" tone={C.trough} style={{ paddingVertical: space[2], borderTopWidth: 1, borderTopColor: C.sand }}>
-                  {a}
-                </T>
-              ))}
-            </>
+              <Card>
+                {data.attention!.map((a, i) => (
+                  <T key={a} step="body" weight="medium" tone={C.trough} style={{ paddingVertical: space[3], borderTopWidth: i ? 1 : 0, borderTopColor: C.sand }}>
+                    {a}
+                  </T>
+                ))}
+              </Card>
+            </Arrive>
           )}
 
           {(data.positions ?? []).length > 0 && (
-            <>
+            <Arrive index={3}>
               <SectionTitle title={s("recap.plans")} line={s("recap.plansLine")} />
-              {data.positions!.map((p) => {
+              <Card>
+              {data.positions!.map((p, i) => {
                 const st = STATUS[p.thesis.status] ?? STATUS.no_thesis;
                 return (
-                  <View key={p.position_id} style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: C.sand, gap: 2 }}>
+                  <View key={p.position_id} style={{ paddingVertical: space[4], borderTopWidth: i ? 1 : 0, borderTopColor: C.sand, gap: 2 }}>
                     <T step="body" weight="medium">
                       {waveName(p.market)} {p.side === "long" ? s("pos.onCrest").toLowerCase() : s("pos.inTrough").toLowerCase()}
                     </T>
@@ -130,7 +141,8 @@ export default function RecapScreen() {
                   </View>
                 );
               })}
-            </>
+              </Card>
+            </Arrive>
           )}
         </>
       )}

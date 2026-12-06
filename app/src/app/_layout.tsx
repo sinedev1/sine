@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   BricolageGrotesque_400Regular,
@@ -36,6 +37,8 @@ export default function RootLayout() {
   }, [ready]);
   if (!ready) return <View style={{ flex: 1, backgroundColor: C.paper }} />;
   return (
+    // gesture-handler's root: the market chart's pan, pinch and scrub run through it
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <View style={{ flex: 1, backgroundColor: C.paper }}>
@@ -63,5 +66,6 @@ export default function RootLayout() {
         </SessionProvider>
       </View>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

@@ -38,7 +38,7 @@ import { MAX_AMPLITUDE, maxMargin, quote as localQuote, type Side } from "../lib
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, duration, font, num, radius, space, text } from "../theme/tokens";
+import { color as C, duration, elevation, font, num, radius, space, text } from "../theme/tokens";
 import { execute, isLive } from "../trading/execute";
 import { codeOf, tradeMessage } from "../trading/messages";
 import { liveSend } from "../trading/useCloseFlow";
@@ -239,9 +239,14 @@ export function OrderScreen({
         accessibilityRole="button"
         accessibilityHint={s("order.detailsTitle")}
         hitSlop={8}
-        style={(st) => [{ flexDirection: "row", alignItems: "center", gap: space[1], minHeight: 32 }, ring((st as St).focused)]}
+        lift={SUMMARY_LIFT}
+        style={(st) => [
+          // the summary is the ticket's own figure: a small shell pill lifted off the page
+          { flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 36, maxWidth: "100%", paddingLeft: space[4], paddingRight: space[3], borderRadius: radius.round, backgroundColor: (st as St).pressed ? C.sand : C.shell } as ViewStyle,
+          ring((st as St).focused),
+        ]}
       >
-        <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ flexShrink: 1 }}>
+        <T step="small" tone={C.ink} figures numberOfLines={1} style={{ flexShrink: 1 }}>
           {s("order.summary", { size: sizeText(symbol, size), asset: symbol, price: priceText(symbol, liquidation) })}
         </T>
         <Icon name="info" size={16} color={C.inkSoft} />
@@ -522,6 +527,7 @@ export function OrderScreen({
 }
 
 const SEG = 112;
+const SUMMARY_LIFT = { ...elevation.raised, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } };
 
 /** "Why this trade?" as one quiet row; what was typed shows in place of the prompt. */
 function PlanRow({ plan, onPress }: { plan: PrePlan; onPress: () => void }) {

@@ -4,7 +4,8 @@
  * the answer; these only support it, so they stay compact and quiet.
  * On a reply that just arrived they rise in after the text, one after
  * another (small arrivals: 4px; with reduced motion they simply appear).
- * A missing figure is left out.
+ * A missing figure is left out. Cards are raised shell surfaces; the buttons
+ * are small shell pills with a lighter lift.
  */
 import { type ReactNode } from "react";
 import { View, type ViewStyle } from "react-native";
@@ -14,7 +15,7 @@ import { TokenIcon } from "../../brand/TokenIcon";
 import { pctFromPct, priceText } from "../../lib/format";
 import { Arrive, PressableScale } from "../../lib/motion";
 import { t as s } from "../../strings";
-import { color as C, duration, radius, space } from "../../theme/tokens";
+import { color as C, duration, elevation, radius, space } from "../../theme/tokens";
 import { SideTag, toSide } from "../Positions";
 import { ring, T } from "../primitives";
 
@@ -36,9 +37,7 @@ const cardStyle = (st: St): ViewStyle[] => [
     gap: space[3],
     paddingVertical: space[2] + 2,
     paddingHorizontal: space[3],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: C.sand,
+    borderRadius: radius.lg,
     backgroundColor: st.pressed || st.hovered ? C.sand : C.shell,
   },
   ring(st.focused) as ViewStyle,
@@ -66,6 +65,7 @@ function MarketCardView({ c, onOpen }: { c: MarketCard; onOpen: (symbol: string)
       accessibilityRole="button"
       accessibilityLabel={spoken}
       accessibilityHint={s("chat.cardOpenHint")}
+      lift={elevation.raised}
       style={(st) => cardStyle(st as St)}
     >
       <TokenIcon symbol={c.symbol} size={32} />
@@ -125,6 +125,7 @@ function PositionCardView({ c, onOpen }: { c: PositionCard; onOpen: (symbol: str
       accessibilityRole="button"
       accessibilityLabel={[`${c.market}, ${sideWord} ${c.leverage}×`, ...lines].join(", ")}
       accessibilityHint={s("chat.cardOpenHint")}
+      lift={elevation.raised}
       style={(st) => cardStyle(st as St)}
     >
       <TokenIcon symbol={c.market} size={32} />
@@ -176,6 +177,9 @@ const actionLook = (a: ChatAction): { icon: IconName; tone: string; hint: string
   }
 };
 
+/** a lighter lift than a card: a pill is small */
+const PILL_LIFT = { ...elevation.raised, shadowOpacity: 0.09, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } };
+
 export function ReplyActions({ actions, fresh, startIndex = 0, handlers }: { actions: ChatAction[]; fresh?: boolean; startIndex?: number; handlers: ActionHandlers }) {
   const shown = actions.filter(handlers.can);
   if (shown.length === 0) return null;
@@ -193,6 +197,7 @@ export function ReplyActions({ actions, fresh, startIndex = 0, handlers }: { act
               accessibilityLabel={a.label}
               accessibilityHint={look.hint}
               hitSlop={{ top: 4, bottom: 4 }}
+              lift={PILL_LIFT}
               style={(st) => [
                 {
                   minHeight: 36,
@@ -203,9 +208,7 @@ export function ReplyActions({ actions, fresh, startIndex = 0, handlers }: { act
                   paddingLeft: space[3],
                   paddingRight: space[3] + 2,
                   borderRadius: radius.round,
-                  borderWidth: 1,
-                  borderColor: C.stone,
-                  backgroundColor: (st as St).pressed || (st as St).hovered ? C.sand : C.paper,
+                  backgroundColor: (st as St).pressed || (st as St).hovered ? C.sand : C.shell,
                 } as ViewStyle,
                 ring((st as St).focused),
               ]}

@@ -16,9 +16,11 @@ import ArrowRight from "lucide-react-native/icons/arrow-right";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Bell from "lucide-react-native/icons/bell";
 import ChartCandlestick from "lucide-react-native/icons/chart-candlestick";
+import ChartLine from "lucide-react-native/icons/chart-line";
 import Check from "lucide-react-native/icons/check";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import ChevronsRight from "lucide-react-native/icons/chevrons-right";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleUserRound from "lucide-react-native/icons/circle-user-round";
 import Delete from "lucide-react-native/icons/delete";
@@ -58,6 +60,12 @@ const GLYPHS = {
   "check-circle": CircleCheck,
   "chevron-left": ChevronLeft,
   "chevron-right": ChevronRight,
+  /** back to the newest candle */
+  "chevrons-right": ChevronsRight,
+  /** the chart drawn as candles */
+  candles: ChartCandlestick,
+  /** the chart drawn as a line */
+  "line-chart": ChartLine,
   close: X,
   /** old name for long, kept for callers */
   crest: TrendingUp,

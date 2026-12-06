@@ -80,7 +80,76 @@ export const num: TextStyle = { fontVariant: ["tabular-nums"] };
 /** Space, 4px base. `space[4]` is 16. */
 export const space = [0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192] as const;
 
-export const radius = { none: 0, sm: 6, md: 12, lg: 20, round: 9999 } as const;
+export const radius = { none: 0, sm: 6, md: 12, lg: 20, xl: 28, round: 9999 } as const;
+
+/* ------------------------------------------------------------------ depth */
+/*
+ * The "Flat colour" rule was changed on 5 Dec 2026: surfaces may now lift.
+ * Depth is warm and soft: ink-tinted shadows at low opacity with a generous
+ * radius and a slight drop, never a grey-black edge. It marks hierarchy (the
+ * trader's own things, what floats over the page), not decoration.
+ *
+ * Performance: put a level on a view with a solid backgroundColor (iOS then
+ * draws the shadow from the shape and can rasterize it) and never animate
+ * shadowRadius per frame.
+ */
+
+/** The shadow colour: ink, warmed a little toward the paper so shadows read as paper shade, not grey. */
+const SHADE = "#2A2230";
+
+export type Elevation = {
+  shadowColor: string;
+  shadowOpacity: number;
+  shadowRadius: number;
+  shadowOffset: { width: number; height: number };
+  /** Android */
+  elevation: number;
+};
+
+/** Three levels. raised: cards on the page. floating: bars, the hero, toasts, things over content. overlay: sheets and dialogs. */
+export const elevation = {
+  raised: { shadowColor: SHADE, shadowOpacity: 0.07, shadowRadius: 14, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
+  floating: { shadowColor: SHADE, shadowOpacity: 0.11, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 6 },
+  overlay: { shadowColor: SHADE, shadowOpacity: 0.2, shadowRadius: 40, shadowOffset: { width: 0, height: 18 }, elevation: 16 },
+} as const satisfies Record<string, Elevation>;
+
+export type ElevationLevel = keyof typeof elevation;
+
+/** A soft shadow in a fill's own colour: under a primary button or the indigo hero, so it reads as coloured light, not a dark edge. */
+export function tinted(fill: string, level: "button" | "hero" = "button"): Elevation {
+  return level === "hero"
+    ? { shadowColor: fill, shadowOpacity: 0.32, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 }
+    : { shadowColor: fill, shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 4 };
+}
+
+/** A bar docked to the bottom edge (tab bar, composer): the shadow falls upward onto the content. */
+export const dockShadow: Elevation = { shadowColor: SHADE, shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: -4 }, elevation: 8 };
+
+/**
+ * Named surface gradients, from the palette only. `from` is the top (or the
+ * start of the angle), `to` the bottom. Button tops are the fill lifted a
+ * few percent toward the light, so text contrast stays as it was.
+ */
+export type GradientSpec = { from: string; to: string; fromOpacity?: number; toOpacity?: number; angle?: "down" | "diagonal" };
+
+export const gradient = {
+  /** the indigo hero field */
+  hero: { from: "#36419E", to: color.heroDeep, angle: "diagonal" },
+  /** a page that deepens from shell at the top to paper */
+  paper: { from: color.shell, to: color.paper, angle: "down" },
+  /** soft tints for a crest or trough moment */
+  crestSoft: { from: color.crestSoft, to: color.shell, angle: "diagonal" },
+  troughSoft: { from: color.troughSoft, to: color.shell, angle: "diagonal" },
+  /** primary buttons */
+  buttonHero: { from: "#3A45A0", to: color.hero, angle: "down" },
+  buttonCrest: { from: "#1A6F89", to: color.crest, angle: "down" },
+  buttonTrough: { from: "#B04232", to: color.trough, angle: "down" },
+  /** the user's chat bubble */
+  ink: { from: "#2C2A3B", to: color.ink, angle: "down" },
+} as const satisfies Record<string, GradientSpec>;
+
+/** Text on the indigo hero: paper, and a quieter paper for labels (about 9:1 and 6:1 on hero). */
+export const onHero = { text: color.paper, soft: "rgba(242, 236, 225, 0.76)", wave: color.paper } as const;
 
 export const line = { hairline: 1, rule: 2, icon: 2.25, waveFine: 1.5, wave: 3, waveBold: 8 } as const;
 

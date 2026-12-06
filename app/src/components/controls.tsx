@@ -10,7 +10,7 @@ import Animated, { interpolateColor, useAnimatedStyle } from "react-native-reani
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t as s } from "../strings";
-import { color as C, font, num, radius, space, text } from "../theme/tokens";
+import { color as C, elevation, font, num, radius, space, text } from "../theme/tokens";
 import { useSession } from "../session/SessionProvider";
 import { Arrive, haptic, motion, PressableScale, ScrollHairline, SlidingLabel, useProgress, useScrollHairline, useSlidingSelection } from "../lib/motion";
 import { Icon, type IconName } from "../brand/Icon";
@@ -152,7 +152,8 @@ export function Segmented<V extends string | number>({
           const b = sel.boxes[String(o.value)];
           return b ? <View key={`slot:${String(o.value)}`} pointerEvents="none" style={{ position: "absolute", top: 0, left: b.x, width: b.w, height, borderRadius: radius.round, backgroundColor: C.sand }} /> : null;
         })}
-      {sel.ready && <Animated.View pointerEvents="none" style={[{ position: "absolute", top: track ? 3 : 0, left: 0, height, borderRadius: radius.round, backgroundColor: fill }, sel.indicator]} />}
+      {/* on the track the paper fill is a small raised knob */}
+      {sel.ready && <Animated.View pointerEvents="none" style={[{ position: "absolute", top: track ? 3 : 0, left: 0, height, borderRadius: radius.round, backgroundColor: fill }, track ? KNOB_LIFT : null, sel.indicator]} />}
       {options.map((o) => {
         const on = o.value === value;
         const onTone = track ? (o.tone ?? C.ink) : C.paper;
@@ -201,6 +202,8 @@ export function Segmented<V extends string | number>({
     </View>
   );
 }
+
+const KNOB_LIFT = { ...elevation.raised, shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } };
 
 /** A text well on shell, like the margin well. */
 export function TextField({ multiline, style, prefix, ...rest }: TextInputProps & { prefix?: string }) {
@@ -252,7 +255,7 @@ export function TextField({ multiline, style, prefix, ...rest }: TextInputProps 
 }
 
 /** The calm hidden state for a number, with a one-tap reveal. */
-export function HiddenValue({ step = "body", compact }: { step?: "body" | "small" | "subtitle"; compact?: boolean }) {
+export function HiddenValue({ step = "body", compact, onDark }: { step?: "body" | "small" | "subtitle"; compact?: boolean; /** paper dots and words, for the indigo hero */ onDark?: boolean }) {
   const { setRevealed } = useSession();
   return (
     <Pressable
@@ -265,11 +268,11 @@ export function HiddenValue({ step = "body", compact }: { step?: "body" | "small
     >
       <View style={{ flexDirection: "row", gap: 3 }} accessible={false}>
         {[0, 1, 2].map((i) => (
-          <View key={i} style={{ width: step === "subtitle" ? 9 : 6, height: step === "subtitle" ? 9 : 6, borderRadius: 9, backgroundColor: C.stone }} />
+          <View key={i} style={{ width: step === "subtitle" ? 9 : 6, height: step === "subtitle" ? 9 : 6, borderRadius: 9, backgroundColor: onDark ? "rgba(242, 236, 225, 0.6)" : C.stone }} />
         ))}
       </View>
       {!compact && (
-        <T step={step === "subtitle" ? "small" : "label"} weight="medium" tone={C.inkSoft} style={{ textDecorationLine: "underline" }}>
+        <T step={step === "subtitle" ? "small" : "label"} weight="medium" tone={onDark ? C.paper : C.inkSoft} style={{ textDecorationLine: "underline" }}>
           {s("hide.show")}
         </T>
       )}

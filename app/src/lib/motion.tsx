@@ -31,6 +31,7 @@ import {
   type StyleProp,
   type TextProps,
   type TextStyle,
+  type ViewProps,
   type ViewStyle,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -48,7 +49,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
-import { color as C, duration, radius, space } from "../theme/tokens";
+import { color as C, duration, radius, space, type Elevation } from "../theme/tokens";
 
 /* ------------------------------------------------------------------ the rules */
 
@@ -121,16 +122,30 @@ export const PressableScale = forwardRef<
     /** also fade a little while pressed (rows) */
     dim?: boolean;
     haptic?: HapticKind;
+    /**
+     * A shadow that sinks while pressed: it tightens and fades a little with
+     * the dip (opacity and offset only, never the blur radius), so the
+     * surface reads as pressed into the page. Needs a solid backgroundColor.
+     */
+    lift?: Elevation;
   }
->(function PressableScale({ style, children, scaleTo = 0.97, dim, haptic: kind, onPress, onPressIn, onPressOut, onHoverIn, onHoverOut, onFocus, onBlur, ...rest }, ref) {
+>(function PressableScale({ style, children, scaleTo = 0.97, dim, haptic: kind, lift, onPress, onPressIn, onPressOut, onHoverIn, onHoverOut, onFocus, onBlur, ...rest }, ref) {
   const reduced = useReducedMotion();
   const [st, setSt] = useState<PressState>({ pressed: false, hovered: false, focused: false });
   const p = useSharedValue(0);
   const to = reduced ? 1 : scaleTo;
-  const anim = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - (1 - to) * p.value }],
-    opacity: dim ? 1 - 0.3 * p.value : 1,
-  }));
+  const anim = useAnimatedStyle(() => {
+    const base = {
+      transform: [{ scale: 1 - (1 - to) * p.value }],
+      opacity: dim ? 1 - 0.3 * p.value : 1,
+    };
+    if (!lift) return base;
+    return {
+      ...base,
+      shadowOpacity: lift.shadowOpacity * (1 - 0.5 * p.value),
+      shadowOffset: { width: 0, height: lift.shadowOffset.height * (1 - 0.6 * p.value) },
+    };
+  });
   const set = (k: keyof PressState, v: boolean) => setSt((s) => (s[k] === v ? s : { ...s, [k]: v }));
   const resolved = typeof style === "function" ? style(st) : style;
   return (
@@ -167,7 +182,7 @@ export const PressableScale = forwardRef<
         set("focused", false);
         onBlur?.(e);
       }}
-      style={[resolved, anim]}
+      style={[lift ? { shadowColor: lift.shadowColor, shadowRadius: lift.shadowRadius, elevation: lift.elevation } : null, resolved, anim]}
     >
       {typeof children === "function" ? children(st) : children}
     </APressable>
@@ -374,7 +389,15 @@ export function SlidingLabel({
  * with the rise ease. Only changes of `value` count, so a re-render with the
  * same price does nothing. With reduced motion the figure just changes.
  */
-export function SettleText({ value, base = C.ink, style, children, ...rest }: TextProps & { value: number | null; base?: string; style?: StyleProp<TextStyle> }) {
+export function SettleText({
+  value,
+  base = C.ink,
+  up = C.crest,
+  down = C.trough,
+  style,
+  children,
+  ...rest
+}: TextProps & { value: number | null; base?: string; /** the tint for a rise (light tints on the indigo hero) */ up?: string; down?: string; style?: StyleProp<TextStyle> }) {
   const reduced = useReducedMotion();
   const prev = useRef(value);
   const p = useSharedValue(0);
@@ -387,12 +410,83 @@ export function SettleText({ value, base = C.ink, style, children, ...rest }: Te
     p.value = withSequence(withTiming(1, { duration: duration.instant, easing: sine.swell }), withTiming(0, motion.settle));
   }, [value, reduced, p, dir]);
   const anim = useAnimatedStyle(() => ({
-    color: interpolateColor(p.value, [0, 1], [base, dir.value >= 0 ? C.crest : C.trough]),
+    color: interpolateColor(p.value, [0, 1], [base, dir.value >= 0 ? up : down]),
   }));
   return (
     <Animated.Text {...rest} style={[style, anim]}>
       {children}
     </Animated.Text>
+  );
+}
+
+/**
+ * A soft tint behind a live figure that is already in its own colour (a
+ * result in teal or red): when `value` changes the background washes to
+ * crestSoft on a rise or troughSoft on a fall over 120ms and settles back to
+ * clear over 400ms. Same rules as SettleText; still with reduced motion.
+ */
+export function FlashBack({ value, children, style }: { value: number | null; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const prev = useRef(value);
+  const p = useSharedValue(0);
+  const dir = useSharedValue(0);
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = value;
+    if (reduced || was === null || value === null || was === value) return;
+    dir.value = value > was ? 1 : -1;
+    p.value = withSequence(withTiming(1, { duration: duration.instant, easing: sine.swell }), withTiming(0, motion.settle));
+  }, [value, reduced, p, dir]);
+  const anim = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(p.value, [0, 1], ["rgba(250, 247, 241, 0)", dir.value >= 0 ? C.crestSoft : C.troughSoft]),
+  }));
+  return <Animated.View style={[{ borderRadius: radius.round, paddingHorizontal: 6, marginHorizontal: -6, paddingVertical: 2, marginVertical: -2 }, style, anim]}>{children}</Animated.View>;
+}
+
+/**
+ * A raised surface arriving: it rises and fades like `Arrive`, and its shadow
+ * starts a little longer and lighter, as if held above the page, then settles
+ * to `level` as it lands (opacity and offset only). Put the fill and radius in
+ * `style`; `enabled={false}` renders it at rest.
+ */
+export function SettleIn({
+  level,
+  enabled = true,
+  index = 0,
+  delay = 0,
+  lift = LIFT,
+  style,
+  children,
+  ...rest
+}: Omit<ViewProps, "style" | "children"> & {
+  level: Elevation;
+  enabled?: boolean;
+  index?: number;
+  delay?: number;
+  lift?: number;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const still = reduced || !enabled;
+  const v = useSharedValue(still ? 1 : 0);
+  const wait = Math.min(Math.max(0, index), STAGGER_MAX) * STAGGER + delay;
+  useEffect(() => {
+    if (still) return;
+    v.value = withDelay(wait, withTiming(1, motion.arrive));
+    // mount only, as useArrive
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const anim = useAnimatedStyle(() => ({
+    opacity: v.value,
+    transform: [{ translateY: (1 - v.value) * lift }],
+    shadowOpacity: level.shadowOpacity * (0.5 + 0.5 * v.value),
+    shadowOffset: { width: 0, height: level.shadowOffset.height * (2 - v.value) },
+  }));
+  return (
+    <Animated.View {...rest} style={[{ shadowColor: level.shadowColor, shadowRadius: level.shadowRadius, elevation: level.elevation }, style, anim]}>
+      {children}
+    </Animated.View>
   );
 }
 

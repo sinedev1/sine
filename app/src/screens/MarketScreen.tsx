@@ -1,15 +1,18 @@
 /**
- * One market, on one phone screen: the big price and its 24 hour move, what
- * the agent has to say here (how unusual today's move is, its latest note on
- * this market, and "Ask the agent"), the candle chart with small timeframe pills, your position here as one card,
- * then the Stats (funding, open interest, volume, ranges, venues; see
- * MarketStats) and the data attribution, all on the page with no extra tap.
- * Long and Short sit in a bar at the bottom; with a position open the bar
- * closes it.
+ * One market, on one phone screen: the price and its move (over the span on
+ * the chart once the chart has been moved, else today), then the chart, full
+ * width and about half the screen tall (a handle under it makes it taller or
+ * shorter), with the candle interval, range presets and candles-or-line under
+ * it. Then what the agent has to say here, your position here as one card,
+ * the Stats (see MarketStats) and the data attribution. Long and Short sit in
+ * a bar at the bottom; with a position open the bar closes it.
+ *
+ * The chart (CandleChart) pans, pinches and scrubs on its own; pinching
+ * changes the candle interval, which this screen loads and remembers. While
+ * the chart holds a finger the page does not scroll and the back swipe is off.
  *
  * Motion: the sections arrive one after another when the price first comes
- * in (price, the agent, the chart, your position, the stats); a timeframe
- * change dims the old candles and cross-fades the new ones in; a hairline
+ * in; while a new interval loads the old candles stay, dimmed; a hairline
  * fades in under the header on scroll.
  *
  * Rendering: the polls (price, candles, account) re-render this screen every
@@ -41,13 +44,15 @@ import { AlertDetailSheet } from "../components/chat/AlertDetail";
 import { ErrorState, StaleNote } from "../components/status";
 import { ThesisSheet } from "../components/ThesisSheet";
 import { Figure } from "../components/TradeDialogs";
-import { CandleChart, IntervalPills } from "../components/CandleChart";
+import { CandleChart, ChartHeightHandle, ChartToolbar, type ChartLevel, type ChartViewInfo } from "../components/CandleChart";
 import { WaveChart, type StagePosition } from "../components/WaveChart";
 import { money, pctFromPct, priceParts, priceText } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { Arrive, CrossFade, FadeTo, haptic, PressableScale, ScrollHairline, SettleText, Skeleton, useScrollHairline } from "../lib/motion";
+import { Arrive, haptic, PressableScale, ScrollHairline, SettleText, Skeleton, useScrollHairline } from "../lib/motion";
 import { isPracticeOnly, waveName } from "../lib/markets";
 import { historySeries } from "../lib/series";
+import { defaultSpanFor, rangeForSpan, spanLabel, type RANGES } from "../lib/chartView";
+import { getItem, setItem } from "../lib/storage";
 import { useAccount } from "../session/AccountProvider";
 import { useAgentFeed } from "../session/AgentFeedProvider";
 import type { AgentMessage } from "../api/types";
@@ -56,6 +61,12 @@ import { t as s } from "../strings";
 import { color as C, font, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
 
+
+/** The chart's height and look, kept across markets for this session (the height also across launches). */
+let lastChartH: number | null = null;
+let lastLine = false;
+let storedHeightRead = false;
+const CHART_H_KEY = "chartHeight";
 
 /** `openPlan`: a position id; its plan sheet opens once that position is on screen (from the agent's "write a plan" action). */
 export function MarketScreen({ symbol, openPlan = null }: { symbol: string; openPlan?: string | null }) {
@@ -69,10 +80,33 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const detail = useMarket(symbol);
   const now = useNow(30_000);
   const [interval, setIntervalId] = useState<CandleInterval>(rememberedInterval);
-  const pickInterval = (i: CandleInterval) => {
+  const pickInterval = useCallback((i: CandleInterval) => {
     rememberInterval(i);
     setIntervalId(i);
-  };
+  }, []);
+  // a range pill or the interval list sets the view; the zoom sets the interval on its own (autoInterval)
+  const [viewRequest, setViewRequest] = useState<{ span: number; key: number } | null>(null);
+  const [view, setView] = useState<ChartViewInfo | null>(null);
+  const [line, setLine] = useState(lastLine);
+  const [scrollLocked, setScrollLocked] = useState(false);
+  const pickRange = useCallback(
+    (r: (typeof RANGES)[number]) => {
+      pickInterval(r.interval);
+      setViewRequest((v) => ({ span: r.ms, key: (v?.key ?? 0) + 1 }));
+    },
+    [pickInterval],
+  );
+  const pickIntervalByHand = useCallback(
+    (i: CandleInterval) => {
+      pickInterval(i);
+      setViewRequest((v) => ({ span: defaultSpanFor(i), key: (v?.key ?? 0) + 1 }));
+    },
+    [pickInterval],
+  );
+  const pickLine = useCallback((on: boolean) => {
+    lastLine = on;
+    setLine(on);
+  }, []);
   const candles = useCandles(symbol, interval);
   // while a new timeframe loads, the old candles stay on screen, faded
   const candleRows = candles.data ? candles.data.candles : null;
@@ -119,14 +153,26 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
 
   // the plan's one line, when there is one
   const [reasoning, setReasoning] = useState<string | null>(null);
+  // the plan's price levels for the chart: its target and the price lines that would prove it wrong
+  const [planLevels, setPlanLevels] = useState<{ target: number | null; exits: number[] }>({ target: null, exits: [] });
   const planKey = position?.has_thesis ? position.id : null;
   useEffect(() => {
     setReasoning(null);
+    setPlanLevels({ target: null, exits: [] });
     if (!planKey) return;
     let alive = true;
     api
       .thesis(planKey)
-      .then((r) => alive && setReasoning(r.thesis?.reasoning ?? null))
+      .then((r) => {
+        if (!alive) return;
+        setReasoning(r.thesis?.reasoning ?? null);
+        const exits = (r.thesis?.invalidations ?? [])
+          .filter((x) => x.type === "price_level" && x.status === "active")
+          .map((x) => Number(x.params.price))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        const target = r.thesis?.target ?? null;
+        setPlanLevels({ target: target !== null && Number.isFinite(target) && target > 0 ? target : null, exits });
+      })
       .catch(() => {});
     return () => {
       alive = false;
@@ -172,9 +218,41 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const unknown = detail.error?.kind === "http" && detail.error.code === "unknown_market";
   const stale = !!d && !!detail.error && !unknown;
   const parts = price !== null ? priceParts(symbol, price) : null;
-  // the chart takes what is left on a phone: smaller when a position card is shown
-  // the chart takes what is left of one phone screen (about 40 to 45 percent), less when a position card is shown
-  const chartH = Math.round(Math.min(winH * 0.48, Math.max(200, winH - insets.top - insets.bottom - 400 - (position ? 160 : 0))));
+  // the chart is the main thing here: about half the screen by default; the handle under it makes it taller or shorter
+  const chartMin = 220;
+  const chartMax = Math.round(Math.max(360, winH * 0.75));
+  const chartDefault = Math.round(Math.min(560, Math.max(300, winH * 0.5)));
+  const [chartHPicked, setChartHPicked] = useState<number | null>(lastChartH);
+  useEffect(() => {
+    if (storedHeightRead) return;
+    storedHeightRead = true;
+    getItem(CHART_H_KEY).then((v) => {
+      const n = Number(v);
+      if (v && Number.isFinite(n)) {
+        lastChartH = n;
+        setChartHPicked((cur) => cur ?? n);
+      }
+    });
+  }, []);
+  const chartH = Math.round(Math.min(chartMax, Math.max(chartMin, chartHPicked ?? chartDefault)));
+  const saveChartH = useCallback((h: number) => {
+    lastChartH = h;
+    setItem(CHART_H_KEY, String(Math.round(h)));
+  }, []);
+  // entry, liquidation and plan lines on the chart (memoized on their numbers, so a poll does not redraw it)
+  const chartLevels = useMemo<ChartLevel[]>(() => {
+    if (!pSide) return [];
+    const out: ChartLevel[] = [{ price: pEntry, label: s("chart.entry"), tone: C.ink }];
+    if (pLiq !== null) out.push({ price: pLiq, label: s("chart.liquidation"), tone: C.trough });
+    if (planLevels.target !== null) out.push({ price: planLevels.target, label: s("chart.target"), tone: C.crest });
+    for (const p of planLevels.exits) out.push({ price: p, label: s("chart.planExit"), tone: C.hero });
+    return out;
+  }, [pSide, pEntry, pLiq, planLevels]);
+  // the change figure follows the chart once it has been moved: over the candles on screen, labelled with their span
+  const spanChange = view?.custom && view.change ? view.change : null;
+  const shownChange = spanChange ? spanChange.pct : change;
+  const shownRising = (shownChange ?? 0) >= 0;
+  const range = view ? rangeForSpan(view.span) : null;
   const order = (side: "crest" | "trough") => router.push({ pathname: "/order/[symbol]", params: { symbol, side: side === "crest" ? "long" : "short" } });
   const closeSheet = useCallback(() => setSheet(null), []);
   const closePlan = useCallback(() => setPlan(null), []);
@@ -211,8 +289,8 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
           <ErrorState failure={detail.error} onRetry={detail.refresh} />
         )
       ) : (
-        <Animated.ScrollView {...scrollProps} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
-          {/* price, or the held candle */}
+        <Animated.ScrollView {...scrollProps} scrollEnabled={!scrollLocked} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
+          {/* price, or the held candle; kept compact so the chart can be the main thing */}
           <Arrive>
           <SettleText
             value={scrub ? null : price}
@@ -220,70 +298,52 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.6}
-            style={[text("displayXl", { size: 52, line: 1.15 }), { fontVariant: ["tabular-nums"], marginTop: space[1] }]}
+            style={[text("displayXl", { size: 40, line: 1.15 }), { fontVariant: ["tabular-nums"] }]}
           >
             {(scrub ? priceParts(symbol, scrub.c) : parts).whole}
-            <T style={{ fontSize: 24, lineHeight: 60, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
+            <T style={{ fontSize: 20, lineHeight: 46, fontFamily: font.medium, color: C.inkSoft, fontVariant: ["tabular-nums"] }}>{(scrub ? priceParts(symbol, scrub.c) : parts).fraction}</T>
           </SettleText>
           {scrub ? (
             <T step="small" tone={C.inkSoft} figures numberOfLines={1} style={{ marginTop: space[1] }}>
-              {new Date(scrub.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · O {priceText(symbol, scrub.o)} H {priceText(symbol, scrub.h)} L {priceText(symbol, scrub.l)}
+              {new Date(scrub.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · O {priceText(symbol, scrub.o)} H {priceText(symbol, scrub.h)} L {priceText(symbol, scrub.l)} C {priceText(symbol, scrub.c)}
             </T>
-          ) : change !== null ? (
+          ) : shownChange !== null ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], marginTop: space[1] }}>
-              <Icon name={rising ? "arrow-up" : "arrow-down"} size={16} color={rising ? C.crest : C.trough} />
-              <T step="small" weight="medium" tone={rising ? C.crest : C.trough} figures>
-                {rising ? s("extra.rising") : s("extra.falling")} {pctFromPct(Math.abs(change))}
+              <Icon name={shownRising ? "arrow-up" : "arrow-down"} size={16} color={shownRising ? C.crest : C.trough} />
+              <T step="small" weight="medium" tone={shownRising ? C.crest : C.trough} figures>
+                {shownRising ? s("extra.rising") : s("extra.falling")} {pctFromPct(Math.abs(shownChange))}
               </T>
-              <T step="small" tone={C.inkSoft}>
-                {s("market.today")}
+              <T step="small" tone={C.inkSoft} figures>
+                {spanChange ? spanLabel(spanChange.span) : s("market.today")}
               </T>
             </View>
           ) : null}
           </Arrive>
 
-          {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
-          {!scrub && (move24h || agentNote || signedIn) && (
-            <Arrive index={1} style={{ marginTop: space[3], gap: space[2] }}>
-              {move24h && (
-                <T testID="move-24h" step="small" tone={C.inkSoft} figures>
-                  {move24h}
-                </T>
-              )}
-              {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
-              {signedIn && (
-                <View style={{ flexDirection: "row" }}>
-                  <Pill
-                    variant="small"
-                    icon="agent"
-                    label={s("market.askAgent")}
-                    accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
-                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()) } })}
-                  />
-                </View>
-              )}
-            </Arrive>
-          )}
-
-          {/* chart: candles, or the line from /history while candles are not served; real data only */}
-          <Arrive index={2}>
-          <View style={{ marginTop: space[3], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
+          {/* chart: candles, or the line from /history while candles are not served; real data only. Full width. */}
+          <Arrive index={1}>
+          <View style={{ marginTop: space[3], marginHorizontal: -space[4], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
             {chartW > 0 && candlesReady && candleRows ? (
-              // while a new timeframe loads the old candles dim; the new ones fade up in their place
-              <FadeTo opacity={switching ? 0.35 : 1}>
-              <CrossFade swapKey={candles.data!.interval}>
-                <CandleChart
-                  width={chartW}
-                  height={chartH}
-                  symbol={symbol}
-                  candles={candleRows}
-                  price={price}
-                  position={stagePosition}
-                  onScrub={setScrub}
-                  aria={candleAria}
-                />
-              </CrossFade>
-              </FadeTo>
+              // while a new interval loads the old candles stay, dimmed, in the same stretch of time
+              <CandleChart
+                width={chartW}
+                height={chartH}
+                symbol={symbol}
+                candles={candleRows}
+                dataInterval={candles.data!.interval}
+                interval={interval}
+                stale={switching}
+                price={price}
+                rising={rising}
+                levels={chartLevels}
+                line={line}
+                viewRequest={viewRequest}
+                onScrub={setScrub}
+                onAutoInterval={pickInterval}
+                onView={setView}
+                onLock={setScrollLocked}
+                aria={candleAria}
+              />
             ) : chartW > 0 && lineReady ? (
               <WaveChart
                 width={chartW}
@@ -306,10 +366,32 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
               </View>
             ) : null}
           </View>
-          <View style={{ marginTop: space[2] }}>
-            <IntervalPills value={interval} onChange={pickInterval} />
-          </View>
+          <ChartHeightHandle height={chartH} min={chartMin} max={chartMax} onChange={setChartHPicked} onDone={saveChartH} onLock={setScrollLocked} />
+          <ChartToolbar interval={interval} range={range} line={line} onRange={pickRange} onInterval={pickIntervalByHand} onLine={pickLine} />
           </Arrive>
+
+          {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
+          {(move24h || agentNote || signedIn) && (
+            <Arrive index={2} style={{ marginTop: space[4], gap: space[2] }}>
+              {move24h && (
+                <T testID="move-24h" step="small" tone={C.inkSoft} figures>
+                  {move24h}
+                </T>
+              )}
+              {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
+              {signedIn && (
+                <View style={{ flexDirection: "row" }}>
+                  <Pill
+                    variant="small"
+                    icon="agent"
+                    label={s("market.askAgent")}
+                    accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
+                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()) } })}
+                  />
+                </View>
+              )}
+            </Arrive>
+          )}
 
           {/* your position here */}
           {position && (

@@ -1,6 +1,9 @@
 /**
  * Text, pills, buttons, icon buttons, the Practice badge and the text link.
- * Values from components.css: round radius, flat fills, hairline borders, sine eases.
+ * Values from components.css: round radius, hairline borders, sine eases.
+ * Primary buttons carry depth (5 Dec 2026): a gentle top-to-bottom gradient
+ * from the palette and a soft shadow in their own colour that sinks as they
+ * are pressed.
  * Touch targets are at least 44pt (hitSlop where the drawn control is smaller).
  */
 import { forwardRef, type ComponentRef, type ReactNode } from "react";
@@ -17,7 +20,8 @@ import {
 } from "react-native";
 import { Icon, type IconName } from "../brand/Icon";
 import { PressableScale, type HapticKind } from "../lib/motion";
-import { color as C, num, radius, space, text, TOUCH, type TypeStep } from "../theme/tokens";
+import { color as C, gradient as G, num, radius, space, text, tinted, TOUCH, type GradientSpec, type TypeStep } from "../theme/tokens";
+import { GradientFill } from "./surface";
 
 type State = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
 
@@ -50,7 +54,8 @@ const HIT = (h: number) => {
   return { top: pad, bottom: pad, left: 0, right: 0 };
 };
 
-export type PillVariant = "plain" | "quiet" | "small";
+/** plain: ink outline. quiet: bare. small: sand. light: a shell pill for the indigo hero. */
+export type PillVariant = "plain" | "quiet" | "small" | "light";
 
 export function Pill({
   label,
@@ -83,6 +88,7 @@ export function Pill({
         let bg: string = "transparent";
         let border: string = variant === "plain" ? C.ink : "transparent";
         if (variant === "small") bg = hover ? C.stone : C.sand;
+        else if (variant === "light") bg = hover ? C.sand : C.shell;
         else if (hover) bg = C.sand;
         if (selected) {
           bg = C.ink;
@@ -124,6 +130,7 @@ export function Pill({
 export type ButtonTone = "hero" | "crest" | "trough" | "quiet";
 
 const FILL: Record<ButtonTone, string> = { hero: C.hero, crest: C.crest, trough: C.trough, quiet: "transparent" };
+const SHEEN: Record<Exclude<ButtonTone, "quiet">, GradientSpec> = { hero: G.buttonHero, crest: G.buttonCrest, trough: G.buttonTrough };
 
 export const Button = forwardRef<ComponentRef<typeof View>, {
   label: string;
@@ -139,11 +146,13 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
   /** the tick on press; big buttons default to a firmer one */
   haptic?: HapticKind;
 }>(function Button({ label, tone = "hero", big, disabled, icon, onPress, accessibilityLabel, accessibilityHint, style, haptic }, ref) {
+  const solid = tone !== "quiet" && !disabled;
   return (
     <PressableScale
       ref={ref}
       haptic={disabled ? "warning" : (haptic ?? (big ? "medium" : "light"))}
       onPress={onPress}
+      lift={solid ? tinted(FILL[tone], "button") : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
@@ -173,10 +182,12 @@ export const Button = forwardRef<ComponentRef<typeof View>, {
         ];
       }}
     >
-      {() => {
+      {(st: State) => {
         const fg = disabled ? C.inkSoft : tone === "quiet" ? C.ink : C.paper;
         return (
           <>
+            {/* the sheen: the fill lifted a few percent at the top; gone while pressed or hovered, so the press reads as the fill deepening */}
+            {solid && !st.pressed && !st.hovered && <GradientFill spec={SHEEN[tone as Exclude<ButtonTone, "quiet">]} radius={radius.round} />}
             {icon && <Icon name={icon} size={big ? 24 : 20} color={fg} />}
             <T step={big ? (label.length > 16 ? "bodyL" : "subtitle") : "body"} weight="medium" tone={fg} numberOfLines={1}>
               {label}
@@ -268,10 +279,10 @@ export function QuietTag({ label }: { label: string }) {
 }
 
 /** Real funds: an ink outline pill, so it never reads as the saffron Practice badge. */
-export function LiveBadge({ label }: { label: string }) {
+export function LiveBadge({ label, onDark }: { label: string; /** paper outline and words, for the indigo hero */ onDark?: boolean }) {
   return (
-    <View style={{ height: 26, paddingHorizontal: space[3], borderRadius: radius.round, borderWidth: 1, borderColor: C.ink, justifyContent: "center" }}>
-      <T step="label" weight="semibold">
+    <View style={{ height: 26, paddingHorizontal: space[3], borderRadius: radius.round, borderWidth: 1, borderColor: onDark ? C.paper : C.ink, justifyContent: "center" }}>
+      <T step="label" weight="semibold" tone={onDark ? C.paper : undefined}>
         {label}
       </T>
     </View>
