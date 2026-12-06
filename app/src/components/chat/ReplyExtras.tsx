@@ -130,7 +130,7 @@ export function LiveMark() {
 }
 
 /** A quiet text button inside a card (44pt tall touch area). */
-function CardButton({ label, icon, hint, onPress, testID }: { label: string; icon?: IconName; hint: string; onPress: () => void; testID?: string }) {
+export function CardButton({ label, icon, hint, onPress, testID }: { label: string; icon?: IconName; hint: string; onPress: () => void; testID?: string }) {
   return (
     <PressableScale
       testID={testID}

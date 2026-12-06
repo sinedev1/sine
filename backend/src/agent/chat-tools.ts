@@ -7,7 +7,8 @@
  */
 import type { Db } from '../db/index.js';
 import { ASSETS, findAsset } from '../market/assets.js';
-import type { Candle, MarketSummary } from '../market/dto.js';
+import { CANDLE_INTERVALS, type Candle, type CandleInterval, type MarketSummary } from '../market/dto.js';
+import { chartRange } from './insights.js';
 import type { MarketService } from '../market/service.js';
 import { COINGECKO_FUNDING_ASSUMED_INTERVAL_HOURS, type MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter, PaperPosition } from '../perps/paper/adapter.js';
@@ -308,6 +309,30 @@ export async function pricePathTool(deps: ChatToolDeps, input: Record<string, un
       points: downsample(inSpan, 24).map((c) => ({ t: c.t, close_usd: px(c.c) })),
     },
     note: `Path from trades in the ${hourly.pool.pair} pool on ${hourly.pool.dex}; it can differ slightly from the quoted price. A null window means the history does not reach back that far.`,
+  };
+}
+
+// ---------------------------------------------------------------- get_chart_range
+
+/** The candles of a selected chart range as figures (the trader asked about part of the chart). */
+export async function chartRangeTool(deps: Pick<ChatToolDeps, 'market'>, input: Record<string, unknown>) {
+  const symbol = symbolOf(input.market);
+  const interval = String(input.interval ?? '');
+  if (!(CANDLE_INTERVALS as readonly string[]).includes(interval)) throw new Error(`interval must be one of ${CANDLE_INTERVALS.join(', ')}`);
+  const from = new Date(String(input.from ?? ''));
+  const to = new Date(String(input.to ?? ''));
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error('from and to must be ISO 8601 times');
+  if (from.getTime() > to.getTime()) throw new Error('from must be before to');
+  const k = await deps.market.candles(symbol, interval as CandleInterval, 200);
+  const range = chartRange(k.candles, k.interval_s, from, to);
+  return {
+    market: symbol,
+    interval,
+    from: from.toISOString(),
+    to: to.toISOString(),
+    ...range,
+    source: `Candles from trades in the ${k.pool.pair} pool on ${k.pool.dex}; they can differ slightly from the quoted price.`,
+    not_in_this_data: 'Why price moved: news, liquidations, orders on other venues and who traded are not in the candles.',
   };
 }
 

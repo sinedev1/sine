@@ -5,6 +5,12 @@
  * the endpoint does not exist yet).
  *
  * The calls themselves live in client.ts with the rest of the API.
+ *
+ * A screen can hand the Agent tab a question with context the tab's route
+ * params do not carry (a chart's candle range, a position): it calls
+ * `prepareQuestion` and then opens the tab with the question as `q`. When that
+ * exact question goes out for that market within a few minutes, the request
+ * carries the prepared `chart` and `position_id`.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseSuggestions, withContent, type ChatAction, type ChatCard } from "./chatContent";
@@ -29,7 +35,38 @@ export type ChatMessage = {
 };
 
 export type ChatList = { messages: ChatMessage[] };
-export type ChatSend = { message: string; market?: string; position_id?: string };
+/** A stretch of a market's chart the question is about (ISO times): the backend reads those candles for the agent. */
+export type ChatChart = { interval: string; from: string; to: string };
+export type ChatSend = { message: string; market?: string; position_id?: string; chart?: ChatChart };
+
+/* ------------------------------------------------------- prepared questions */
+
+/** What a prepared question carries besides its text and market. */
+export type ChatExtra = { chart?: ChatChart; position_id?: string };
+
+const PREPARED_TTL_MS = 5 * 60_000;
+const prepared = new Map<string, ChatExtra & { at: number }>();
+const preparedKey = (text: string, market: string | undefined) => `${market ?? ""}|${text.trim().slice(0, 1000)}`;
+
+/**
+ * Remember context for a question about to be sent from the Agent tab (opened
+ * with that question as `q` and `market`): the matching send carries it.
+ */
+export function prepareQuestion(text: string, market: string | undefined, extra: ChatExtra): void {
+  const now = Date.now();
+  for (const [k, v] of prepared) if (now - v.at > PREPARED_TTL_MS) prepared.delete(k);
+  prepared.set(preparedKey(text, market), { ...extra, at: now });
+}
+
+/** The context prepared for this question, once (null when none or too old). */
+function takePrepared(text: string, market: string | undefined): ChatExtra | null {
+  const k = preparedKey(text, market);
+  const v = prepared.get(k);
+  if (!v) return null;
+  prepared.delete(k);
+  if (Date.now() - v.at > PREPARED_TTL_MS) return null;
+  return { ...(v.chart ? { chart: v.chart } : {}), ...(v.position_id ? { position_id: v.position_id } : {}) };
+}
 export type ChatReply = { user: ChatMessage; reply: ChatMessage; suggestions: string[] };
 
 // cards, actions and suggestions are new in the contract: read defensively (see chatContent.ts)
@@ -88,6 +125,8 @@ export function useChat(userId: string | null): ChatState {
   const gen = useRef(0);
   // the market each unsent question was about, so a retry keeps it
   const marketOf = useRef(new Map<string, string>());
+  // and the prepared context (a chart range, a position) it carries
+  const extraOf = useRef(new Map<string, ChatExtra>());
 
   const load = useCallback(() => {
     if (!userId) return;
@@ -124,11 +163,13 @@ export function useChat(userId: string | null): ChatState {
     setSuggestions([]);
     const mine = gen.current;
     const market = marketOf.current.get(localId);
+    const extra = extraOf.current.get(localId);
     chatApi
-      .send(market ? { message: text, market } : { message: text })
+      .send({ message: text, ...(market ? { market } : {}), ...extra })
       .then((r) => {
         if (mine !== gen.current) return;
         marketOf.current.delete(localId);
+        extraOf.current.delete(localId);
         setMessages((ms) => [...ms.filter((m) => m.id !== localId), r.user, { ...r.reply, fresh: true }]);
         setSuggestions(r.suggestions);
       })
@@ -158,6 +199,8 @@ export function useChat(userId: string | null): ChatState {
       if (!text || busy.current || limited || phase !== "ready") return;
       const id = `local-${++localSeq}`;
       if (market) marketOf.current.set(id, market);
+      const extra = takePrepared(text, market);
+      if (extra) extraOf.current.set(id, extra);
       setMessages((ms) => [
         ...ms,
         { id, role: "user", text, created_at: new Date().toISOString(), generator: null, position_id: null, cards: [], actions: [], state: "sending" },

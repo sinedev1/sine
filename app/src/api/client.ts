@@ -136,6 +136,8 @@ export const api = {
   marketStats: (symbol: string) => get<Ok<"/markets/{symbol}/stats", "get">>(`/markets/${seg(symbol)}/stats`),
   /** Top traders, order flow and the book lean. Not in schema.d.ts yet: read by toPulse (api/pulseContent.ts). */
   pulse: (symbol: string) => get<unknown>(`/markets/${seg(symbol)}/pulse`),
+  positionChanges: (id: string) => get<unknown>(`/positions/${seg(id)}/changes`),
+  positionSeen: (id: string) => post<unknown>(`/positions/${seg(id)}/seen`),
 
   // auth
   nonce: (wallet: string) => post<Ok<"/auth/nonce", "post">>("/auth/nonce", { wallet }),

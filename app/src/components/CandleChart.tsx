@@ -13,7 +13,9 @@
  * - pinch: zoom the time axis about the fingers; the candle interval follows
  *   the zoom (lib/chartView intervalForSpan) and the screen loads it.
  * - hold (250ms) then drag: a crosshair on one candle; the screen shows its
- *   open, high, low and close.
+ *   open, high, low and close. Letting go keeps that candle selected (a dashed
+ *   line, a dot on its close, its time and close) and tells the screen
+ *   (onPick), which offers questions about it; a single tap clears it.
  * - drag on the price scale: stretch or squeeze the prices. Double tap the
  *   chart or the scale: fit the prices to what is on screen again.
  * While a finger is on the chart the screen's back swipe is off, so moving the
@@ -37,9 +39,9 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { GestureDetector, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
+import { GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
 import { useNavigation } from "expo-router";
-import Svg, { G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
+import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { CANDLE_INTERVALS, type Candle, type CandleInterval } from "../api/candles";
 import { Icon } from "../brand/Icon";
 import { t as s } from "../strings";
@@ -47,6 +49,7 @@ import { color as C, elevation, font, radius, space, svgTnum } from "../theme/to
 import { pctFromPct, priceText, tickText } from "../lib/format";
 import { niceTicks } from "../lib/ticks";
 import {
+  candleAt,
   clampRight,
   clampSpan,
   defaultSpanFor,
@@ -55,7 +58,6 @@ import {
   INTERVAL_MS,
   layoutLabels,
   intervalForSpan,
-  lowerBound,
   RANGES,
   scaleRange,
   spanLabel,
@@ -270,6 +272,7 @@ function Overlay({
   price,
   rising,
   levels,
+  picked,
   onScrub,
   onView,
   onNow,
@@ -286,6 +289,8 @@ function Overlay({
   price: number | null;
   rising: boolean;
   levels: ChartLevel[];
+  /** the selected candle's open time */
+  picked: number | null;
   onScrub?: (c: Candle | null) => void;
   onView?: (v: ChartViewInfo) => void;
   onNow: () => void;
@@ -295,13 +300,8 @@ function Overlay({
   useAnimatedReaction(
     () => {
       const x = sv.scrubX.value;
-      let held = -1;
-      const T0 = sv.ts.value;
-      if (x >= 0 && T0.length > 0) {
-        // the candle under the finger: the last one opening at or before that time
-        const t = sv.right.value - ((sv.gw.value - x) / sv.gw.value) * sv.span.value;
-        held = Math.min(T0.length - 1, Math.max(0, lowerBound(T0, t + 1) - 1));
-      }
+      // the candle under the finger: the last one opening at or before that time
+      const held = x >= 0 ? candleAt(sv.ts.value, x, sv.gw.value, sv.right.value, sv.span.value) : -1;
       return { r: sv.right.value, s: sv.span.value, a: sv.yr.value[0], b: sv.yr.value[1], held };
     },
     (cur, prev) => {
@@ -353,6 +353,9 @@ function Overlay({
   const last = candles[candles.length - 1];
   const now = price ?? last?.c ?? null;
   const held = snap.held >= 0 ? candles[snap.held] : null;
+  // the selected candle (kept after a hold); the crosshair takes its place while a finger holds the chart
+  const pick = !held && picked !== null ? (candles.find((c) => c.t === picked) ?? null) : null;
+  const pickX = pick ? x(pick.t + iv / 2) : -1;
   // "now" is off to the left, or far off to the right: offer the way back
   const showNow = !!last && (r < last.t + iv / 2 || r > last.t + iv + span * 0.3);
   const nowTone = rising ? C.crest : C.trough;
@@ -465,6 +468,16 @@ function Overlay({
             <HeldTime x={Math.min(plotW - 52, Math.max(PAD_L + 52, x(held.t + iv / 2)))} y={H - 12} t={held.t} iv={iv} />
           </G>
         )}
+
+        {/* the selected candle: a dashed line through it, a dot on its close, its time and its close */}
+        {pick && ok && pickX >= PAD_L && pickX <= plotW && (
+          <G>
+            <Line x1={pickX} x2={pickX} y1={TOP - 6} y2={TOP + plotH} stroke={C.hero} strokeWidth={1.25} strokeDasharray="4 4" />
+            {inY(pick.c) && <Circle cx={pickX} cy={y(pick.c)} r={4.5} fill={C.hero} stroke={C.paper} strokeWidth={2} />}
+            {inY(pick.c) && <AxisTag W={W} y={y(pick.c)} label={priceText(symbol, pick.c)} fill={C.hero} />}
+            <HeldTime x={Math.min(plotW - 52, Math.max(PAD_L + 52, pickX))} y={H - 12} t={pick.t} iv={iv} fill={C.hero} />
+          </G>
+        )}
       </Svg>
       {showNow && (
         // back to the newest candle: a labelled pill, not a bare glyph
@@ -500,7 +513,7 @@ function Overlay({
   );
 }
 
-function HeldTime({ x, y, t, iv }: { x: number; y: number; t: number; iv: number }) {
+function HeldTime({ x, y, t, iv, fill = C.ink }: { x: number; y: number; t: number; iv: number; fill?: string }) {
   const d = new Date(t);
   const label =
     iv >= INTERVAL_MS["1d"]
@@ -509,7 +522,7 @@ function HeldTime({ x, y, t, iv }: { x: number; y: number; t: number; iv: number
   const w = label.length * 6.2 + 14;
   return (
     <G>
-      <Rect x={x - w / 2} y={y - 10} width={w} height={20} rx={10} fill={C.ink} />
+      <Rect x={x - w / 2} y={y - 10} width={w} height={20} rx={10} fill={fill} />
       <SvgText x={x} y={y + 4} fontSize={11} fontFamily={font.medium} fill={C.paper} textAnchor="middle" {...svgTnum}>
         {label}
       </SvgText>
@@ -531,6 +544,8 @@ export const CandleChart = memo(function CandleChart({
   levels,
   line,
   viewRequest,
+  picked = null,
+  onPick,
   onScrub,
   onAutoInterval,
   onView,
@@ -558,6 +573,10 @@ export const CandleChart = memo(function CandleChart({
   line: boolean;
   /** set the view: this span ending now (a range pill or a picked interval); a new key applies it */
   viewRequest: { span: number; key: number } | null;
+  /** the selected candle's open time (a hold, let go, selects one); null for none */
+  picked?: number | null;
+  /** a hold selected this candle (its open time), or a tap cleared the selection (null) */
+  onPick?: (t: number | null) => void;
   onScrub?: (c: Candle | null) => void;
   /** the zoom asks for another interval */
   onAutoInterval: (i: CandleInterval) => void;
@@ -707,6 +726,15 @@ export const CandleChart = memo(function CandleChart({
   }, [onAutoInterval]);
   const setBackSwipe = useCallback((on: boolean) => navigation.setOptions({ gestureEnabled: on }), [navigation]);
   const setLock = useCallback((on: boolean) => lockRef.current?.(on), []);
+  const pickRef = useRef(onPick);
+  useEffect(() => {
+    pickRef.current = onPick;
+  }, [onPick]);
+  const pickCandle = useCallback((t: number | null) => pickRef.current?.(t), []);
+  const pickT = useSharedValue(picked ?? -1);
+  useEffect(() => {
+    pickT.set(picked ?? -1);
+  }, [picked, pickT]);
   const askInterval = useCallback((i: string) => {
     haptic.selection();
     autoRef.current(i as CandleInterval);
@@ -895,8 +923,17 @@ export const CandleChart = memo(function CandleChart({
       "worklet";
       sv.scrubX.set(Math.min(sv.gw.value, Math.max(0, e.x)));
     },
-    onFinalize: () => {
+    onFinalize: (e) => {
       "worklet";
+      // let go after a hold: that candle stays selected
+      const x = sv.scrubX.value;
+      if (x >= 0 && !e.canceled) {
+        const i = candleAt(sv.ts.value, x, sv.gw.value, sv.right.value, sv.span.value);
+        if (i >= 0) {
+          pickT.set(sv.ts.value[i]);
+          scheduleOnRN(pickCandle, sv.ts.value[i]);
+        }
+      }
       sv.scrubX.set(-1);
       hold(hScrub, false);
       lock(lScrub, false);
@@ -909,8 +946,19 @@ export const CandleChart = memo(function CandleChart({
       setAuto(true);
     },
   });
-  // one finger: the first of hold-to-scrub, drag and double tap to win takes the touch; a pinch can join at any time
-  const oneFinger = useCompetingGestures(scrub, pan, panManual, fit);
+  // a single tap (once it is clearly not a double tap) clears the selected candle
+  const unpick = useTapGesture({
+    numberOfTaps: 1,
+    onActivate: () => {
+      "worklet";
+      if (pickT.value < 0) return;
+      pickT.set(-1);
+      scheduleOnRN(pickCandle, null);
+    },
+  });
+  const taps = useExclusiveGestures(fit, unpick);
+  // one finger: the first of hold-to-scrub, drag and the taps to win takes the touch; a pinch can join at any time
+  const oneFinger = useCompetingGestures(scrub, pan, panManual, taps);
   const plotGesture = useSimultaneousGestures(pinch, oneFinger);
 
   // the price scale: drag down to squeeze the candles, up to stretch them
@@ -959,6 +1007,7 @@ export const CandleChart = memo(function CandleChart({
         price={price}
         rising={rising}
         levels={levels}
+        picked={picked}
         onScrub={onScrub}
         onView={onView}
         onNow={toNow}

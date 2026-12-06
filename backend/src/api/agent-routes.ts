@@ -12,6 +12,7 @@ import type { AgentMessenger } from '../agent/messages.js';
 import { loadSettings } from '../agent/settings.js';
 import type { MarketService } from '../market/service.js';
 import { findAsset } from '../market/assets.js';
+import { CANDLE_INTERVALS } from '../market/dto.js';
 import { HTTPException } from 'hono/http-exception';
 import { demoAllowed } from '../config.js';
 import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
@@ -156,6 +157,17 @@ const ChatRequestSchema = z
     message: z.string().min(1).max(1000).openapi({ example: 'How is my SOL long doing against my plan?' }),
     market: z.string().optional().openapi({ description: 'Market the trader is looking at (a ticker from GET /markets, for example SOL), if any', example: 'SOL' }),
     position_id: z.string().optional().openapi({ description: 'Position the question is about, if any (ignored when it is not one of yours)' }),
+    chart: z
+      .object({
+        interval: z.enum(CANDLE_INTERVALS),
+        from: z.string().datetime({ offset: true }).openapi({ description: 'Start of the selected range, ISO 8601' }),
+        to: z.string().datetime({ offset: true }).openapi({ description: 'End of the selected range, ISO 8601' }),
+      })
+      .optional()
+      .openapi('ChatChartSelection', {
+        description:
+          'A range the trader selected on the chart of `market` (needs `market`). The server loads those candles and gives them to the agent, so "What happened during this candle?" needs no times typed. The answer separates what the data shows, a possible reading and what is unknown.',
+      }),
   })
   .openapi('ChatRequest');
 
@@ -307,6 +319,7 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       const { user } = await requireUser(c, deps);
       const b = c.req.valid('json');
       if (!b.message.trim()) throw new OrderRejectedError('invalid_request', 'message: must not be blank');
+      if (b.chart && new Date(b.chart.from).getTime() > new Date(b.chart.to).getTime()) throw new OrderRejectedError('invalid_request', 'chart: from must be before to');
       return c.json(await deps.chat.send(user.id, b), 200);
     },
   );

@@ -131,6 +131,32 @@ export function lowerBound(ts: number[], t: number): number {
 }
 
 /**
+ * The candle under a point of the plot: `x` from the plot's left edge, `w` the
+ * plot's width, the view ending at `right` and `span` wide. The last candle
+ * opening at or before that time; -1 with no candles.
+ */
+export function candleAt(ts: number[], x: number, w: number, right: number, span: number): number {
+  "worklet";
+  if (ts.length === 0 || !(w > 0)) return -1;
+  const t = right - ((w - x) / w) * span;
+  return Math.min(ts.length - 1, Math.max(0, lowerBound(ts, t + 1) - 1));
+}
+
+/** The index of the candle that opens exactly at `t`, or -1. */
+export function candleIndexAt(ts: number[], t: number): number {
+  const i = lowerBound(ts, t);
+  return i < ts.length && ts[i] === t ? i : -1;
+}
+
+/**
+ * One candle's stretch of time for the agent: from its open to its close
+ * (the next candle's open), as ISO times.
+ */
+export function candleWindow(openMs: number, interval: IntervalId): { interval: IntervalId; from: string; to: string } {
+  return { interval, from: new Date(openMs).toISOString(), to: new Date(openMs + INTERVAL_MS[interval]).toISOString() };
+}
+
+/**
  * The indexes [from, to) of candles that touch [left, right], given candle
  * open times `ts` (sorted) and the interval in ms.
  */

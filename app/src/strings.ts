@@ -71,7 +71,7 @@ export const strings = {
   "extra.notSet": "Set a margin first",
 
   // the market chart
-  "chart.hint": "Drag to move through time, pinch to zoom, hold to read one candle. Drag the price scale to stretch it; double tap to fit it again.",
+  "chart.hint": "Drag to move through time, pinch to zoom, hold to read one candle and let go to ask about it. Drag the price scale to stretch it; double tap to fit it again.",
   "chart.backToNow": "Jump to the latest candle",
   "chart.latest": "Latest",
   "chart.kind": "Chart type",
@@ -778,6 +778,54 @@ export const strings = {
   "pulse.tMonthRoi": "This month {pnl} ({pct})",
   "pulse.noTraders": "No positions to list right now.",
   "pulse.caution": "These are public positions on {source}, another exchange. Top traders can be wrong, and some are hedged elsewhere. This is not advice.",
+
+  // Market screen: since you last checked, the plan's conditions, asking about a candle
+  "since.title": "Since you last checked · {ago}",
+  "since.quiet": "Nothing significant has changed since you checked {ago}.",
+  "since.rowLabel": "{label}: {before} to {after}",
+  "plan.statusTitle": "Your plan",
+  "plan.met": "Condition met",
+  "plan.notMet": "No longer met",
+  "plan.mixed": "Mixed",
+  "plan.pending": "Not decided yet",
+  "plan.manual": "Not checked automatically",
+  "ask.title": "Ask about this move",
+  "ask.candle": "{time} candle, close {close}",
+  "ask.what": "What happened during this candle?",
+  "ask.others": "Were other markets moving too?",
+  "ask.mine": "How did this affect my position?",
+  "ask.close": "Clear the selected candle",
+  "ask.hint": "Opens the Agent tab and asks this",
+
+  // The agent's overview (Home card, Agent tab): figures computed in code
+  "brief.from": "From your agent",
+  "brief.quiet": "Nothing significant has changed.",
+  "brief.askHint": "Opens the Agent tab and asks this",
+  "brief.marketHint": "Opens the market",
+  "overview.watching": "What I'm watching",
+  "overview.showAll": "Show all {n}",
+  "overview.showLess": "Show fewer",
+
+  // Order review: "Understand this trade" (POST /orders/preview)
+  "preview.title": "Understand this trade",
+  "preview.exposure": "Total exposure {amount}",
+  "preview.move": "Price move",
+  "preview.favour": "For you",
+  "preview.against": "Against you",
+  "preview.pctNote": "Percent is of your margin.",
+  "preview.beyond": "Past liquidation",
+  "preview.see": "See the scenarios",
+  "preview.hide": "Hide the scenarios",
+  "preview.rowSpoken": "A {move} move. For you: {favour}. Against you: {against}.",
+  "preview.cellSpoken": "{usd}, {pct} of margin",
+
+  // Settings: the trader's own rules
+  "rules.title": "Your rules",
+  "rules.line": "Reminders to yourself. sine mentions one when an order goes past it, and never blocks a trade.",
+  "rules.maxLeverage": "Maximum leverage",
+  "rules.maxMargin": "Maximum margin per trade",
+  "rules.maxLoss": "Maximum loss per day",
+  "rules.off": "Off",
 } as const;
 
 export type StringKey = keyof typeof strings;

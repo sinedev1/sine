@@ -4,13 +4,15 @@
  * - the price (labelled with where it comes from) and its 24 hour change,
  *   always the same statistic;
  * - with a position open, a compact summary right under it: P&L, side and
- *   leverage, distance from liquidation with the liquidation price;
+ *   leverage, distance from liquidation with the liquidation price, and what
+ *   changed since the trader last looked (SinceLastChecked; one quiet line
+ *   when nothing material did);
  * - the chart, full width and about half the screen tall (a handle under it
  *   makes it taller or shorter), the range track and the interval and chart
  *   type under it (the change across the view, when moved, sits there too);
  * - with a position open, its details: entry, mark price, size, value,
  *   margin, liquidation, return on margin, and the plan (a written plan does
- *   not place orders);
+ *   not place orders) with where each of its conditions stands (PlanStatus);
  * - then the Pulse (MarketPulse), the agent's latest note, how unusual today
  *   is, the Stats with funding (MarketStats) and the data attribution.
  * Long and Short sit in a bar at the bottom; with a position open the bar adds
@@ -19,6 +21,8 @@
  * The chart (CandleChart) pans, pinches and scrubs on its own; pinching
  * changes the candle interval, which this screen loads and remembers. While
  * the chart holds a finger the page does not scroll and the back swipe is off.
+ * Letting go after a hold selects that candle; "Ask about this move"
+ * (AskChart) then sits under the chart until a tap clears it.
  *
  * Motion: the sections arrive one after another when the price first comes
  * in; while a new interval loads the old candles stay, dimmed; a hairline
@@ -32,10 +36,12 @@
  * Data: GET /markets/:symbol (price, funding, context), /markets/:symbol/history
  * (the line), /portfolio via AccountProvider (the position), the agent feed via
  * AgentFeedProvider, /positions/:id/thesis for the plan's one line, and
- * /markets/:symbol/pulse (api/pulse) while the screen is focused.
+ * /markets/:symbol/pulse (api/pulse) while the screen is focused, and
+ * /positions/:id/changes on focus with /positions/:id/seen on leaving
+ * (api/positionChanges).
  * Without real price data the chart says so; it never draws a made-up line.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Linking, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
 import { router } from "expo-router";
@@ -51,6 +57,10 @@ import { TipTag, useToast } from "../components/overlays";
 import { MarketStats } from "../components/MarketStats";
 import { useAppFrame } from "../components/AppFrame";
 import { MarketPulse } from "../components/MarketPulse";
+import { AskChart } from "../components/AskChart";
+import { PlanStatus } from "../components/PlanStatus";
+import { SinceLastChecked, usePositionChanges } from "../components/SinceLastChecked";
+import type { PlanCondition } from "../api/positionChanges";
 import { Card, Surface } from "../components/surface";
 import { LIQ_WARN_PCT, Pnl, SideTag, toSide } from "../components/Positions";
 import { Button, LinkButton, Pill, ring, T } from "../components/primitives";
@@ -130,6 +140,11 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const timeframe = CANDLE_INTERVALS.find((x) => x.id === interval)?.history ?? "1h";
   const history = useHistory(symbol, timeframe, useLine);
   const [scrub, setScrub] = useState<Candle | null>(null);
+  // the candle selected on the chart (its open time, in the interval it was picked in), for "Ask about this move"
+  const [picked, setPicked] = useState<{ t: number; interval: CandleInterval } | null>(null);
+  const dataIv = candles.data?.interval ?? null;
+  const onPick = useCallback((t: number | null) => setPicked(t === null || !dataIv ? null : { t, interval: dataIv }), [dataIv]);
+  const clearPick = useCallback(() => setPicked(null), []);
   const [plan, setPlan] = useState<"new" | "edit" | null>(null);
   const [chartW, setChartW] = useState(0);
   const [note, setNote] = useState<AgentMessage | null>(null);
@@ -146,6 +161,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const rising = (change ?? 0) >= 0;
   const position = account.open.find((p) => p.market === symbol) ?? null;
   const posId = position?.id ?? null;
+  const changes = usePositionChanges(posId);
   const planTarget = useMemo(
     () => (position ? { id: position.id, market: position.market, side: position.side, entry_price: position.entry_price } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,6 +294,9 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
     haptic.success();
     toast({ text: s("thesis.savedToast"), icon: "check", tone: "plain" });
   }, [refreshAccount, toast]);
+  // the selection holds only while its interval's candles are the ones on screen
+  const pickedCandle =
+    picked && candles.data && candles.data.interval === picked.interval && candleRows ? (candleRows.find((c) => c.t === picked.t) ?? null) : null;
   const intervalSpoken = CANDLE_INTERVALS.find((x) => x.id === interval)?.spoken;
   const candleAria = price !== null ? `${waveName(symbol)}, ${priceText(symbol, price)}, ${intervalSpoken} candles` : "";
 
@@ -344,7 +363,9 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
           {/* your position, before anything else on the page: P&L, side and leverage, how far liquidation is */}
           {position && (
             <Arrive index={1}>
-              <PositionSummary symbol={symbol} position={position} hidden={pHidden} near={near} />
+              <PositionSummary symbol={symbol} position={position} hidden={pHidden} near={near}>
+                <SinceLastChecked data={changes} hidden={pHidden} now={now} />
+              </PositionSummary>
             </Arrive>
           )}
 
@@ -366,6 +387,8 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 levels={chartLevels}
                 line={line}
                 viewRequest={viewRequest}
+                picked={pickedCandle ? pickedCandle.t : null}
+                onPick={onPick}
                 onScrub={setScrub}
                 onAutoInterval={pickInterval}
                 onView={setView}
@@ -394,6 +417,9 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
               </View>
             ) : null}
           </View>
+          {pickedCandle && picked && signedIn && candlesReady && (
+            <AskChart symbol={symbol} candle={pickedCandle} interval={picked.interval} positionId={posId} onClose={clearPick} />
+          )}
           <ChartHeightHandle height={chartH} min={chartMin} max={chartMax} onChange={setChartHPicked} onDone={saveChartH} onLock={setScrollLocked} />
           <ChartToolbar interval={interval} range={range} line={line} viewChange={viewChange} onRange={pickRange} onInterval={pickIntervalByHand} onLine={pickLine} />
           </Arrive>
@@ -406,6 +432,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 position={position}
                 hidden={pHidden}
                 reasoning={reasoning}
+                conditions={changes?.plan ?? null}
                 onPlan={() => setPlan(position.has_thesis ? "edit" : "new")}
               />
             </Arrive>
@@ -570,7 +597,7 @@ const signedPct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${pctFromPc
  * leverage, and how far liquidation is with its price. Near the trader's own
  * warning distance the liquidation line and the card's edge turn red.
  */
-function PositionSummary({ symbol, position, hidden, near }: { symbol: string; position: Position; hidden: boolean; near: boolean }) {
+function PositionSummary({ symbol, position, hidden, near, children }: { symbol: string; position: Position; hidden: boolean; near: boolean; children?: ReactNode }) {
   const dist = position.liquidation_distance_pct;
   const liq = position.liquidation_price;
   const liqLine =
@@ -603,6 +630,7 @@ function PositionSummary({ symbol, position, hidden, near }: { symbol: string; p
           </T>
         </View>
       )}
+      {children}
     </Surface>
   );
 }
@@ -634,12 +662,15 @@ function PositionDetails({
   position,
   hidden,
   reasoning,
+  conditions,
   onPlan,
 }: {
   symbol: string;
   position: Position;
   hidden: boolean;
   reasoning: string | null;
+  /** where each of the plan's conditions stands (null or empty: not shown) */
+  conditions: PlanCondition[] | null;
   onPlan: () => void;
 }) {
   const hiddenLabel = s("hide.hiddenLabel");
@@ -685,6 +716,7 @@ function PositionDetails({
               “{reasoning}”
             </T>
           )}
+          <PlanStatus plan={position.has_thesis ? conditions : null} />
           <T step="label" weight="regular" tone={C.inkSoft}>
             {s("pos.planNote")}
           </T>

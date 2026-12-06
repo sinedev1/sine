@@ -18,6 +18,13 @@
  * percentile of its own ~30-day history, open interest change in 1 hour (USD,
  * across venues). The second liquidation alert stays closer than the first.
  *
+ * Your rules: three optional limits the trader sets for themselves (highest
+ * leverage, most margin on one trade, most loss in a day), each off (null)
+ * by default, saved as `rules` on PUT /settings (always all three). They are
+ * reminders only: the order review mentions one an order goes past and
+ * nothing is ever blocked. The group shows only when GET /settings carries
+ * `rules` (a backend that does not know them yet shows nothing).
+ *
  * Practice accounts can start over with $10,000 (POST /paper/reset, after a
  * confirm). The Demo section (POST /demo/scenario on a held market) shows only
  * when GET /demo/access answers { allowed: true }; any error means it stays hidden.
@@ -34,6 +41,7 @@ import { ConfirmDialog, useToast } from "../components/overlays";
 import { Button, LinkButton, T } from "../components/primitives";
 import { Loading } from "../components/status";
 import { liqLimits, ordinal, sigmaFrequency } from "../lib/accountView";
+import { MAX_AMPLITUDE } from "../lib/trading";
 import { haptic } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
 import { useAgentFeed } from "../session/AgentFeedProvider";
@@ -115,6 +123,43 @@ const TRIGGERS: { kind: TriggerKind; label: StringKey; line: StringKey; threshol
   },
   { kind: "normal_move", label: "settings.t.normal", line: "settings.t.normalLine" },
 ];
+
+/** The trader's own rules, as GET /settings carries them (not in schema.d.ts yet). */
+type Rules = { max_leverage: number | null; max_margin_usd: number | null; max_daily_loss_usd: number | null };
+type RuleKey = keyof Rules;
+/** Dollar rules step along a ladder, so a few taps reach any sensible amount. */
+const MARGIN_LADDER = [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000];
+const LOSS_LADDER = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+const nearest = (ladder: number[], v: number) => ladder.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(ladder[best] - v) ? i : best), 0);
+const usd = (v: number) => `$${v.toLocaleString("en-US")}`;
+const RULES: { key: RuleKey; label: StringKey; ladder: number[] | null; start: number }[] = [
+  { key: "max_leverage", label: "rules.maxLeverage", ladder: null, start: 10 },
+  { key: "max_margin_usd", label: "rules.maxMargin", ladder: MARGIN_LADDER, start: 500 },
+  { key: "max_daily_loss_usd", label: "rules.maxLoss", ladder: LOSS_LADDER, start: 100 },
+];
+
+/** One rule: its switch, and when on, its stepper. */
+function RuleRow({ rule, value, first, onChange }: { rule: (typeof RULES)[number]; value: number | null; first: boolean; onChange: (v: number | null) => void }) {
+  const label = s(rule.label);
+  const ladder = rule.ladder;
+  let stepper = null;
+  if (value !== null) {
+    stepper = ladder ? (
+      <LimitStepper label={label} value={nearest(ladder, value)} step={1} min={0} max={ladder.length - 1} format={(k) => usd(ladder[k])} onChange={(k) => onChange(ladder[k])} />
+    ) : (
+      <LimitStepper label={label} value={value} step={1} min={1} max={MAX_AMPLITUDE} format={(x) => `${x}×`} onChange={onChange} />
+    );
+  }
+  return (
+    <SetRow
+      first={first}
+      label={label}
+      line={value === null ? s("rules.off") : undefined}
+      control={<Toggle label={label} value={value !== null} onChange={(on) => onChange(on ? rule.start : null)} />}
+      below={stepper ? <View style={{ alignItems: "flex-end" }}>{stepper}</View> : undefined}
+    />
+  );
+}
 
 const DEMO: { scenario: DemoScenarioRequest["scenario"]; label: Parameters<typeof s>[0] }[] = [
   { scenario: "dip", label: "demo.dip" },
@@ -212,6 +257,7 @@ export default function SettingsScreen() {
   const liq = trig.liq_distance ?? {};
   const limits = liqLimits(Number(liq.warn_pct ?? 15), Number(liq.critical_pct ?? 7));
   const checkinsOn = settings.checkins_enabled && !!trig.close_in_drawdown?.enabled;
+  const rules = (settings as { rules?: Rules | null }).rules ?? null;
   const minLoss: Threshold = { field: "min_loss_pct", label: "settings.t.minLoss", step: 1, min: 0, max: 90, format: pct, explain: (v) => s("settings.x.minLoss", { v: pct(v) }) };
 
   return (
@@ -380,6 +426,15 @@ export default function SettingsScreen() {
       <T step="small" tone={C.inkSoft} style={{ marginTop: space[3] }}>
         {s("settings.safety")}
       </T>
+
+      {/* the trader's own rules: reminders, never blocks */}
+      {rules && (
+        <Group title={s("rules.title")} line={s("rules.line")} testID="settings-rules">
+          {RULES.map((r, i) => (
+            <RuleRow key={r.key} rule={r} first={i === 0} value={rules[r.key]} onChange={(v) => save({ rules: { ...rules, [r.key]: v } } as SettingsUpdate)} />
+          ))}
+        </Group>
+      )}
 
       {/* account */}
       <Group title={s("settings.accountTitle")}>

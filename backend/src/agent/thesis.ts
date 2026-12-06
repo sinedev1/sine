@@ -169,12 +169,13 @@ export async function saveThesis(db: Db, positionId: string, input: ThesisInput,
       );
       thesisId = ins.rows[0]!.id;
     }
-    for (const inv of input.invalidations) {
+    // One millisecond apart, so the conditions read back in the order the trader gave them.
+    for (const [i, inv] of input.invalidations.entries()) {
       await tx.query(`insert into invalidations (thesis_id, type, params, created_at) values ($1, $2, $3, $4)`, [
         thesisId,
         inv.type,
         JSON.stringify(inv.params),
-        ts,
+        new Date(now.getTime() + i).toISOString(),
       ]);
     }
     await tx.query(`update positions set horizon_class = $2 where id = $1`, [positionId, horizonClass(input.horizon, openedAt, now)]);

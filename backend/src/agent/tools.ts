@@ -13,7 +13,8 @@ import type { MarketPulse, PulseService } from '../market/pulse-service.js';
 import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
-import { accountTool, listMarketsTool, marketDetailTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
+import { InsightService } from './insight-service.js';
+import { accountTool, chartRangeTool, listMarketsTool, marketDetailTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
 import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
@@ -151,6 +152,34 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'get_overview',
+    description:
+      "The same overview the trader sees on the home screen, built in code: up to three items that matter now (position risk against their alert level, a line in their plan newly met, funding costs, exposure on one side or coin, a pattern counted from their own history) or quiet: true when nothing is material, plus everything the agent watches for them. Quote these figures as given.",
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_position_changes',
+    description:
+      "What changed in one open position since the trader last looked at it (price, P&L, liquidation distance, funding; only material changes, as shown on the position's screen), and the status of each part of its plan (met, not met, mixed, pending, manual). Quote these figures as given.",
+    input_schema: { type: 'object', properties: { position_id: { type: 'string' } }, required: ['position_id'], additionalProperties: false },
+  },
+  {
+    name: 'get_chart_range',
+    description:
+      'Candles of one market between two times (ISO 8601): open, close, high, low, change, high-to-low range, volume, and how the range and volume compare with the 20 candles before it. interval: 1m, 5m, 15m, 1h, 4h or 1d.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        market: { type: 'string' },
+        interval: { type: 'string', enum: ['1m', '5m', '15m', '1h', '4h', '1d'] },
+        from: { type: 'string' },
+        to: { type: 'string' },
+      },
+      required: ['market', 'interval', 'from', 'to'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export interface ToolDeps {
@@ -200,6 +229,10 @@ export class ToolSession {
     }
     this.calls.push({ tool: name, input, output, at: this.deps.now().toISOString() });
     return output;
+  }
+
+  private insights() {
+    return new InsightService(this.deps);
   }
 
   private hide() {
@@ -338,6 +371,18 @@ export class ToolSession {
         return tradeHistoryTool(this.deps, this.userId, input, this.hide());
       case 'what_if':
         return whatIfTool(this.deps, this.userId, input, this.hide());
+      case 'get_overview': {
+        const { watching, ...o } = await this.insights().overview(this.userId);
+        return { ...o, watching: watching.map((w) => ({ title: w.title, detail: w.detail })) };
+      }
+      case 'get_position_changes': {
+        let id = String(input.position_id ?? '');
+        // Live positions are listed under their row uuid; the changes are kept under the venue id.
+        if (isUuid(id) && !(await this.deps.paper.getPosition(this.userId, id))) id = (await livePosition(this.deps, this.userId, id))?.venueId ?? id;
+        return this.insights().changes(this.userId, id);
+      }
+      case 'get_chart_range':
+        return chartRangeTool(this.deps, input);
       default:
         return { error: `unknown tool ${name}` };
     }

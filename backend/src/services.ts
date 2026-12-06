@@ -8,6 +8,7 @@ import { createLlm, type Llm } from './agent/llm.js';
 import { LlmThesisDrafter } from './agent/llm-drafter.js';
 import { AgentMessenger } from './agent/messages.js';
 import { ChatService } from './agent/chat.js';
+import { InsightService } from './agent/insight-service.js';
 import { DemoOverlayFeed } from './sim/demo.js';
 import { AuthService } from './auth/service.js';
 import { BACKEND_ROOT, type AppConfig } from './config.js';
@@ -60,6 +61,8 @@ export interface Services {
   digests: DigestService;
   /** The Agent tab chat. */
   chat: ChatService;
+  /** Overview, since-you-last-looked, plan status and order preview figures (no model). */
+  insights: InsightService;
   /** Price overlay for POST /demo/scenario (passes through when inactive). */
   demoFeed: DemoOverlayFeed;
   now: () => Date;
@@ -212,6 +215,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     checkins,
     digests,
     chat,
+    insights: new InsightService(toolDeps),
     demoFeed,
     now,
     close: async () => {

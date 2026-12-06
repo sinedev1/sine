@@ -5,7 +5,9 @@
  * returns, one row each, with a search field and Top / Movers / Funding
  * filters. The filter decides the row's second figure: the 24h change (Top,
  * Movers) or the hourly funding rate and who pays (Funding). A row opens that
- * market's screen. The balance and the rows arrive one after another on first
+ * market's screen. Under the hero, "From your agent" (components/AgentBrief)
+ * shows the one item that matters most, or one calm line when nothing
+ * changed. The balance and the rows arrive one after another on first
  * load (never again on a poll); a filter change cross-fades the list; prices
  * settle teal or red when they move; pull down to refresh. The CoinGecko
  * attribution closes the list.
@@ -14,6 +16,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Linking, Platform, Pressable, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { useMarkets } from "../../api/hooks";
+import { AgentBrief, useOverview } from "../../components/AgentBrief";
 import type { MarketSummary } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { Lockup } from "../../brand/Logo";
@@ -299,13 +302,17 @@ export default function MarketsTab() {
   const anyPractice = (all ?? []).some((m) => isPracticeOnly(m));
   const refreshMarkets = markets.refresh;
   const refreshAccount = account.refresh;
-  const refresh = useCallback(() => Promise.all([refreshMarkets(), refreshAccount()]), [refreshMarkets, refreshAccount]);
+  const overview = useOverview();
+  const refreshOverview = overview.refresh;
+  const refresh = useCallback(() => Promise.all([refreshMarkets(), refreshAccount(), refreshOverview()]), [refreshMarkets, refreshAccount, refreshOverview]);
 
   return (
     <TabPage testID="markets" top={markets.data && markets.error ? <StaleNote /> : null} onRefresh={refresh}>
       <Arrive>
         <Balance />
       </Arrive>
+      {/* the agent's one most important item, or one calm line; nothing without positions or anything to say */}
+      <AgentBrief overview={overview.data} hasPositions={account.open.length > 0} />
       {account.open.length > 0 && (
         <>
           <Arrive index={1}>

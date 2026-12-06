@@ -24,6 +24,7 @@ import { ASSETS, findAsset } from '../market/assets.js';
 import { asksToSetUpTrade, buildCards, cleanSuggestions, jsonList, REPLY_TOOL, validateActions, type ChatAction, type ChatCard, type FactsContext } from './chat-reply.js';
 import { positionFactsCard, type FactsPosition } from './chat-facts.js';
 import { checkAdvice, mentionsPnlAmount } from './guard.js';
+import { chartRangeTemplate, type ChartRange } from './insights.js';
 import type { Llm, LlmResult } from './llm.js';
 import { loadSettings } from './settings.js';
 import { fmtAbsPct, fmtPrice } from './templates.js';
@@ -46,6 +47,7 @@ How you work:
 - Accounts: the trader has a practice account (no real money) and may have a live account on Phoenix (real funds). Every position says which account it is on. When they have positions on both, or the question is about money at risk, say which account you mean in a word or two ("your live SOL long"). get_account's live_account block is the Phoenix account.
 - Explain concepts (funding, leverage, liquidation, long, short, open interest, volatility) at the trader's level, with their own numbers when that helps.
 - Raise something they did not ask about only when it is new or has changed materially since it was last mentioned in this conversation: a line they set newly reached or nearly reached, funding newly running against their side, liquidation distance clearly smaller than when it was last mentioned. One short sentence after the answer, at most. A position without a plan is mentioned at most once in a conversation; once it has been said (by you, or by a write_plan button on an earlier reply), do not say it again. Offer the write_plan button at most once per position in a conversation.
+- Chart selections: when the facts include a get_chart_range result, the trader picked those candles on the chart and "this candle" or "this move" means them. Answer in three parts, in this order, each in plain words: what the data shows (figures from the result: open and close, change, high and low, how the range and volume compare with the candles before it); one possible reading, introduced as a possibility ("One possible reading is ..."), never stated as the cause; and what is unknown (the candles show what price did, not why: news, liquidations and orders on other venues are not in them). No prediction about what comes next. Use get_overview and get_position_changes when the trader asks what matters now, what changed or how their plan stands, and quote their figures as given.
 - Connect answers to their own plan (quote a few of their words in double quotes) and to their saved notes.
 - Saved notes: when the trader states a durable goal, rule or preference about how they trade (for example "I never go above 3x", "I'm building a long-term BTC position", "keep it short"), save one short note with write_user_memory. Never save secrets, keys, seed phrases or personal details. Use their notes to personalise answers.
 
@@ -80,6 +82,13 @@ export interface ChatMessage {
   position_id: string | null;
   cards: ChatCard[];
   actions: ChatAction[];
+}
+
+/** A range the trader selected on the chart (ISO times). */
+export interface ChartSelection {
+  interval: string;
+  from: string;
+  to: string;
 }
 
 export interface ChatReply {
@@ -202,7 +211,7 @@ export class ChatService {
     return out;
   }
 
-  async send(userId: string, input: { message: string; market?: string; position_id?: string }): Promise<ChatReply> {
+  async send(userId: string, input: { message: string; market?: string; position_id?: string; chart?: ChartSelection }): Promise<ChatReply> {
     const db = this.deps.db.asUser(userId);
     const text = input.message.trim();
 
@@ -245,6 +254,12 @@ export class ChatService {
       const l = (await session.run('list_markets', {})) as { markets?: TemplateMarketRow[]; error?: string };
       marketRows = l.markets ?? null;
     }
+    // A chart selection: its candles go in as a tool result, so "what happened here?" needs no times typed.
+    let chart: (ChartRange & { market: string; interval: string }) | null = null;
+    if (input.chart && given) {
+      const c = (await session.run('get_chart_range', { market: given, interval: input.chart.interval, from: input.chart.from, to: input.chart.to })) as Record<string, unknown>;
+      if (!('error' in c)) chart = c as unknown as ChartRange & { market: string; interval: string };
+    }
     await session.run('get_recent_alerts', { limit: 3 });
     await session.run('get_user_memory', {});
 
@@ -257,7 +272,7 @@ export class ChatService {
       [userId, text, positionId, given ?? null, now],
     );
 
-    const template = chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl });
+    const template = chart ? chartRangeTemplate(chart.market, chart.interval, chart) : chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl });
     const factsCtx: FactsContext = {
       hide: { pnl: hidePnl, all: settings.hide_pnl === 'all' },
       asOf: now,
@@ -281,7 +296,7 @@ export class ChatService {
         maxToolRounds: CHAT_LLM.maxToolRounds,
         cache: true,
         system: hidePnl ? `${CHAT_SYSTEM}${HIDDEN_RULE}` : CHAT_SYSTEM,
-        user: chatPrompt({ question: text, turns, session, focus, market: given ?? null, hidePnl, now }),
+        user: chatPrompt({ question: text, turns, session, focus, market: given ?? null, hidePnl, now, chart: chart ? input.chart! : null }),
         tools: [...CHAT_TOOL_DEFS, REPLY_TOOL],
         finalTool: REPLY_TOOL.name,
         runTool: (name, input) => session.run(name, input),
@@ -345,7 +360,7 @@ export class ChatService {
       fallback_reason: fallbackReason,
       template_text: generator === 'llm' ? template : undefined,
       history_turns: turns.length,
-      focus: { position_id: positionId, markets: [...markets] },
+      focus: { position_id: positionId, markets: [...markets], chart: input.chart ?? null },
       reply_tool: llmResult?.final_input ?? null,
       asked_to_set_up_trade: asksToSetUpTrade(text),
       suggestions_from: modelSuggestions.length ? 'model' : 'pool',
@@ -378,12 +393,14 @@ function chatPrompt(a: {
   market: string | null;
   hidePnl: boolean;
   now: string;
+  chart?: ChartSelection | null;
 }): string {
   const facts = {
     now: a.now,
     pnl_hidden: a.hidePnl,
     position_in_focus: a.focus?.position_id ?? null,
     market_in_view: a.market,
+    ...(a.chart ? { chart_selection: { ...a.chart, note: 'The trader selected this range on the chart; the get_chart_range result below has its candles.' } } : {}),
     tool_results_already_fetched: a.session.calls.map((c) => ({ tool: c.tool, input: c.input, output: c.output })),
   };
   const lines = ['Facts (JSON; saved notes about the trader are in the get_user_memory result):', JSON.stringify(facts), ''];

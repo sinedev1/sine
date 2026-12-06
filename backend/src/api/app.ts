@@ -12,6 +12,8 @@ import { PhoenixError } from '../perps/phoenix/client.js';
 import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
 import { registerUserRoutes } from './user-routes.js';
 import { registerAgentRoutes, type AgentRouteDeps } from './agent-routes.js';
+import { registerInsightRoutes } from './insight-routes.js';
+import type { InsightService } from '../agent/insight-service.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
 import { FixtureMissingError } from '../market/coingecko/transport.js';
@@ -27,6 +29,7 @@ export interface AppDeps extends AgentRouteDeps {
   coingecko: CoinGeckoClient;
   market: MarketService;
   pulse: PulseService;
+  insights: InsightService;
   startedAt?: number;
 }
 
@@ -366,6 +369,7 @@ export function createApp(deps: AppDeps) {
 
   registerUserRoutes(app, deps);
   registerAgentRoutes(app, deps);
+  registerInsightRoutes(app, deps);
 
   const openApiConfig = {
     openapi: '3.0.0',

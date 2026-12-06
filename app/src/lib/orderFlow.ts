@@ -6,6 +6,8 @@
  *   phone, a small phone, the web frame) is shared between the amount at the
  *   top and the controls at the bottom. The pad keys shrink to 44pt at the
  *   least and the amount scales; nothing overlaps.
+ * - scenariosFit, scenarioRows: "Understand this trade" on the review stage:
+ *   whether the scenarios table fits open, and the rows it shows.
  * - quickPlan: the one-tap "I'm wrong if…" choices after a fill, as the
  *   figure they show and the plan they save (PUT /positions/:id/thesis).
  */
@@ -66,6 +68,80 @@ export function orderLayout(h: number): OrderLayout {
   // the amount grows with the room above the controls
   const amountSize = Math.round(clamp(LAYOUT.amountMin + ((topH - LAYOUT.topMin) / (LAYOUT.topIdeal - LAYOUT.topMin)) * (LAYOUT.amountMax - LAYOUT.amountMin), LAYOUT.amountMin, LAYOUT.amountMax));
   return { keyH, topH, bottomH, amountSize, scroll };
+}
+
+/* ------------------------------------------------------------------ review: "Understand this trade" */
+
+/**
+ * Heights on the review stage, in points, for deciding whether the scenarios
+ * table can sit open under the figures without the region scrolling. They
+ * match ReviewPanel: a figure row is a 20pt line plus its padding, the footer
+ * is the note, the gap and the big button.
+ */
+export const REVIEW = {
+  /** one figure row (6 of them), tight and roomy */
+  figureTight: 37,
+  figure: 45,
+  figureRows: 6,
+  /** the figures card's own vertical padding, tight and roomy */
+  cardPadTight: 8,
+  cardPad: 16,
+  /** the note line, the gap, the button and the space above them (measured at 375x667) */
+  footer: 112,
+  /** the block's margin, its heading line and the gaps inside it */
+  head: 12 + 20 + 8,
+  /** a two-line sentence (the account line) */
+  line2: 40 + 8,
+  /** one reminder on its sand note */
+  reminder: 40 + 16 + 8,
+  /** the table: its column heads, three rows of two lines each and the note under them */
+  table: 24 + 3 * 48 + 32,
+  /** "See the scenarios", when the table folds away */
+  disclosure: 44,
+} as const;
+
+/** Whether the scenarios table fits open on the review stage; otherwise it sits behind "See the scenarios". */
+export function scenariosFit(o: { bottomH: number; tight: boolean; account: boolean; reminders: number }): boolean {
+  const figures = REVIEW.figureRows * (o.tight ? REVIEW.figureTight : REVIEW.figure) + (o.tight ? REVIEW.cardPadTight : REVIEW.cardPad);
+  // the sentence sits under the amount, not here; the rules sit above the figures
+  const block = REVIEW.head + (o.account ? REVIEW.line2 : 0) + o.reminders * REVIEW.reminder + REVIEW.table;
+  return figures + block + REVIEW.footer <= o.bottomH;
+}
+
+export type ScenarioLike = { move_pct: number; pnl_usd: number; roe_pct: number; beyond_liquidation: boolean };
+export type ScenarioCell = { usd: string; pct: string; beyond: boolean; sign: 1 | -1 | 0 };
+export type ScenarioRow = { move: string; favour: ScenarioCell | null; against: ScenarioCell | null };
+
+const MINUS = "−";
+const signOf = (v: number): 1 | -1 | 0 => (v > 0.0049 ? 1 : v < -0.0049 ? -1 : 0);
+
+/** "+$10.00", "−$25.50": always signed, typographic minus. */
+export function signedUsd(v: number): string {
+  const sg = signOf(v);
+  const abs = Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sg > 0 ? "+" : sg < 0 ? MINUS : ""}$${abs}`;
+}
+
+/** A percent of margin: "+10%", "−2.5%", whole numbers from 10% up. */
+export function signedPct(v: number): string {
+  const sg = signOf(v);
+  const a = Math.abs(v);
+  const txt = a >= 10 ? String(Math.round(a)) : String(Math.round(a * 10) / 10);
+  return `${sg > 0 ? "+" : sg < 0 ? MINUS : ""}${txt}%`;
+}
+
+/** The scenarios as table rows, 1% then 2% then 5%: the move, what it does in your favour and against you. Moves the answer does not have are left out. */
+export function scenarioRows(scenarios: ScenarioLike[]): ScenarioRow[] {
+  const cell = (s: ScenarioLike | undefined): ScenarioCell | null =>
+    s ? { usd: signedUsd(s.pnl_usd), pct: signedPct(s.roe_pct), beyond: s.beyond_liquidation, sign: signOf(s.pnl_usd) } : null;
+  const sizes = [...new Set(scenarios.map((s) => Math.abs(s.move_pct)))].filter((m) => m > 0).sort((a, b) => a - b);
+  return sizes
+    .map((m) => ({
+      move: `${m}%`,
+      favour: cell(scenarios.find((s) => s.move_pct === m)),
+      against: cell(scenarios.find((s) => s.move_pct === -m)),
+    }))
+    .filter((r) => r.favour || r.against);
 }
 
 /** A long amount steps down so it always fits on one line. */

@@ -3578,6 +3578,9 @@
           "triggers": {
             "$ref": "#/components/schemas/TriggerSettings"
           },
+          "rules": {
+            "$ref": "#/components/schemas/TradingRules"
+          },
           "updated_at": {
             "type": "string",
             "nullable": true
@@ -3592,6 +3595,7 @@
           "hide_pnl",
           "digest_cadence",
           "triggers",
+          "rules",
           "updated_at"
         ]
       },
@@ -3842,6 +3846,38 @@
           "overtrading"
         ]
       },
+      "TradingRules": {
+        "type": "object",
+        "properties": {
+          "max_leverage": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Highest leverage you allow yourself; null for none"
+          },
+          "max_margin_usd": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Most margin you put on one order, USD; null for none"
+          },
+          "max_daily_loss_usd": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Most you allow yourself to lose in 24 hours, USD; null for none"
+          }
+        },
+        "required": [
+          "max_leverage",
+          "max_margin_usd",
+          "max_daily_loss_usd"
+        ],
+        "description": "Your own rules. The order preview reminds you when an order would cross one; nothing is ever blocked."
+      },
       "SettingsUpdate": {
         "type": "object",
         "properties": {
@@ -4048,6 +4084,33 @@
                 }
               }
             }
+          },
+          "rules": {
+            "type": "object",
+            "properties": {
+              "max_leverage": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "description": "Highest leverage you allow yourself; null for none"
+              },
+              "max_margin_usd": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "description": "Most margin you put on one order, USD; null for none"
+              },
+              "max_daily_loss_usd": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "exclusiveMinimum": true,
+                "description": "Most you allow yourself to lose in 24 hours, USD; null for none"
+              }
+            },
+            "description": "Any subset; null removes a rule"
           }
         }
       },
@@ -4823,11 +4886,46 @@
           "position_id": {
             "type": "string",
             "description": "Position the question is about, if any (ignored when it is not one of yours)"
+          },
+          "chart": {
+            "$ref": "#/components/schemas/ChatChartSelection"
           }
         },
         "required": [
           "message"
         ]
+      },
+      "ChatChartSelection": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the selected range, ISO 8601"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the selected range, ISO 8601"
+          }
+        },
+        "required": [
+          "interval",
+          "from",
+          "to"
+        ],
+        "description": "A range the trader selected on the chart of `market` (needs `market`). The server loads those candles and gives them to the agent, so \"What happened during this candle?\" needs no times typed. The answer separates what the data shows, a possible reading and what is unknown."
       },
       "CloseCheckin": {
         "type": "object",
@@ -5065,6 +5163,430 @@
         },
         "required": [
           "scenario"
+        ]
+      },
+      "AgentOverview": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "true: nothing material; items is []"
+          },
+          "headline": {
+            "type": "string",
+            "example": "Here's what matters to you."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewItem"
+            },
+            "maxItems": 3,
+            "description": "At most 3, most important first"
+          },
+          "watching": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WatchEntry"
+            },
+            "description": "Everything the agent monitors for you: your plans' conditions, the alerts switched on in settings, your own rules"
+          }
+        },
+        "required": [
+          "as_of",
+          "quiet",
+          "headline",
+          "items",
+          "watching"
+        ]
+      },
+      "OverviewItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "position_risk",
+              "plan",
+              "exposure",
+              "funding",
+              "pattern"
+            ]
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "calm",
+              "notice",
+              "warn"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "example": "Position risk"
+          },
+          "body": {
+            "type": "string",
+            "description": "One or two sentences with the numbers"
+          },
+          "action": {
+            "$ref": "#/components/schemas/OverviewAction"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "tone",
+          "title",
+          "body",
+          "action"
+        ]
+      },
+      "OverviewAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open_market"
+                ]
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "symbol",
+              "label"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ask"
+                ]
+              },
+              "prompt": {
+                "type": "string",
+                "description": "A question to send to the agent chat"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "prompt",
+              "label"
+            ]
+          },
+          {
+            "nullable": true
+          }
+        ]
+      },
+      "WatchEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string",
+            "nullable": true
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "detail",
+          "market",
+          "position_id"
+        ]
+      },
+      "PositionChanges": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "nullable": true,
+            "description": "When you last looked; null on a first look (rows is [])"
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "false: nothing significant has changed (thresholds decided in code)"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PositionChangeRow"
+            }
+          },
+          "summary": {
+            "type": "string",
+            "description": "One or two template sentences"
+          },
+          "plan": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanConditionStatus"
+            },
+            "description": "One per recorded condition of the plan, then the target and the horizon when set; [] without a plan"
+          }
+        },
+        "required": [
+          "as_of",
+          "since",
+          "changed",
+          "rows",
+          "summary",
+          "plan"
+        ]
+      },
+      "PositionChangeRow": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "mark",
+              "pnl",
+              "liq_distance",
+              "funding"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string",
+            "description": "Already formatted"
+          },
+          "after": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "better",
+              "worse",
+              "flat"
+            ],
+            "description": "For this position (a price fall is better for a short)"
+          },
+          "pnl": {
+            "type": "boolean",
+            "description": "A profit or loss figure: hide while the trader hides P&L (left out by the server when hidden)"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "before",
+          "after",
+          "direction"
+        ]
+      },
+      "PlanConditionStatus": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "example": "Price at or below $180.00"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "met",
+              "not_met",
+              "mixed",
+              "pending",
+              "manual"
+            ],
+            "description": "mixed: reached earlier, not now. manual: in your words, not checked automatically"
+          },
+          "detail": {
+            "type": "string",
+            "example": "19 hours remaining"
+          }
+        },
+        "required": [
+          "label",
+          "status",
+          "detail"
+        ]
+      },
+      "OrderPreview": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "notional_usd": {
+            "type": "number"
+          },
+          "liq_move_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "Adverse price move from the fill that reaches liquidation, percent; null when it cannot be liquidated"
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "move_pct": {
+                  "type": "number",
+                  "description": "Price move in the position's favour (+) or against it (−): −5, −2, −1, 1, 2, 5"
+                },
+                "pnl_usd": {
+                  "type": "number",
+                  "description": "Before fees and funding. Past liquidation: minus the margin"
+                },
+                "roe_pct": {
+                  "type": "number",
+                  "description": "pnl_usd as percent of margin"
+                },
+                "beyond_liquidation": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "move_pct",
+                "pnl_usd",
+                "roe_pct",
+                "beyond_liquidation"
+              ]
+            },
+            "description": "Estimates from the quote, before fees and funding"
+          },
+          "sentence": {
+            "type": "string",
+            "example": "At 10× a 1% move against you is about 10% of your margin, before fees and funding."
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "exposure_before_usd": {
+                "type": "number",
+                "description": "Open exposure on the same side now"
+              },
+              "exposure_after_usd": {
+                "type": "number"
+              },
+              "free_collateral_after_usd": {
+                "type": "number",
+                "nullable": true,
+                "description": "Practice: cash left after margin and the opening fee. null on the live venue (cross margin: not estimated)"
+              },
+              "line": {
+                "type": "string",
+                "nullable": true,
+                "description": "null with no other open positions"
+              }
+            },
+            "required": [
+              "exposure_before_usd",
+              "exposure_after_usd",
+              "free_collateral_after_usd",
+              "line"
+            ]
+          },
+          "reminders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "max_leverage",
+                    "max_margin",
+                    "max_daily_loss"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ]
+            },
+            "description": "Only your own rules (settings.rules) this order would cross; never blocks anything. [] when none or the agent is off"
+          }
+        },
+        "required": [
+          "as_of",
+          "notional_usd",
+          "liq_move_pct",
+          "scenarios",
+          "sentence",
+          "account",
+          "reminders"
+        ]
+      },
+      "OrderPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "example": "SOL"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "margin_usd": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "example": 100
+          },
+          "leverage": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "example": 10
+          }
+        },
+        "required": [
+          "market",
+          "side",
+          "margin_usd",
+          "leverage"
         ]
       }
     },
@@ -7420,6 +7942,221 @@
           },
           "501": {
             "description": "Paper adapter only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/overview": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "What matters now, in at most three items, and everything the agent watches for you",
+        "description": "Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline \"Nothing significant has changed.\" when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Overview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/changes": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "What changed in a position since you last looked, and the status of each part of its plan",
+        "description": "Compares the position now with the snapshot stored by POST /positions/{id}/seen. Reading does not move that baseline. Thresholds (price 0.5% or 5% of margin, P&L 5% of margin, liquidation distance 1 point or crossing an alert level, funding changing sign or by half) are decided in code. The P&L row is left out while P&L is hidden (?reveal=true shows it for this call).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL"
+            },
+            "required": true,
+            "description": "A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PositionChanges"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found or not open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/seen": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Store the position's figures now as the baseline for \"since you last looked\"",
+        "description": "Call when the trader leaves the position's market screen. No body.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL"
+            },
+            "required": true,
+            "description": "A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found or not open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/preview": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "What an order would mean before you place it: scenario table, distance to liquidation, effect on the account, your own rules",
+        "description": "Read-only, builds nothing. Uses the same quote as POST /orders/quote. Scenarios are price moves of −5, −2, −1, 1, 2 and 5 percent in the position's favour or against it, before fees and funding. reminders lists only the rules you set yourself (settings.rules) that this order would cross; it never blocks.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order rejected (code says why)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
             "content": {
               "application/json": {
                 "schema": {

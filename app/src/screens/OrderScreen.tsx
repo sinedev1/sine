@@ -10,6 +10,15 @@
  *      size and the liquidation price, and "Review long".
  *   2. review: the exact figures from POST /orders/build, the honest line
  *      about what happens next, Back (the amount is kept) and one confirm.
+ *      "Understand this trade" (POST /orders/preview) adds no height of its
+ *      own where there is none: its one sentence takes the place of the line
+ *      under the amount (which only repeated the size and liquidation the
+ *      figures show), the trader's own rules this order crosses sit as a
+ *      neutral note above the figures, and under them the exposure, the
+ *      account line and what a 1%, 2% and 5% move does, folded behind "See
+ *      the scenarios" when the table would not fit (scenariosFit). It is asked
+ *      for while the amount is typed (debounced), so it is usually there on
+ *      arrival; the confirm never waits for it; without it nothing changes.
  *   3. working: the confirm button turns into progress in place ("Opening…",
  *      "Waiting for Phantom…"); it cannot be pressed twice; errors stay in
  *      place with the button to try again.
@@ -30,6 +39,7 @@ import Animated from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
+import { useOrderPreview, type OrderPreview } from "../api/orderPreview";
 import { useMarket } from "../api/hooks";
 import type { ConfirmResponse, OrderRequest } from "../api/types";
 import { Icon } from "../brand/Icon";
@@ -46,7 +56,7 @@ import { money, parseAmount, priceText, sizeText } from "../lib/format";
 import { isPracticeOnly, n, waveName } from "../lib/markets";
 import { getItem, setItem } from "../lib/storage";
 import { Arrive, haptic, PressableScale, SettleText, useNudge } from "../lib/motion";
-import { amountFont, orderLayout, QUICK_WRONG, quickFigure, quickPlan, type QuickWrong } from "../lib/orderFlow";
+import { amountFont, orderLayout, QUICK_WRONG, quickFigure, quickPlan, scenarioRows, scenariosFit, type QuickWrong, type ScenarioCell } from "../lib/orderFlow";
 import { MAX_AMPLITUDE, maxMargin, quote as localQuote, type Side } from "../lib/trading";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
@@ -128,6 +138,8 @@ export function OrderScreen({
   const size = sq ? sq.size : (lq?.size ?? 0);
   const liquidation = sq ? sq.liquidation_price : (lq?.liquidation ?? 0);
   const blocked = !!lq?.error || (hasNumbers && !!quoteRefused);
+  // "Understand this trade": asked for (debounced) once the amount is valid, shown only on review
+  const preview = useOrderPreview(signedIn && hasNumbers && !lq?.error && phase !== "done" ? { market: symbol, side: toOrderSide(side), margin_usd: amount, leverage: amplitude } : null);
 
   /* ---------------------------------------------------------------- leverage */
 
@@ -283,6 +295,12 @@ export function OrderScreen({
           {s("order.summary", { size: sizeText(symbol, pos.size), asset: symbol, price: priceText(symbol, pos.liquidation_price) })}
         </T>
       ) : null;
+  } else if (phase === "review" && preview) {
+    line = (
+      <T testID="preview-sentence" step="small" tone={C.ink} figures numberOfLines={3} style={{ textAlign: "center" }}>
+        {preview.sentence}
+      </T>
+    );
   } else if (hasNumbers && price !== null && (phase !== "entry" || !blocked)) {
     line = (
       <T testID="quote-line" step="small" tone={C.ink} figures style={{ textAlign: "center" }}>
@@ -328,6 +346,9 @@ export function OrderScreen({
           side={side}
           amplitude={amplitude}
           tight={L.bottomH < 420}
+          bottomH={L.bottomH}
+          preview={preview}
+          hidePnl={hidden.pnl}
           wallet={session.wallet}
           onBack={back}
           onConfirm={() => void confirmOpen()}
@@ -595,6 +616,9 @@ function ReviewPanel({
   side,
   amplitude,
   tight,
+  bottomH,
+  preview,
+  hidePnl,
   wallet,
   onBack,
   onConfirm,
@@ -606,6 +630,9 @@ function ReviewPanel({
   side: Side;
   amplitude: number;
   tight: boolean;
+  bottomH: number;
+  preview: OrderPreview | null;
+  hidePnl: boolean;
   wallet: ReturnType<typeof useSession>["wallet"];
   onBack: () => void;
   onConfirm: () => void;
@@ -636,6 +663,14 @@ function ReviewPanel({
   return (
     <View style={{ flex: 1, paddingHorizontal: space[4] }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
+        {preview?.reminders.map((r) => (
+          <View key={r.id} testID="preview-reminder" style={{ flexDirection: "row", gap: space[2], padding: space[3] - 2, marginBottom: space[2], borderRadius: radius.nested, backgroundColor: C.sand }}>
+            <Icon name="info" size={16} color={C.inkSoft} />
+            <T step="small" figures style={{ flex: 1 }}>
+              {r.text}
+            </T>
+          </View>
+        ))}
         <View style={{ padding: tight ? space[3] : space[4], paddingVertical: tight ? space[1] : space[2], borderRadius: radius.lg, backgroundColor: C.shell }}>
           <Figure first tight={tight} label={s("ticket.size")} value={q ? `${sizeText(symbol, q.size)} ${symbol}` : dash} />
           <Figure tight={tight} label={s("flow.value")} value={q ? money(q.notional_usd) : dash} />
@@ -649,6 +684,7 @@ function ReviewPanel({
             {b.transaction.description}
           </T>
         ) : null}
+        {preview && <Understand preview={preview} bottomH={bottomH} tight={tight} hidePnl={hidePnl} />}
       </ScrollView>
       <View style={{ gap: space[2], paddingTop: space[2] }}>
         {error ? (
@@ -676,6 +712,121 @@ function ReviewPanel({
           />
         </View>
       </View>
+    </View>
+  );
+}
+
+/* ------------------------------------------------------------------ understand this trade */
+
+/**
+ * The preview under the figures: a heading with the exposure, the account
+ * line, and the scenarios table, open when it fits and otherwise behind "See
+ * the scenarios". (The sentence is the line under the amount; the rules sit
+ * above the figures.) Arrives quietly; never moves the buttons (they sit
+ * outside the scroll).
+ */
+function Understand({ preview, bottomH, tight, hidePnl }: { preview: OrderPreview; bottomH: number; tight: boolean; hidePnl: boolean }) {
+  const rows = scenarioRows(preview.scenarios);
+  const line = preview.account?.line ?? null;
+  const fits = scenariosFit({ bottomH, tight, account: !!line, reminders: preview.reminders.length });
+  const [open, setOpen] = useState(false);
+  const showTable = rows.length > 0 && (fits || open);
+  return (
+    <Arrive small style={{ marginTop: space[3], gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space[3] }}>
+        <T step="small" weight="semibold" accessibilityRole="header">
+          {s("preview.title")}
+        </T>
+        {/* alone, the exposure is the position value just above; with other positions open, the account's total after this order */}
+        {preview.account && preview.account.exposure_before_usd > 0 ? (
+          <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
+            {s("preview.exposure", { amount: money(preview.account.exposure_after_usd) })}
+          </T>
+        ) : null}
+      </View>
+      {line ? (
+        <T step="small" tone={C.inkSoft} figures>
+          {line}
+        </T>
+      ) : null}
+      {showTable ? (
+        <ScenarioTable rows={rows} hidePnl={hidePnl} />
+      ) : rows.length > 0 ? (
+        <View style={{ minHeight: 44, justifyContent: "center" }}>
+          <LinkButton label={s("preview.see")} onPress={() => setOpen(true)} />
+        </View>
+      ) : null}
+      {showTable && !fits ? (
+        <View style={{ minHeight: 44, justifyContent: "center" }}>
+          <LinkButton label={s("preview.hide")} onPress={() => setOpen(false)} />
+        </View>
+      ) : null}
+    </Arrive>
+  );
+}
+
+const cellSpoken = (c: ScenarioCell | null, hidePnl: boolean) =>
+  c ? (c.beyond ? s("preview.beyond") : hidePnl ? c.pct : s("preview.cellSpoken", { usd: c.usd, pct: c.pct })) : "–";
+
+function Cell({ c, tone, hidePnl }: { c: ScenarioCell | null; tone: string; hidePnl: boolean }) {
+  return (
+    <View style={{ flex: 1, alignItems: "flex-end" }}>
+      {c ? (
+        <>
+          <T step="small" weight="medium" figures tone={tone}>
+            {hidePnl ? c.pct : c.usd}
+          </T>
+          {c.beyond ? (
+            <T step="label" weight="medium" tone={C.trough}>
+              {s("preview.beyond")}
+            </T>
+          ) : hidePnl ? null : (
+            <T step="label" weight="regular" tone={C.inkSoft} figures>
+              {c.pct}
+            </T>
+          )}
+        </>
+      ) : (
+        <T step="small" tone={C.inkSoft}>
+          –
+        </T>
+      )}
+    </View>
+  );
+}
+
+/** Price move, for you, against you: dollars over percent of margin. A row past liquidation says so instead of a percent. */
+function ScenarioTable({ rows, hidePnl }: { rows: ReturnType<typeof scenarioRows>; hidePnl: boolean }) {
+  return (
+    <View testID="preview-scenarios" style={{ paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.lg, backgroundColor: C.shell }}>
+      <View style={{ flexDirection: "row", gap: space[3], paddingVertical: space[1] }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <T step="label" weight="regular" tone={C.inkSoft} style={{ flex: 0.8 }}>
+          {s("preview.move")}
+        </T>
+        <T step="label" weight="regular" tone={C.inkSoft} style={{ flex: 1, textAlign: "right" }}>
+          {s("preview.favour")}
+        </T>
+        <T step="label" weight="regular" tone={C.inkSoft} style={{ flex: 1, textAlign: "right" }}>
+          {s("preview.against")}
+        </T>
+      </View>
+      {rows.map((r) => (
+        <View
+          key={r.move}
+          accessible
+          accessibilityLabel={s("preview.rowSpoken", { move: r.move, favour: cellSpoken(r.favour, hidePnl), against: cellSpoken(r.against, hidePnl) })}
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: space[3], paddingVertical: 6, borderTopWidth: 1, borderTopColor: C.stone }}
+        >
+          <T step="small" figures style={{ flex: 0.8 }}>
+            {r.move}
+          </T>
+          <Cell c={r.favour} tone={C.crest} hidePnl={hidePnl} />
+          <Cell c={r.against} tone={C.trough} hidePnl={hidePnl} />
+        </View>
+      ))}
+      <T step="label" weight="regular" tone={C.inkSoft} style={{ paddingTop: space[1] }}>
+        {s("preview.pctNote")}
+      </T>
     </View>
   );
 }

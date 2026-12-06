@@ -75,6 +75,31 @@ export const QuietHoursSchema = z
   })
   .openapi('QuietHours');
 
+const ruleNum = z.number().positive().nullable();
+
+export const TradingRulesSchema = z
+  .object({
+    max_leverage: ruleNum.openapi({ description: 'Highest leverage you allow yourself; null for none' }),
+    max_margin_usd: ruleNum.openapi({ description: 'Most margin you put on one order, USD; null for none' }),
+    max_daily_loss_usd: ruleNum.openapi({ description: 'Most you allow yourself to lose in 24 hours, USD; null for none' }),
+  })
+  .openapi('TradingRules', { description: 'Your own rules. The order preview reminds you when an order would cross one; nothing is ever blocked.' });
+export type TradingRules = z.infer<typeof TradingRulesSchema>;
+
+export const defaultRules = (): TradingRules => ({ max_leverage: null, max_margin_usd: null, max_daily_loss_usd: null });
+
+/** Stored rules onto the defaults, ignoring unknown keys and anything that is not a positive number. */
+export function mergeRules(stored: unknown): TradingRules {
+  const out = defaultRules();
+  if (stored && typeof stored === 'object') {
+    for (const k of Object.keys(out) as Array<keyof TradingRules>) {
+      const v = (stored as Record<string, unknown>)[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+    }
+  }
+  return out;
+}
+
 export const SettingsSchema = z
   .object({
     agent_enabled: z.boolean().openapi({ description: 'Master switch: off means the agent evaluates nothing for you' }),
@@ -87,6 +112,7 @@ export const SettingsSchema = z
     hide_pnl: z.enum(['show', 'positions', 'all']),
     digest_cadence: z.enum(['daily', 'weekly', 'off']),
     triggers: TriggerSettingsSchema,
+    rules: TradingRulesSchema,
     updated_at: z.string().nullable(),
   })
   .openapi('Settings');
@@ -125,6 +151,7 @@ export function defaultSettings(): Settings {
     hide_pnl: 'show',
     digest_cadence: 'daily',
     triggers: defaultTriggerSettings(),
+    rules: defaultRules(),
     updated_at: null,
   };
 }
@@ -146,6 +173,7 @@ export async function loadSettings(db: Db, userId: string): Promise<Settings> {
     hide_pnl: r.hide_pnl as Settings['hide_pnl'],
     digest_cadence: r.digest_cadence as Settings['digest_cadence'],
     triggers: mergeTriggerSettings(r.trigger_thresholds),
+    rules: mergeRules(r.rules),
     updated_at: iso(r.updated_at),
   };
 }
@@ -173,6 +201,7 @@ export const SettingsUpdateSchema = z
         overtrading: TriggerSettingsSchema.shape.overtrading.partial(),
       })
       .partial(),
+    rules: TradingRulesSchema.partial().openapi({ description: 'Any subset; null removes a rule' }),
   })
   .partial()
   .openapi('SettingsUpdate');
@@ -200,10 +229,11 @@ export async function updateSettings(db: Db, userId: string, patch: SettingsUpda
     if (t.liq_distance.critical_pct > t.liq_distance.warn_pct) {
       throw new InvalidSettingsError('liq_distance.critical_pct must be at most warn_pct');
     }
-    const next = { ...cur, ...patch, triggers: t };
+    const rules = { ...cur.rules, ...(patch.rules ?? {}) };
+    const next = { ...cur, ...patch, triggers: t, rules };
     await tx.query(
       `update settings set agent_enabled = $2, checkins_enabled = $3, notify_level = $4, quiet_hours = $5,
-         max_leverage_nudge = $6, hide_pnl = $7, digest_cadence = $8, trigger_thresholds = $9, updated_at = $10
+         max_leverage_nudge = $6, hide_pnl = $7, digest_cadence = $8, trigger_thresholds = $9, updated_at = $10, rules = $11
        where user_id = $1`,
       [
         userId,
@@ -216,6 +246,7 @@ export async function updateSettings(db: Db, userId: string, patch: SettingsUpda
         next.digest_cadence,
         JSON.stringify(t),
         now.toISOString(),
+        JSON.stringify(rules),
       ],
     );
     return loadSettings(tx, userId);

@@ -2264,6 +2264,235 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What matters now, in at most three items, and everything the agent watches for you
+         * @description Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline "Nothing significant has changed." when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Overview */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentOverview"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changed in a position since you last looked, and the status of each part of its plan
+         * @description Compares the position now with the snapshot stored by POST /positions/{id}/seen. Reading does not move that baseline. Thresholds (price 0.5% or 5% of margin, P&L 5% of margin, liquidation distance 1 point or crossing an alert level, funding changing sign or by half) are decided in code. The P&L row is left out while P&L is hidden (?reveal=true shows it for this call).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path: {
+                    /** @description A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Changes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PositionChanges"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position not found or not open */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store the position's figures now as the baseline for "since you last looked"
+         * @description Call when the trader leaves the position's market screen. No body.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A practice position id (uuid) or a live Phoenix id like phoenix:0:SOL */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position not found or not open */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What an order would mean before you place it: scenario table, distance to liquidation, effect on the account, your own rules
+         * @description Read-only, builds nothing. Uses the same quote as POST /orders/quote. Scenarios are price moves of −5, −2, −1, 1, 2 and 5 percent in the position's favour or against it, before fees and funding. reminders lists only the rules you set yourself (settings.rules) that this order would cross; it never blocks.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OrderPreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description Preview */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OrderPreview"];
+                    };
+                };
+                /** @description Order rejected (code says why) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3246,6 +3475,7 @@ export interface components {
             /** @enum {string} */
             digest_cadence: "daily" | "weekly" | "off";
             triggers: components["schemas"]["TriggerSettings"];
+            rules: components["schemas"]["TradingRules"];
             updated_at: string | null;
         };
         /** @description No medium or low notifications in this window. High severity ignores it. */
@@ -3314,6 +3544,15 @@ export interface components {
                 cooldown_hours: number;
             };
         };
+        /** @description Your own rules. The order preview reminds you when an order would cross one; nothing is ever blocked. */
+        TradingRules: {
+            /** @description Highest leverage you allow yourself; null for none */
+            max_leverage: number | null;
+            /** @description Most margin you put on one order, USD; null for none */
+            max_margin_usd: number | null;
+            /** @description Most you allow yourself to lose in 24 hours, USD; null for none */
+            max_daily_loss_usd: number | null;
+        };
         SettingsUpdate: {
             agent_enabled?: boolean;
             checkins_enabled?: boolean;
@@ -3378,6 +3617,15 @@ export interface components {
                     baseline_multiple?: number;
                     cooldown_hours?: number;
                 };
+            };
+            /** @description Any subset; null removes a rule */
+            rules?: {
+                /** @description Highest leverage you allow yourself; null for none */
+                max_leverage?: number | null;
+                /** @description Most margin you put on one order, USD; null for none */
+                max_margin_usd?: number | null;
+                /** @description Most you allow yourself to lose in 24 hours, USD; null for none */
+                max_daily_loss_usd?: number | null;
             };
         };
         Trigger: {
@@ -3612,6 +3860,22 @@ export interface components {
             market?: string;
             /** @description Position the question is about, if any (ignored when it is not one of yours) */
             position_id?: string;
+            chart?: components["schemas"]["ChatChartSelection"];
+        };
+        /** @description A range the trader selected on the chart of `market` (needs `market`). The server loads those candles and gives them to the agent, so "What happened during this candle?" needs no times typed. The answer separates what the data shows, a possible reading and what is unknown. */
+        ChatChartSelection: {
+            /** @enum {string} */
+            interval: "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+            /**
+             * Format: date-time
+             * @description Start of the selected range, ISO 8601
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description End of the selected range, ISO 8601
+             */
+            to: string;
         };
         CloseCheckin: {
             position_id: string;
@@ -3679,6 +3943,129 @@ export interface components {
              * @description For invalidation and near_liquidation: which position (default: your open position in market)
              */
             position_id?: string;
+        };
+        AgentOverview: {
+            as_of: string;
+            /** @description true: nothing material; items is [] */
+            quiet: boolean;
+            /** @example Here's what matters to you. */
+            headline: string;
+            /** @description At most 3, most important first */
+            items: components["schemas"]["OverviewItem"][];
+            /** @description Everything the agent monitors for you: your plans' conditions, the alerts switched on in settings, your own rules */
+            watching: components["schemas"]["WatchEntry"][];
+        };
+        OverviewItem: {
+            id: string;
+            /** @enum {string} */
+            kind: "position_risk" | "plan" | "exposure" | "funding" | "pattern";
+            /** @enum {string} */
+            tone: "calm" | "notice" | "warn";
+            /** @example Position risk */
+            title: string;
+            /** @description One or two sentences with the numbers */
+            body: string;
+            action: components["schemas"]["OverviewAction"];
+        };
+        OverviewAction: {
+            /** @enum {string} */
+            type: "open_market";
+            symbol: string;
+            label: string;
+        } | {
+            /** @enum {string} */
+            type: "ask";
+            /** @description A question to send to the agent chat */
+            prompt: string;
+            label: string;
+        } | unknown;
+        WatchEntry: {
+            id: string;
+            title: string;
+            detail: string;
+            market: string | null;
+            position_id: string | null;
+        };
+        PositionChanges: {
+            as_of: string;
+            /** @description When you last looked; null on a first look (rows is []) */
+            since: string | null;
+            /** @description false: nothing significant has changed (thresholds decided in code) */
+            changed: boolean;
+            rows: components["schemas"]["PositionChangeRow"][];
+            /** @description One or two template sentences */
+            summary: string;
+            /** @description One per recorded condition of the plan, then the target and the horizon when set; [] without a plan */
+            plan: components["schemas"]["PlanConditionStatus"][];
+        };
+        PositionChangeRow: {
+            /** @enum {string} */
+            key: "mark" | "pnl" | "liq_distance" | "funding";
+            label: string;
+            /** @description Already formatted */
+            before: string;
+            after: string;
+            /**
+             * @description For this position (a price fall is better for a short)
+             * @enum {string}
+             */
+            direction: "better" | "worse" | "flat";
+            /** @description A profit or loss figure: hide while the trader hides P&L (left out by the server when hidden) */
+            pnl?: boolean;
+        };
+        PlanConditionStatus: {
+            /** @example Price at or below $180.00 */
+            label: string;
+            /**
+             * @description mixed: reached earlier, not now. manual: in your words, not checked automatically
+             * @enum {string}
+             */
+            status: "met" | "not_met" | "mixed" | "pending" | "manual";
+            /** @example 19 hours remaining */
+            detail: string;
+        };
+        OrderPreview: {
+            as_of: string;
+            notional_usd: number;
+            /** @description Adverse price move from the fill that reaches liquidation, percent; null when it cannot be liquidated */
+            liq_move_pct: number | null;
+            /** @description Estimates from the quote, before fees and funding */
+            scenarios: {
+                /** @description Price move in the position's favour (+) or against it (−): −5, −2, −1, 1, 2, 5 */
+                move_pct: number;
+                /** @description Before fees and funding. Past liquidation: minus the margin */
+                pnl_usd: number;
+                /** @description pnl_usd as percent of margin */
+                roe_pct: number;
+                beyond_liquidation: boolean;
+            }[];
+            /** @example At 10× a 1% move against you is about 10% of your margin, before fees and funding. */
+            sentence: string;
+            account: {
+                /** @description Open exposure on the same side now */
+                exposure_before_usd: number;
+                exposure_after_usd: number;
+                /** @description Practice: cash left after margin and the opening fee. null on the live venue (cross margin: not estimated) */
+                free_collateral_after_usd: number | null;
+                /** @description null with no other open positions */
+                line: string | null;
+            };
+            /** @description Only your own rules (settings.rules) this order would cross; never blocks anything. [] when none or the agent is off */
+            reminders: {
+                /** @enum {string} */
+                id: "max_leverage" | "max_margin" | "max_daily_loss";
+                text: string;
+            }[];
+        };
+        OrderPreviewRequest: {
+            /** @example SOL */
+            market: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            /** @example 100 */
+            margin_usd: number;
+            /** @example 10 */
+            leverage: number;
         };
     };
     responses: never;

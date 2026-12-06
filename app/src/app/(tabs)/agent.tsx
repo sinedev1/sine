@@ -26,6 +26,14 @@
  * cards are the live part. An alert superseded by a newer one of the same
  * kind, or about a closed position, shows as past; repeats are shown once.
  *
+ * The tab never opens as a blank chat: the agent's overview (GET
+ * /agent/overview, figures computed in code) is the agent's newest message
+ * each time the tab comes into view: its headline in a bubble, up to three
+ * items as cards and "What I'm watching". It is live (polled), placed at the
+ * moment of the visit, so what is said after it follows below. With nothing
+ * to say, no positions and nothing watched, the greeting shows instead. An
+ * item's "ask" sends that question here; a missing route shows nothing.
+ *
  * The header's "…" menu holds "Clear conversation" (chat only: alerts, plans
  * and saved notes stay). A "jump to latest" button appears when the reader
  * has scrolled up.
@@ -34,14 +42,16 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Platform, Pressable, ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import { KeyboardChatScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
 import { useChat, type ThreadMessage } from "../../api/chat";
 import { planMarket, type ChatAction } from "../../api/chatContent";
 import { alertStates, clockTime, hasFigures, planHosts, starterKeys, type AlertState } from "../../api/chatThread";
+import type { Overview, OverviewAction } from "../../api/overview";
 import type { AgentMessage } from "../../api/types";
 import { Icon } from "../../brand/Icon";
+import { OverviewCards, useOverview } from "../../components/AgentBrief";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
 import { Composer } from "../../components/chat/Composer";
@@ -63,6 +73,7 @@ type Item =
   | { kind: "alert"; key: string; at: number; m: AgentMessage; state: AlertState }
   | { kind: "chat"; key: string; at: number; m: ThreadMessage; plans: string }
   | { kind: "greeting"; key: string }
+  | { kind: "overview"; key: string; at: number; o: Overview }
   | { kind: "typing"; key: string }
   | { kind: "loadError"; key: string; retry: () => void }
   | { kind: "quiet"; key: string };
@@ -94,6 +105,7 @@ type RowActions = {
   retry: (id: string) => void;
   openMarket: (market: string) => void;
   handlersFor: (m: ThreadMessage) => ActionHandlers;
+  overviewAction: (a: OverviewAction) => void;
 };
 
 /** Same row: same key and the same message object (a poll that returns the same thread keeps every bubble as it is). */
@@ -104,6 +116,7 @@ const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActi
   if (a.item.kind === "alert" && b.item.kind === "alert") return a.item.m === b.item.m && a.item.state === b.item.state;
   if (a.item.kind === "chat" && b.item.kind === "chat") return a.item.m === b.item.m && a.item.plans === b.item.plans;
   if (a.item.kind === "loadError" && b.item.kind === "loadError") return a.item.retry === b.item.retry;
+  if (a.item.kind === "overview" && b.item.kind === "overview") return a.item.o === b.item.o;
   return true;
 };
 
@@ -134,6 +147,8 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
     }
     case "greeting":
       return <AgentBubble text={s("chat.greeting")} />;
+    case "overview":
+      return <AgentBubble text={item.o.headline} footer={<OverviewCards overview={item.o} onAction={on.overviewAction} />} />;
     case "quiet":
       return <AgentBubble text={s("feed.empty")} />;
     case "typing":
@@ -178,6 +193,10 @@ export default function AgentTab() {
   const [away, setAway] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
+  // the overview sits at the moment of this visit: what is said after it follows below
+  const overview = useOverview();
+  const [visitAt, setVisitAt] = useState(() => Date.now());
+  useFocusEffect(useCallback(() => setVisitAt(Date.now()), []));
 
   // A plain list that follows the newest message while the reader is at the end
   // (lists that measure rows lazily clipped the newest one on iOS).
@@ -240,13 +259,19 @@ export default function AgentTab() {
     const hosts = planHosts(chatMsgs, openKnown);
     const said = chatMsgs.map<Item>((m) => ({ kind: "chat", key: `c:${m.id}`, at: time(m.created_at), m, plans: (hosts.get(m.id) ?? []).join("|") }));
     const all: Item[] = [...alerts, ...said].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
-    if (chat.phase === "ready" && !hasChat) all.push({ kind: "greeting", key: "greeting" });
+    // the overview has something to show: a finding, positions to be quiet about, or a list of what is watched
+    const o = overview.data;
+    const showOverview = !!o && (!o.quiet || o.watching.length > 0 || (openKnown?.length ?? 0) > 0);
+    if (o && showOverview) {
+      all.push({ kind: "overview", key: "overview", at: visitAt, o });
+      all.sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
+    } else if (chat.phase === "ready" && !hasChat) all.push({ kind: "greeting", key: "greeting" });
     if (chat.phase === "unavailable" && feed.data && alerts.length === 0) all.push({ kind: "quiet", key: "quiet" });
     if (chat.typing) all.push({ kind: "typing", key: "typing" });
     if (chat.phase === "error") all.push({ kind: "loadError", key: "loadError", retry: chat.reload });
     else if (chat.phase === "unavailable" && !feed.data && feed.error) all.push({ kind: "loadError", key: "loadError", retry: feed.refresh });
     return all;
-  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown]);
+  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown, overview.data, visitAt]);
 
   const dismiss = (id: string) => {
     setGone((g) => new Set(g).add(id));
@@ -277,7 +302,12 @@ export default function AgentTab() {
   // rows call through a ref, so their callbacks stay the same object and memo holds
   const latest = useRef<RowActions | null>(null);
   const writePlan = (positionId: string, market: string) => router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: positionId } });
-  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan };
+  // an item's question is asked here; a market opens
+  const overviewAction = (a: OverviewAction) => {
+    if (a.type === "open_market") openMarket(a.symbol);
+    else if (canAsk) sendNow(a.prompt);
+  };
+  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan, overviewAction };
   useLayoutEffect(() => {
     latest.current = actionsNow;
   });
@@ -289,6 +319,7 @@ export default function AgentTab() {
       retry: (id) => latest.current?.retry(id),
       openMarket: (market) => latest.current?.openMarket(market),
       handlersFor: (m) => latest.current?.handlersFor(m) ?? { can: () => false, run: () => {} },
+      overviewAction: (a) => latest.current?.overviewAction(a),
     }),
     [],
   );
