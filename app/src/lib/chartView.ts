@@ -301,3 +301,60 @@ export function timeTicks(left: number, right: number, plotW: number, minGapPx =
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ price labels */
+
+/**
+ * A tag on the price scale to place: its id, the y it wants (its line's true
+ * y, or the plot edge for a level off screen), its height and its priority
+ * (higher keeps its place; liquidation > price now > entry > plan lines).
+ */
+export type LabelBox = { id: string; y: number; h: number; priority: number };
+
+/**
+ * Where each tag is drawn, so no two tags overlap and every tag stays inside
+ * [top, bottom]. The lines themselves never move; only their tags do.
+ * Higher priority tags are placed first at the y they want (clamped into the
+ * plot); each later tag goes to the free spot nearest the y it wants, at
+ * least `gap` from every placed tag. A tag with no free spot left is dropped
+ * (null). Returned in the order given.
+ */
+export function layoutLabels(items: LabelBox[], top: number, bottom: number, gap = 5): (number | null)[] {
+  const order = items.map((_, i) => i).sort((a, b) => items[b].priority - items[a].priority || a - b);
+  const placed: { y: number; h: number }[] = [];
+  const out: (number | null)[] = items.map(() => null);
+  const clampIn = (y: number, h: number) => Math.min(bottom - h / 2, Math.max(top + h / 2, y));
+  const fits = (y: number, h: number) =>
+    y - h / 2 >= top - 0.01 && y + h / 2 <= bottom + 0.01 && placed.every((p) => Math.abs(p.y - y) >= (p.h + h) / 2 + gap - 0.01);
+  for (const i of order) {
+    const { y: want, h } = items[i];
+    if (!Number.isFinite(want) || h > bottom - top) continue;
+    const candidates = [clampIn(want, h)];
+    for (const p of placed) {
+      const d = (p.h + h) / 2 + gap;
+      candidates.push(p.y - d, p.y + d);
+    }
+    let best: number | null = null;
+    for (const c of candidates) {
+      if (!fits(c, h)) continue;
+      if (best === null || Math.abs(c - want) < Math.abs(best - want)) best = c;
+    }
+    if (best !== null) {
+      placed.push({ y: best, h });
+      out[i] = best;
+    }
+  }
+  return out;
+}
+
+/** Rough width of a tag in points for its text at 11pt (tabular figures), with its padding. */
+export function tagWidth(label: string, extra = 0): number {
+  return Math.ceil(label.length * 6.4 + 14 + extra);
+}
+
+/** The price scale's width: room for the widest tag, never under `min` (a thumb's width to drag it). */
+export function gutterWidth(widths: number[], min = 60, max = 132): number {
+  let w = min;
+  for (const x of widths) if (Number.isFinite(x) && x + 4 > w) w = x + 4;
+  return Math.min(max, Math.ceil(w));
+}

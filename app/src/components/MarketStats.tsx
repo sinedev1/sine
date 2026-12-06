@@ -18,6 +18,7 @@ import { View } from "react-native";
 import type { MarketDetail, MarketSummary, Position } from "../api/types";
 import { compactNum, compactUsd, money, pctFromPct, priceText } from "../lib/format";
 import { marketFacts, n } from "../lib/markets";
+import { fundingEstimate } from "../lib/positionFigures";
 import { t as s } from "../strings";
 import { color as C, space } from "../theme/tokens";
 import { HiddenValue, ListLabel } from "./controls";
@@ -90,12 +91,27 @@ function Funding({ d, summary, position, positionHidden }: { d: MarketDetail | n
   if (pctile !== null && covered >= 7) lines.push(s("market.fundingPctile", { p: Math.round(pctile), days: covered }));
 
   const paid = position ? n(position.funding_paid_usd) : null;
+  // the rate in money for this position: notional × rate, by side, per hour and per day
+  const est = position && onVenue && !positionHidden ? fundingEstimate(n(position.notional_usd), vRate, hours, position.side) : null;
+  const estLine =
+    est && est.perHour !== 0
+      ? s(est.perHour > 0 ? "market.fundingEstCost" : "market.fundingEstCredit", { hour: smallMoney(Math.abs(est.perHour)), day: smallMoney(Math.abs(est.perDay)) })
+      : null;
   let yours: ReactNode = null;
-  if (position && paid !== null && !positionHidden) {
+  if (position && (paid !== null || estLine) && !positionHidden) {
     yours = (
-      <T step="small" weight="medium" figures>
-        {paid >= 0 ? s("market.fundingYoursPaid", { amount: money(paid) }) : s("market.fundingYoursGot", { amount: money(-paid) })}
-      </T>
+      <View style={{ gap: space[1] }}>
+        {estLine && (
+          <T testID="funding-estimate" step="small" weight="medium" figures>
+            {estLine}
+          </T>
+        )}
+        {paid !== null && (
+          <T step="small" tone={estLine ? C.inkSoft : C.ink} weight={estLine ? "regular" : "medium"} figures>
+            {paid >= 0 ? s("market.fundingYoursPaid", { amount: money(paid) }) : s("market.fundingYoursGot", { amount: money(-paid) })}
+          </T>
+        )}
+      </View>
     );
   } else if (position && (positionHidden || position.hidden)) {
     yours = (

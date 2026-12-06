@@ -1857,7 +1857,7 @@ export interface paths {
         put?: never;
         /**
          * Ask the agent a question; returns the stored question, the reply and up to three follow-ups
-         * @description The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no cards or actions) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).
+         * @description The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).
          */
         post: {
             parameters: {
@@ -2967,7 +2967,9 @@ export interface components {
                 /** @description Equity minus starting balance */
                 total_pnl_usd: number | null;
                 total_pnl_pct: number | null;
+                /** @description 1 minus maintenance margin over the collateral backing it, for the part of the account closest to liquidation: the Phoenix margin account, or the practice position (isolated). 0 = liquidation starts; lower is riskier. Never hidden. */
                 margin_health: number;
+                /** @description Phoenix riskTier of the worst margin account (safe, atRisk, cancellable, liquidatable, backstopLiquidatable, highRisk); null for practice */
                 risk_tier: string | null;
             };
             open_positions: number;
@@ -3089,7 +3091,9 @@ export interface components {
                 /** @description Equity minus starting balance */
                 total_pnl_usd: number | null;
                 total_pnl_pct: number | null;
+                /** @description 1 minus maintenance margin over the collateral backing it, for the part of the account closest to liquidation: the Phoenix margin account, or the practice position (isolated). 0 = liquidation starts; lower is riskier. Never hidden. */
                 margin_health: number;
+                /** @description Phoenix riskTier of the worst margin account (safe, atRisk, cancellable, liquidatable, backstopLiquidatable, highRisk); null for practice */
                 risk_tier: string | null;
             };
             /** @description Open practice positions removed */
@@ -3483,13 +3487,13 @@ export interface components {
              */
             generator: "llm" | "template" | null;
             position_id: string | null;
-            /** @description Zero to three cards. Always [] for user messages and template replies. */
+            /** @description Zero to four cards (at most two facts cards). Always [] for user messages; a template reply about a position carries its facts and position cards. */
             cards: components["schemas"]["ChatCard"][];
             /** @description Zero to two buttons. Always [] for user messages and template replies. */
             actions: components["schemas"]["ChatAction"][];
         };
         /** @description Built by the server from live data (feed and your positions) for markets and positions the reply names. The model never writes these numbers. */
-        ChatCard: components["schemas"]["ChatMarketCard"] | components["schemas"]["ChatPositionCard"];
+        ChatCard: components["schemas"]["ChatMarketCard"] | components["schemas"]["ChatPositionCard"] | components["schemas"]["ChatFactsCard"];
         ChatMarketCard: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -3520,6 +3524,42 @@ export interface components {
             move_since_entry_pct: number | null;
             /** @description How far the price can move against the position before liquidation, percent */
             liquidation_distance_pct: number | null;
+        };
+        /** @description Figures for one position, a scenario (from the what_if tool) or funding cost, built by the server from real data at as_of. A snapshot, unlike the position card, which the app keeps live. */
+        ChatFactsCard: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "facts";
+            /** @enum {string} */
+            kind: "position" | "scenario" | "funding";
+            /** @example Your live SOL long */
+            title: string;
+            /** @description The position the figures are about; null for a hypothetical position */
+            position_id: string | null;
+            market: string;
+            /** @enum {string|null} */
+            side: "long" | "short" | null;
+            rows: components["schemas"]["ChatFactRow"][];
+            /** @description For example: the scenario crosses the liquidation price */
+            warning: string | null;
+            /** @example Estimate. Excludes fees and funding. */
+            note: string | null;
+            /** @description When the figures were read (ISO). A snapshot: it does not update. */
+            as_of: string;
+        };
+        ChatFactRow: {
+            /** @example From liquidation */
+            label: string;
+            /** @example 2.3% */
+            value: string;
+            /** @example Long · 25× */
+            sub?: string | null;
+            /** @enum {string|null} */
+            tone?: "gain" | "loss" | "risk" | null;
+            /** @description A profit, loss or money result: leave it out while the trader hides P&L */
+            pnl?: boolean;
         };
         ChatAction: components["schemas"]["ChatOpenMarketAction"] | components["schemas"]["ChatDraftOrderAction"] | components["schemas"]["ChatWritePlanAction"];
         ChatOpenMarketAction: {

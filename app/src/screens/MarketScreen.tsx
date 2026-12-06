@@ -1,12 +1,20 @@
 /**
- * One market, on one phone screen: the price and its move (over the span on
- * the chart once the chart has been moved, else today), then the chart, full
- * width and about half the screen tall (a handle under it makes it taller or
- * shorter), with the candle interval, range presets and candles-or-line under
- * it. Then what the agent has to say here, your position here as one card,
- * the Pulse (top traders and order flow, see MarketPulse), the Stats (see
- * MarketStats) and the data attribution. Long and Short sit in
- * a bar at the bottom; with a position open the bar closes it.
+ * One market, on one phone screen. The trader's own position comes before any
+ * market commentary:
+ * - the price (labelled with where it comes from) and its 24 hour change,
+ *   always the same statistic;
+ * - with a position open, a compact summary right under it: P&L, side and
+ *   leverage, distance from liquidation with the liquidation price;
+ * - the chart, full width and about half the screen tall (a handle under it
+ *   makes it taller or shorter), the range track and the interval and chart
+ *   type under it (the change across the view, when moved, sits there too);
+ * - with a position open, its details: entry, mark price, size, value,
+ *   margin, liquidation, return on margin, and the plan (a written plan does
+ *   not place orders);
+ * - then the Pulse (MarketPulse), the agent's latest note, how unusual today
+ *   is, the Stats with funding (MarketStats) and the data attribution.
+ * Long and Short sit in a bar at the bottom; with a position open the bar adds
+ * to it or closes it.
  *
  * The chart (CandleChart) pans, pinches and scrubs on its own; pinching
  * changes the candle interval, which this screen loads and remembers. While
@@ -38,33 +46,33 @@ import { useHistory, useMarket, useMarkets } from "../api/hooks";
 import { pulseView, usePulse } from "../api/pulse";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
-import { ScreenHeader } from "../components/controls";
-import { Sheet, SHEET_LEAVE_MS, TipTag, useToast } from "../components/overlays";
+import { ListLabel, ScreenHeader } from "../components/controls";
+import { TipTag, useToast } from "../components/overlays";
 import { MarketStats } from "../components/MarketStats";
 import { useAppFrame } from "../components/AppFrame";
 import { MarketPulse } from "../components/MarketPulse";
-import { GradientFill } from "../components/surface";
-import { Pnl, SideTag, toSide } from "../components/Positions";
+import { Card, Surface } from "../components/surface";
+import { LIQ_WARN_PCT, Pnl, SideTag, toSide } from "../components/Positions";
 import { Button, LinkButton, Pill, ring, T } from "../components/primitives";
 import { AlertDetailSheet } from "../components/chat/AlertDetail";
 import { ErrorState, StaleNote } from "../components/status";
 import { ThesisSheet } from "../components/ThesisSheet";
-import { Figure } from "../components/TradeDialogs";
 import { CandleChart, ChartHeightHandle, ChartToolbar, type ChartLevel, type ChartViewInfo } from "../components/CandleChart";
 import { WaveChart, type StagePosition } from "../components/WaveChart";
-import { money, pctFromPct, priceParts, priceText } from "../lib/format";
+import { money, pctFromPct, priceParts, priceText, sizeText } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { Arrive, haptic, PressableScale, ScrollHairline, SettleText, Skeleton, useScrollHairline } from "../lib/motion";
 import { isPracticeOnly, waveName } from "../lib/markets";
 import { historySeries } from "../lib/series";
-import { defaultSpanFor, rangeForSpan, spanLabel, type RANGES } from "../lib/chartView";
+import { defaultSpanFor, rangeForSpan, type RANGES } from "../lib/chartView";
+import { nearLiquidation } from "../lib/positionFigures";
 import { getItem, setItem } from "../lib/storage";
 import { useAccount } from "../session/AccountProvider";
 import { useAgentFeed } from "../session/AgentFeedProvider";
-import type { AgentMessage } from "../api/types";
+import type { AgentMessage, Position } from "../api/types";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, dockShadow, elevation, font, gradient as G, radius, space, text } from "../theme/tokens";
+import { color as C, dockShadow, elevation, font, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
 
 
@@ -122,7 +130,6 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const timeframe = CANDLE_INTERVALS.find((x) => x.id === interval)?.history ?? "1h";
   const history = useHistory(symbol, timeframe, useLine);
   const [scrub, setScrub] = useState<Candle | null>(null);
-  const [sheet, setSheet] = useState<"position" | null>(null);
   const [plan, setPlan] = useState<"new" | "edit" | null>(null);
   const [chartW, setChartW] = useState(0);
   const [note, setNote] = useState<AgentMessage | null>(null);
@@ -252,19 +259,18 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   // entry, liquidation and plan lines on the chart (memoized on their numbers, so a poll does not redraw it)
   const chartLevels = useMemo<ChartLevel[]>(() => {
     if (!pSide) return [];
-    const out: ChartLevel[] = [{ price: pEntry, label: s("chart.entry"), tone: C.ink }];
-    if (pLiq !== null) out.push({ price: pLiq, label: s("chart.liquidation"), tone: C.trough });
-    if (planLevels.target !== null) out.push({ price: planLevels.target, label: s("chart.target"), tone: C.crest });
-    for (const p of planLevels.exits) out.push({ price: p, label: s("chart.planExit"), tone: C.hero });
+    const out: ChartLevel[] = [{ price: pEntry, label: s("chart.entry"), tag: s("chart.entryTag"), tone: C.ink, kind: "entry" }];
+    if (pLiq !== null) out.push({ price: pLiq, label: s("chart.liquidation"), tag: s("chart.liqTag"), tone: C.trough, kind: "liq" });
+    if (planLevels.target !== null) out.push({ price: planLevels.target, label: s("chart.target"), tag: s("chart.targetTag"), tone: C.crest, kind: "target" });
+    for (const p of planLevels.exits) out.push({ price: p, label: s("chart.planExit"), tag: s("chart.planExitTag"), tone: C.hero, kind: "exit" });
     return out;
   }, [pSide, pEntry, pLiq, planLevels]);
-  // the change figure follows the chart once it has been moved: over the candles on screen, labelled with their span
-  const spanChange = view?.custom && view.change ? view.change : null;
-  const shownChange = spanChange ? spanChange.pct : change;
-  const shownRising = (shownChange ?? 0) >= 0;
+  // the header always shows the 24 hour change; the change across the candles on screen, once the chart has been moved, sits by the range control
+  const viewChange = view?.custom && view.change ? view.change : null;
+  const warnPct = session.settings?.triggers.liq_distance.warn_pct ?? LIQ_WARN_PCT;
+  const near = position ? nearLiquidation(position.liquidation_distance_pct, warnPct) : false;
   const range = view ? rangeForSpan(view.span) : null;
   const order = (side: "crest" | "trough") => router.push({ pathname: "/order/[symbol]", params: { symbol, side: side === "crest" ? "long" : "short" } });
-  const closeSheet = useCallback(() => setSheet(null), []);
   const closePlan = useCallback(() => setPlan(null), []);
   const refreshAccount = account.refresh;
   const planSaved = useCallback(() => {
@@ -302,9 +308,12 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
         <Animated.ScrollView {...scrollProps} scrollEnabled={!scrollLocked} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}>
           {/* price, or the held candle; kept compact so the chart can be the main thing */}
           <Arrive>
+          <T testID="price-label" step="label" weight="regular" tone={C.inkSoft}>
+            {s("market.priceLabel")}
+          </T>
           <SettleText
             value={scrub ? null : price}
-            accessibilityLabel={`${s("market.price")} ${priceText(symbol, scrub ? scrub.c : price)}`}
+            accessibilityLabel={`${s("market.priceLabel")} ${priceText(symbol, scrub ? scrub.c : price)}`}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.6}
@@ -315,24 +324,32 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
           </SettleText>
           {scrub ? (
             // the held candle's time is on the chart and its close is the big price: here only open, high and low
-            <T step="small" tone={C.inkSoft} figures style={{ marginTop: space[1] }}>
+            <T step="small" tone={C.inkSoft} figures>
               {`O ${priceText(symbol, scrub.o)}  H ${priceText(symbol, scrub.h)}  L ${priceText(symbol, scrub.l)}`}
             </T>
-          ) : shownChange !== null ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], marginTop: space[1] }}>
-              <Icon name={shownRising ? "arrow-up" : "arrow-down"} size={16} color={shownRising ? C.crest : C.trough} />
-              <T step="small" weight="medium" tone={shownRising ? C.crest : C.trough} figures>
-                {shownRising ? s("extra.rising") : s("extra.falling")} {pctFromPct(Math.abs(shownChange))}
+          ) : change !== null ? (
+            // always the 24 hour change: the same statistic whatever the chart shows
+            <View testID="change-24h" style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+              <Icon name={rising ? "arrow-up" : "arrow-down"} size={16} color={rising ? C.crest : C.trough} />
+              <T step="small" weight="medium" tone={rising ? C.crest : C.trough} figures>
+                {rising ? s("extra.rising") : s("extra.falling")} {pctFromPct(Math.abs(change))}
               </T>
               <T step="small" tone={C.inkSoft} figures>
-                {spanChange ? spanLabel(spanChange.span) : s("market.today")}
+                {s("market.h24")}
               </T>
             </View>
           ) : null}
           </Arrive>
 
+          {/* your position, before anything else on the page: P&L, side and leverage, how far liquidation is */}
+          {position && (
+            <Arrive index={1}>
+              <PositionSummary symbol={symbol} position={position} hidden={pHidden} near={near} />
+            </Arrive>
+          )}
+
           {/* chart: candles, or the line from /history while candles are not served; real data only. Full width. */}
-          <Arrive index={1}>
+          <Arrive index={position ? 2 : 1}>
           <View style={{ marginTop: space[3], marginHorizontal: -space[4], height: chartH }} onLayout={(e) => setChartW(e.nativeEvent.layout.width)}>
             {chartW > 0 && candlesReady && candleRows ? (
               // while a new interval loads the old candles stay, dimmed, in the same stretch of time
@@ -378,77 +395,19 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             ) : null}
           </View>
           <ChartHeightHandle height={chartH} min={chartMin} max={chartMax} onChange={setChartHPicked} onDone={saveChartH} onLock={setScrollLocked} />
-          <ChartToolbar interval={interval} range={range} line={line} onRange={pickRange} onInterval={pickIntervalByHand} onLine={pickLine} />
+          <ChartToolbar interval={interval} range={range} line={line} viewChange={viewChange} onRange={pickRange} onInterval={pickIntervalByHand} onLine={pickLine} />
           </Arrive>
 
-          {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
-          {(move24h || agentNote || askChip) && (
-            <Arrive index={2} style={{ marginTop: space[4], gap: space[2] }}>
-              {move24h && (
-                <T testID="move-24h" step="small" tone={C.inkSoft} figures>
-                  {move24h}
-                </T>
-              )}
-              {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
-              {askChip && (
-                <View style={{ flexDirection: "row" }}>
-                  <Pill
-                    variant="small"
-                    icon="agent"
-                    label={s("market.askAgent")}
-                    accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
-                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()), q: "" } })}
-                  />
-                </View>
-              )}
-            </Arrive>
-          )}
-
-          {/* your position here */}
+          {/* your position's details and your plan */}
           {position && (
             <Arrive index={3}>
-            <PressableScale
-              testID="position-card"
-              scaleTo={0.98}
-              lift={elevation.raised}
-              onPress={() => setSheet("position")}
-              accessibilityRole="button"
-              accessibilityHint={s("pos.detail")}
-              style={(st) => [
-                {
-                  marginTop: space[4],
-                  padding: space[4],
-                  borderRadius: radius.lg,
-                  backgroundColor: C.shell,
-                  gap: space[2],
-                } as ViewStyle,
-                ring(st.focused),
-              ]}
-            >
-              {/* a soft wash in the position's own colour, from the top left */}
-              <GradientFill spec={toSide(position.side) === "crest" ? G.crestSoft : G.troughSoft} radius={radius.lg} />
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[3] }}>
-                <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
-                <Pnl value={position.unrealized_pnl_usd} hidden={hidden.pnl || position.hidden} />
-              </View>
-              <T step="small" tone={C.inkSoft} figures>
-                {[
-                  `${s("extra.entryLine")} ${priceText(symbol, position.entry_price)}`,
-                  position.liquidation_distance_pct != null ? s("pos.fromLine", { pct: pctFromPct(position.liquidation_distance_pct, 1) }) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </T>
-              {reasoning ? (
-                <T step="small" numberOfLines={2} style={{ fontStyle: "italic" }}>
-                  “{reasoning}”
-                </T>
-              ) : !position.has_thesis ? (
-                <T step="small" weight="medium" tone={C.hero}>
-                  {s("pos.addPlan")}
-                </T>
-              ) : null}
-            </PressableScale>
+              <PositionDetails
+                symbol={symbol}
+                position={position}
+                hidden={pHidden}
+                reasoning={reasoning}
+                onPlan={() => setPlan(position.has_thesis ? "edit" : "new")}
+              />
             </Arrive>
           )}
 
@@ -460,7 +419,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
 
           {/* what other traders are doing here: top traders, order flow, the book (hidden on an older backend) */}
           {!pulse.unavailable && (pulse.loading || pulseShown) && (
-            <Arrive index={4} style={{ marginTop: space[4] }}>
+            <Arrive index={4} style={{ marginTop: space[5] }}>
               <MarketPulse
                 symbol={symbol}
                 pulse={pulse.data}
@@ -469,6 +428,29 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 side={position ? (toSide(position.side) === "crest" ? "long" : "short") : null}
                 entry={position?.entry_price ?? null}
               />
+            </Arrive>
+          )}
+
+          {/* the agent here: its latest note on this market, how unusual today is, and a way to ask */}
+          {(move24h || agentNote || askChip) && (
+            <Arrive index={4} style={{ marginTop: space[4], gap: space[3] }}>
+              {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
+              {move24h && (
+                <T testID="move-24h" step="small" tone={C.inkSoft} figures>
+                  {move24h}
+                </T>
+              )}
+              {askChip && (
+                <View style={{ flexDirection: "row" }}>
+                  <Pill
+                    variant="small"
+                    icon="agent"
+                    label={s("market.askAgent")}
+                    accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
+                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()), q: "" } })}
+                  />
+                </View>
+              )}
             </Arrive>
           )}
 
@@ -508,17 +490,18 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
       {/* the bar at the bottom */}
       {price !== null && !unknown && (
         // docked like the tab bar: a shell bar whose shadow falls upward onto the page
-        <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: insets.bottom + space[3], backgroundColor: C.shell, ...dockShadow }}>
+        // the home indicator's own inset is room enough below the buttons
+        <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: Math.max(insets.bottom, space[3]), backgroundColor: C.shell, ...dockShadow }}>
           {!signedIn ? (
             <Button big tone="hero" icon="wallet" label={s("ticket.signIn")} style={{ flex: 1 }} onPress={() => router.push("/welcome")} />
           ) : position ? (
             <>
-              <Button big tone="quiet" icon="plus" label={s("btn.add")} onPress={() => order(toSide(position.side))} />
+              {/* two equal buttons of one height; the labels say exactly what each does */}
+              <Button tone="quiet" label={s("btn.addToPosition")} style={BAR_BUTTON} onPress={() => order(toSide(position.side))} />
               <Button
-                big
                 tone="hero"
                 label={close.closingId ? s("pos.closing") : s("btn.close")}
-                style={{ flex: 1 }}
+                style={BAR_BUTTON}
                 onPress={() => !close.closingId && close.start(position.id)}
               />
             </>
@@ -531,37 +514,6 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
         </View>
       )}
 
-      {position && (
-        <Sheet visible={sheet === "position"} title={s("pos.detailTitle", { market: waveName(symbol) })} onClose={closeSheet} testID="position-sheet">
-          <View style={{ paddingBottom: space[4] }}>
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: space[3] }}>
-              <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
-              <Pnl value={position.unrealized_pnl_usd} big hidden={hidden.pnl || position.hidden} />
-            </View>
-            <Figure label={s("ticket.margin")} value={position.collateral_usd !== null ? money(position.collateral_usd) : s("hide.hiddenLabel")} />
-            <Figure label={s("ticket.entry")} value={priceText(symbol, position.entry_price)} />
-            <Figure label={s("app.liquidationFirst")} value={position.liquidation_price !== null ? priceText(symbol, position.liquidation_price) : s("pos.notReported")} />
-            {position.liquidation_distance_pct != null && <Figure label={s("pos.room")} value={s("pos.roomValue", { pct: pctFromPct(position.liquidation_distance_pct, 1) })} />}
-            {reasoning && (
-              <T step="small" style={{ fontStyle: "italic", marginTop: space[3] }}>
-                {s("checkin.yourWords", { words: reasoning })}
-              </T>
-            )}
-            <View style={{ marginTop: space[3] }}>
-              <LinkButton
-                label={position.has_thesis ? s("pos.plan") : s("pos.addPlan")}
-                onPress={() => {
-                  // one sheet at a time: iOS will not present the plan sheet while this one is still leaving
-                  const mode = position.has_thesis ? "edit" : "new";
-                  setSheet(null);
-                  setTimeout(() => setPlan(mode), SHEET_LEAVE_MS);
-                }}
-              />
-            </View>
-          </View>
-        </Sheet>
-      )}
-
       {close.dialog}
       <AlertDetailSheet m={note} onClose={() => setNote(null)} />
       {plan && position && <ThesisSheet target={planTarget} mode={plan} onClose={closePlan} onSaved={planSaved} />}
@@ -571,34 +523,174 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
 
 const SEV_TONE: Record<string, string> = { high: C.trough, medium: C.hero, low: C.inkSoft };
 
-/** The agent's latest note on this market, compact; a tap shows why it fired. */
+/** The bottom bar's two buttons: equal widths, one height, centred labels. */
+const BAR_BUTTON: ViewStyle = { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 56, alignSelf: "stretch", paddingHorizontal: space[3] };
+
+/**
+ * The agent's latest note on this market. It shows in full (it wraps, never
+ * cut short) and its time reads as when it was seen: its numbers are from
+ * then, not now. A tap shows why it fired.
+ */
 function NoteCard({ m, onPress }: { m: AgentMessage; onPress: () => void }) {
   const when = new Date(m.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const seen = s("market.noteSeen", { when });
   return (
     <PressableScale
       testID="market-agent-note"
       scaleTo={0.98}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${s("market.agentNote")}: ${m.title}. ${m.body}`}
+      accessibilityLabel={`${s("market.agentNote")}: ${m.title}. ${m.body}. ${seen}`}
       accessibilityHint={s("ev.open")}
       lift={elevation.raised}
-      style={(st) => [{ padding: space[3], borderRadius: radius.lg, backgroundColor: C.shell, gap: space[1] } as ViewStyle, ring(st.focused)]}
+      style={(st) => [{ padding: space[4], borderRadius: radius.lg, backgroundColor: C.shell, gap: space[1] } as ViewStyle, ring(st.focused)]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="agent" size={14} color={C.hero} />
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: SEV_TONE[m.severity ?? "low"] ?? C.inkSoft }} accessible={false} />
-        <T step="small" weight="medium" numberOfLines={2} style={{ flex: 1 }}>
+        <T step="small" weight="medium" style={{ flex: 1 }}>
           {m.title}
         </T>
-        <T step="label" weight="regular" tone={C.inkSoft} figures>
-          {when}
-        </T>
       </View>
-      <T step="small" tone={C.inkSoft} figures numberOfLines={2}>
+      <T step="small" tone={C.inkSoft} figures>
         {m.body}
       </T>
+      <T step="label" weight="regular" tone={C.inkSoft} figures>
+        {seen}
+      </T>
     </PressableScale>
+  );
+}
+
+/** A return on margin with its sign: +5.1%, −5.1% (the typographic minus). */
+const signedPct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${pctFromPct(Math.abs(v), 1)}`;
+
+/**
+ * The position at a glance, right under the price: P&L (labelled), side and
+ * leverage, and how far liquidation is with its price. Near the trader's own
+ * warning distance the liquidation line and the card's edge turn red.
+ */
+function PositionSummary({ symbol, position, hidden, near }: { symbol: string; position: Position; hidden: boolean; near: boolean }) {
+  const dist = position.liquidation_distance_pct;
+  const liq = position.liquidation_price;
+  const liqLine =
+    dist != null && liq !== null
+      ? s("pos.fromLineAt", { pct: pctFromPct(dist, 1), price: priceText(symbol, liq) })
+      : dist != null
+        ? s("pos.fromLine", { pct: pctFromPct(dist, 1) })
+        : liq !== null
+          ? `${s("app.liquidationFirst")} ${priceText(symbol, liq)}`
+          : null;
+  return (
+    <Surface
+      testID="position-summary"
+      style={{ marginTop: space[3], padding: space[4], gap: space[2], borderWidth: 1, borderColor: near ? C.trough : "transparent" }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[3] }}>
+        <View style={{ gap: space[1], flexShrink: 1 }}>
+          <T step="label" weight="regular" tone={C.inkSoft}>
+            {s("pos.pnlLabel")}
+          </T>
+          <Pnl value={position.unrealized_pnl_usd} hidden={hidden} />
+        </View>
+        <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
+      </View>
+      {liqLine && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          {near && <Icon name="info" size={16} color={C.trough} />}
+          <T testID="summary-liq" step="small" tone={near ? C.trough : C.inkSoft} weight={near ? "medium" : "regular"} figures style={{ flexShrink: 1 }}>
+            {liqLine}
+          </T>
+        </View>
+      )}
+    </Surface>
+  );
+}
+
+function DetailRow({ label, value, tone, first }: { label: string; value: string; tone?: string; first?: boolean }) {
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${label}: ${value}`}
+      style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: space[4], paddingVertical: space[3], borderTopWidth: first ? 0 : 1, borderTopColor: C.sand }}
+    >
+      <T step="small" tone={C.inkSoft} style={{ flexShrink: 1 }}>
+        {label}
+      </T>
+      <T step="small" weight="medium" tone={tone} figures>
+        {value}
+      </T>
+    </View>
+  );
+}
+
+/**
+ * The position's figures, each only when the API sends it (money hidden by
+ * the trader's setting reads "Hidden"), then the plan: the trader's own words
+ * or a row to add one, and a plain note that a plan places no orders.
+ */
+function PositionDetails({
+  symbol,
+  position,
+  hidden,
+  reasoning,
+  onPlan,
+}: {
+  symbol: string;
+  position: Position;
+  hidden: boolean;
+  reasoning: string | null;
+  onPlan: () => void;
+}) {
+  const hiddenLabel = s("hide.hiddenLabel");
+  const usd = (v: number | null) => (hidden || v === null ? (hidden || position.hidden ? hiddenLabel : null) : money(v));
+  const rows: { key: string; label: string; value: string; tone?: string }[] = [];
+  const add = (key: string, label: string, value: string | null, tone?: string) => {
+    if (value !== null) rows.push({ key, label, value, tone });
+  };
+  add("entry", s("ticket.entry"), priceText(symbol, position.entry_price));
+  add("mark", position.simulated ? s("pos.markPractice") : s("pos.markLive"), position.mark_price !== null ? priceText(symbol, position.mark_price) : null);
+  add("size", s("pos.size"), `${sizeText(symbol, Math.abs(position.size))} ${symbol}`);
+  add("value", s("pos.value"), usd(position.notional_usd));
+  add("margin", s("ticket.margin"), usd(position.collateral_usd));
+  add("liq", s("app.liquidationFirst"), position.liquidation_price !== null ? priceText(symbol, position.liquidation_price) : s("pos.notReported"));
+  const rom = position.unrealized_pnl_pct;
+  add("rom", s("pos.returnOnMargin"), hidden || position.hidden ? hiddenLabel : rom !== null ? signedPct(rom) : null, !hidden && rom !== null ? (rom >= 0 ? C.crest : C.trough) : undefined);
+
+  return (
+    <View testID="position-details">
+      <ListLabel label={s("pos.detailsTitle")} />
+      <Card>
+        {rows.map((r, i) => (
+          <DetailRow key={r.key} first={i === 0} label={r.label} value={r.value} tone={r.tone} />
+        ))}
+        {/* the plan: the trader's own words, or a way to write one */}
+        <PressableScale
+          testID="position-plan"
+          scaleTo={0.98}
+          onPress={onPlan}
+          accessibilityRole="button"
+          accessibilityLabel={reasoning ? `${s("pos.plan")}: ${reasoning}` : s("pos.addPlan")}
+          style={(st) => [{ paddingVertical: space[3], borderTopWidth: 1, borderTopColor: C.sand, gap: space[1] } as ViewStyle, ring(st.focused)]}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            <Icon name="plan" size={16} color={C.hero} />
+            <T step="small" weight="medium" tone={C.hero} style={{ flex: 1 }}>
+              {position.has_thesis ? s("pos.plan") : s("pos.addPlan")}
+            </T>
+            <Icon name="chevron-right" size={16} color={C.inkSoft} />
+          </View>
+          {reasoning && (
+            <T step="small" style={{ fontStyle: "italic" }}>
+              “{reasoning}”
+            </T>
+          )}
+          <T step="label" weight="regular" tone={C.inkSoft}>
+            {s("pos.planNote")}
+          </T>
+        </PressableScale>
+      </Card>
+    </View>
   );
 }
 

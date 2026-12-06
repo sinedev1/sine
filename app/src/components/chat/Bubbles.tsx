@@ -8,10 +8,14 @@
  * this only lays them out.
  */
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
+import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import { messageMarket } from "../../api/cards";
 import { paragraphs } from "../../api/chatContent";
-import { Arrive, SettleIn } from "../../lib/motion";
+import { alertFigure, clockTime, isCritical, type AlertState } from "../../api/chatThread";
+import { Icon } from "../../brand/Icon";
+import { pctFromPct, priceText } from "../../lib/format";
+import { Arrive, PressableScale, SettleIn } from "../../lib/motion";
 import type { ThreadMessage } from "../../api/chat";
 import type { AgentMessage } from "../../api/types";
 import { t as s } from "../../strings";
@@ -52,7 +56,7 @@ const PARA_GAP = 10;
  * between them, all in one selectable text so a long press copies the whole
  * reply. `footer` (cards and buttons) sits under the bubble at the same width.
  */
-export function AgentBubble({ text, fresh, footer }: { text: string; fresh?: boolean; footer?: ReactNode }) {
+export function AgentBubble({ text, fresh, footer, stamp }: { text: string; fresh?: boolean; footer?: ReactNode; stamp?: string | null }) {
   const paras = paragraphs(text);
   return (
     <View style={[{ alignSelf: "flex-start", maxWidth: MAX_W, gap: space[2] }, footer ? { width: MAX_W } : null]}>
@@ -68,6 +72,11 @@ export function AgentBubble({ text, fresh, footer }: { text: string; fresh?: boo
           </T>
         </SettleIn>
       )}
+      {stamp ? (
+        <T step="label" weight="regular" tone={C.inkSoft} figures style={{ paddingLeft: space[2], marginTop: -2 }}>
+          {stamp}
+        </T>
+      ) : null}
       {footer}
     </View>
   );
@@ -125,59 +134,150 @@ export function TypingBubble() {
       >
         <TypingWave />
       </SettleIn>
-      {line >= 0 && (
-        <Arrive key={line} small style={{ paddingLeft: space[2] }}>
-          <T step="small" tone={C.inkSoft} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-            {said}
-          </T>
-        </Arrive>
-      )}
+      {/* the status line's room is kept from the start, so nothing above moves when it appears */}
+      <View style={{ height: 20, paddingLeft: space[2], justifyContent: "center" }}>
+        {line >= 0 && (
+          <Arrive key={line} small>
+            <T step="small" tone={C.inkSoft} numberOfLines={1} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+              {said}
+            </T>
+          </Arrive>
+        )}
+      </View>
     </Arrive>
   );
 }
 
-const SEV_TONE: Record<string, string> = { high: C.trough, medium: C.hero, low: C.inkSoft };
+/** Long observation text collapses to this many characters behind an explicit "More". */
+const COLLAPSE_AT = { current: 140, past: 90 } as const;
 
-/** An agent note in the thread: severity dot and title, the short body, market and time. Tap shows why it fired (onPress) or opens the market. */
-export function AlertBubble({ m, onPress, onOpen, onDismiss }: { m: AgentMessage; onPress?: () => void; onOpen?: (market: string) => void; onDismiss?: () => void }) {
+/**
+ * An agent note in the thread. Critical risk (near liquidation, a line in the
+ * plan reached, liquidated) gets a terracotta edge, a risk icon, the key
+ * figure as it was when seen ("3.1% from liquidation · Liq. $57.64") and
+ * "View position"; observations stay quiet. Every note says when it was seen.
+ * A note superseded by a newer one of the same kind, or about a position no
+ * longer open, is shown as past ("Earlier", "Position closed"): no edge, no
+ * key figure, on the page colour. Text never ends in "…" without "More".
+ * Tap shows why it fired. Dismissing hides it here only.
+ */
+export function AlertBubble({
+  m,
+  state = "current",
+  onPress,
+  onOpen,
+  onDismiss,
+}: {
+  m: AgentMessage;
+  state?: AlertState;
+  onPress?: () => void;
+  onOpen?: (market: string) => void;
+  onDismiss?: () => void;
+}) {
   const market = messageMarket(m);
-  const open = onPress ?? (onOpen && market ? () => onOpen(market) : undefined);
-  const when = new Date(m.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const past = state !== "current";
+  const critical = isCritical(m) && !past;
+  const figure = critical ? alertFigure(m) : null;
+  const [open, setOpen] = useState(false);
+  const long = !critical && m.body.length > (past ? COLLAPSE_AT.past : COLLAPSE_AT.current);
+  const lines = long && !open ? (past ? 2 : 3) : undefined;
+  const seen = s("chat.seen", { time: clockTime(m.created_at) });
+  const tag = state === "earlier" ? s("chat.alertEarlier") : state === "closed" ? s("chat.alertClosed") : null;
+  const right = onDismiss ? space[3] : 0;
   return (
-    <View style={{ alignSelf: "flex-start", maxWidth: MAX_W, flexDirection: "row", borderRadius: radius.lg, borderBottomLeftRadius: radius.sm, backgroundColor: C.shell, ...elevation.raised }}>
+    <View
+      style={[
+        { alignSelf: "flex-start", maxWidth: MAX_W, flexDirection: "row", overflow: "hidden", borderRadius: radius.lg, borderBottomLeftRadius: radius.sm },
+        critical ? { width: MAX_W } : null,
+        past ? { backgroundColor: C.paper, borderWidth: 1, borderColor: C.sand } : { backgroundColor: C.shell, ...elevation.raised },
+      ]}
+    >
+      {critical && <View style={{ width: 4, backgroundColor: C.trough }} accessible={false} />}
       <Pressable
         testID="chat-alert"
-        onPress={open}
-        disabled={!open}
-        accessibilityRole={open ? "button" : undefined}
-        accessibilityHint={onPress ? s("ev.open") : open ? s("chat.alertOpen") : undefined}
+        onPress={onPress}
+        disabled={!onPress}
+        accessibilityRole={onPress ? "button" : undefined}
+        accessibilityLabel={[critical ? s("chat.alertRisk") : tag, m.title].filter(Boolean).join(": ")}
+        accessibilityHint={onPress ? s("ev.open") : undefined}
         style={({ pressed }) => ({
+          flex: critical ? 1 : undefined,
           flexShrink: 1,
           paddingTop: space[3] - 2,
-          paddingBottom: space[3] - 2,
-          paddingLeft: space[4],
+          paddingBottom: space[3],
+          paddingLeft: critical ? space[3] : space[4],
           paddingRight: onDismiss ? space[1] : space[4],
-          borderRadius: radius.lg,
-          borderBottomLeftRadius: radius.sm,
-          backgroundColor: pressed ? C.sand : C.shell,
+          backgroundColor: pressed ? C.sand : "transparent",
           gap: space[1],
         })}
       >
+        {tag && (
+          <T step="label" weight="medium" tone={C.inkSoft}>
+            {tag}
+          </T>
+        )}
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space[2], paddingTop: 2 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: SEV_TONE[m.severity ?? "low"] ?? C.inkSoft }} accessible={false} />
-            <T step="body" weight="medium" style={{ flexShrink: 1 }}>
+            {critical ? <TriangleAlert size={16} color={C.trough} strokeWidth={2.2} /> : <Icon name={past ? "history" : "wave"} size={14} color={C.inkSoft} />}
+            <T step="body" weight="medium" tone={past ? C.inkSoft : C.ink} style={{ flexShrink: 1 }}>
               {m.title}
             </T>
           </View>
-          {onDismiss && <IconButton icon="close" iconSize={14} size={28} color={C.inkSoft} hoverFill={C.stone} label={s("chat.alertDismiss")} onPress={onDismiss} />}
+          {onDismiss && (
+            <View style={{ marginTop: -10, marginRight: -6, marginBottom: -10 }}>
+              <IconButton icon="close" iconSize={16} size={44} color={C.inkSoft} hoverFill={C.stone} label={s("chat.alertDismiss")} onPress={onDismiss} />
+            </View>
+          )}
         </View>
-        <T step="small" tone={C.inkSoft} figures numberOfLines={3} style={{ paddingRight: onDismiss ? space[3] : 0 }}>
+        {figure && (
+          <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: space[2], paddingRight: right }}>
+            <T step="section" tone={C.trough} figures>
+              {s("chat.alertLiq", { pct: pctFromPct(figure.pct, 1) })}
+            </T>
+            {figure.price !== null && (
+              <T step="small" tone={C.inkSoft} figures>
+                {s("chat.alertLiqPrice", { price: market ? priceText(market, figure.price) : `$${figure.price}` })}
+              </T>
+            )}
+          </View>
+        )}
+        <T step="small" tone={C.inkSoft} figures numberOfLines={lines} style={{ paddingRight: right }}>
           {m.body}
         </T>
-        <T step="label" weight="regular" tone={C.inkSoft} figures numberOfLines={1}>
-          {[market, when].filter(Boolean).join(" · ")}
-        </T>
+        {long && (
+          <Pressable
+            onPress={() => setOpen((o) => !o)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+            style={{ alignSelf: "flex-start" }}
+          >
+            <T step="small" weight="medium" tone={C.hero}>
+              {open ? s("chat.less") : s("chat.more")}
+            </T>
+          </Pressable>
+        )}
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[3], marginTop: critical ? space[1] : 0, paddingRight: right }}>
+          {critical && market && onOpen && (
+            <PressableScale
+              testID="chat-alert-view"
+              haptic="selection"
+              onPress={() => onOpen(market)}
+              accessibilityRole="button"
+              accessibilityLabel={s("chat.viewPosition")}
+              accessibilityHint={s("chat.viewPositionHint")}
+              hitSlop={{ top: 6, bottom: 6 }}
+              style={(st) => ({ minHeight: 32, justifyContent: "center", paddingHorizontal: space[3], borderRadius: radius.round, backgroundColor: st.pressed || st.hovered ? C.stone : C.sand }) as ViewStyle}
+            >
+              <T step="small" weight="medium">
+                {s("chat.viewPosition")}
+              </T>
+            </PressableScale>
+          )}
+          <T step="label" weight="regular" tone={C.inkSoft} figures>
+            {[market, seen].filter(Boolean).join(" · ")}
+          </T>
+        </View>
       </Pressable>
     </View>
   );

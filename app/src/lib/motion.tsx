@@ -49,7 +49,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
-import { color as C, duration, radius, space, type Elevation } from "../theme/tokens";
+import { color as C, duration, num, radius, space, type Elevation } from "../theme/tokens";
 
 /* ------------------------------------------------------------------ the rules */
 
@@ -424,7 +424,8 @@ export function SettleText({
     color: interpolateColor(p.value, [0, 1], [base, dir.value >= 0 ? up : down]),
   }));
   return (
-    <Animated.Text {...rest} style={[style, anim]}>
+    // a live figure: tabular numerals by default, so digits never shift as it updates
+    <Animated.Text {...rest} style={[num, style, anim]}>
       {children}
     </Animated.Text>
   );

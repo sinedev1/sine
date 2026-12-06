@@ -43,19 +43,23 @@ import Svg, { G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import { CANDLE_INTERVALS, type Candle, type CandleInterval } from "../api/candles";
 import { Icon } from "../brand/Icon";
 import { t as s } from "../strings";
-import { color as C, font, radius, space, svgTnum } from "../theme/tokens";
-import { priceText, tickText } from "../lib/format";
+import { color as C, elevation, font, radius, space, svgTnum } from "../theme/tokens";
+import { pctFromPct, priceText, tickText } from "../lib/format";
 import { niceTicks } from "../lib/ticks";
 import {
   clampRight,
   clampSpan,
   defaultSpanFor,
   fitY,
+  gutterWidth,
   INTERVAL_MS,
+  layoutLabels,
   intervalForSpan,
   lowerBound,
   RANGES,
   scaleRange,
+  spanLabel,
+  tagWidth,
   timeTicks,
   visibleChange,
   visibleRange,
@@ -66,16 +70,43 @@ import { FadeTo, haptic, motion, PressableScale, sine } from "../lib/motion";
 import { Sheet } from "./overlays";
 import { T } from "./primitives";
 
-/** The price scale on the right: wide enough to drag with a thumb (44pt and more). */
+/** The price scale on the right: at least this wide (a thumb's width to drag it), wider when a tag needs it. */
 export const AXIS_W = 60;
 const TOP = 12;
 const BOTTOM = 24;
+/** Room between the screen's left edge and the oldest candle. */
+const PAD_L = 12;
+/** A price tag's height, and the least room between two tags. */
+const TAG_H = 20;
+const TAG_GAP = 5;
+/** Room in a tag for the small arrow of a level off the chart. */
+const ARROW_W = 10;
+/** A tag moved further than this off its line gets a leader back to it. */
+const LEADER_MIN = 4;
 /** On a range or "now", the newest candle sits this share of the view in from the right. */
 const NOW_MARGIN = 0.06;
 
 const APath = Animated.createAnimatedComponent(Path);
 
-export type ChartLevel = { price: number; label: string; tone: string };
+/**
+ * A price line of the trader's: `tag` is the short name drawn in its tag on
+ * the price scale ("Liq", "Entry"); `kind` sets the line's style and the
+ * tag's priority. Entry and liquidation get an edge marker when off the chart.
+ */
+export type ChartLevel = { price: number; label: string; tag: string; tone: string; kind: "liq" | "entry" | "target" | "exit" };
+
+const KIND_PRIORITY: Record<ChartLevel["kind"], number> = { liq: 4, entry: 2, target: 1, exit: 1 };
+const NOW_PRIORITY = 3;
+/** Each kind of line has its own stroke as well as its colour: liquidation solid, entry dashed, plan lines dash-dot. */
+const KIND_DASH: Record<ChartLevel["kind"], string | undefined> = { liq: undefined, entry: "6 4", target: "10 4 2 4", exit: "10 4 2 4" };
+const KIND_STROKE: Record<ChartLevel["kind"], number> = { liq: 1.5, entry: 1, target: 1, exit: 1 };
+
+/** A level's tag text: its short name and its price. */
+export function levelTagText(symbol: string, l: ChartLevel): string {
+  return `${l.tag} ${priceText(symbol, l.price)}`;
+}
+/** Whether a level gets an edge marker when its price is off the chart. */
+const pinsAtEdge = (l: ChartLevel) => l.kind === "liq" || l.kind === "entry";
 export type ChartViewInfo = {
   span: number;
   /** the change across the candles on screen; null with fewer than two */
@@ -178,8 +209,9 @@ const PlotPaths = memo(function PlotPaths({ sv, width, height, line, stale }: { 
   const downWick = useAnimatedProps(() => ({ d: geom.value.dw || "M0 0" }));
   const lineP = useAnimatedProps(() => ({ d: geom.value.ln || "M0 0" }));
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width, height, overflow: "hidden" }}>
-      <FadeTo opacity={stale ? 0.35 : 1}>
+    // clipped to the plot: no candle or wick draws over the time labels or past the left padding
+    <View pointerEvents="none" style={{ position: "absolute", left: PAD_L, top: TOP, width, height: height - TOP - BOTTOM, overflow: "hidden" }}>
+      <FadeTo opacity={stale ? 0.35 : 1} style={{ position: "absolute", left: 0, top: -TOP, width, height }}>
         <Svg width={width} height={height}>
           {line ? (
             <APath animatedProps={lineP} fill="none" stroke={C.ink} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
@@ -197,32 +229,28 @@ const PlotPaths = memo(function PlotPaths({ sv, width, height, line, stale }: { 
   );
 });
 
-function Halo({ x, y, label, fill, anchor = "start" }: { x: number; y: number; label: string; fill: string; anchor?: "start" | "end" | "middle" }) {
-  const common = { x, y, fontSize: 11, fontFamily: font.medium, textAnchor: anchor, ...svgTnum };
+/**
+ * A value tag on the price scale, right-aligned in the gutter. `dir` adds a
+ * small arrow for a level that is above or below the chart.
+ */
+function AxisTag({ W, y, label, fill, text = C.paper, dir }: { W: number; y: number; label: string; fill: string; text?: string; dir?: "up" | "down" }) {
+  const w = tagWidth(label, dir ? ARROW_W : 0);
+  const x0 = W - w - 1;
+  const textW = w - (dir ? ARROW_W : 0);
+  const ax = x0 + w - 11;
   return (
     <G>
-      <SvgText {...common} stroke={C.paper} strokeWidth={4} strokeLinejoin="round" fill={C.paper}>
+      <Rect x={x0} y={y - TAG_H / 2} width={w} height={TAG_H} rx={TAG_H / 2} fill={fill} />
+      <SvgText x={x0 + textW / 2 + (dir ? 1 : 0)} y={y + 4} fontSize={11} fontFamily={font.medium} fill={text} textAnchor="middle" {...svgTnum}>
         {label}
       </SvgText>
-      <SvgText {...common} fill={fill}>
-        {label}
-      </SvgText>
+      {dir && <Path d={dir === "up" ? `M${ax - 3.5} ${y + 2}L${ax} ${y - 2.5}L${ax + 3.5} ${y + 2}Z` : `M${ax - 3.5} ${y - 2}L${ax} ${y + 2.5}L${ax + 3.5} ${y - 2}Z`} fill={text} />}
     </G>
   );
 }
 
-/** A value tag on the price scale. */
-function AxisTag({ W, y, label, fill, text = C.paper }: { W: number; y: number; label: string; fill: string; text?: string }) {
-  const w = Math.min(AXIS_W - 2, Math.max(40, label.length * 6.6 + 10));
-  return (
-    <G>
-      <Rect x={W - w - 1} y={y - 10} width={w} height={20} rx={10} fill={fill} />
-      <SvgText x={W - 1 - w / 2} y={y + 4} fontSize={11} fontFamily={font.medium} fill={text} textAnchor="middle" {...svgTnum}>
-        {label}
-      </SvgText>
-    </G>
-  );
-}
+/** One tag to place on the price scale: where its line truly is (null when off the chart) and where it would like to sit. */
+type TagPlan = { key: string; label: string; fill: string; want: number; lineY: number | null; priority: number; dir?: "up" | "down"; level?: ChartLevel };
 
 type Snap = { r: number; s: number; a: number; b: number; held: number };
 
@@ -235,6 +263,7 @@ function Overlay({
   sv,
   W,
   H,
+  axisW,
   symbol,
   candles,
   iv,
@@ -249,6 +278,8 @@ function Overlay({
   sv: Shared;
   W: number;
   H: number;
+  /** the price scale's width */
+  axisW: number;
   symbol: string;
   candles: Candle[];
   iv: number;
@@ -307,24 +338,61 @@ function Overlay({
     return () => clearTimeout(id);
   }, [snap.r, snap.s, candles, iv, sv.moved]);
 
-  const plotW = W - AXIS_W;
+  const plotW = W - axisW;
+  const gw = plotW - PAD_L;
   const plotH = H - TOP - BOTTOM;
   const { r, s: span, a: min, b: max } = snap;
   const ok = max > min && span > 0;
   const y = (v: number) => TOP + ((max - v) / (max - min)) * plotH;
-  const x = (t: number) => plotW - ((r - t) / span) * plotW;
+  const x = (t: number) => PAD_L + gw - ((r - t) / span) * gw;
   const inY = (v: number) => ok && v >= min && v <= max;
 
   // round prices, many of them: about one every 56pt
   const ticks = ok ? niceTicks(min + (max - min) * 0.03, max - (max - min) * 0.03, Math.max(3, Math.round(plotH / 56))) : { values: [], decimals: 2 };
-  const times = ok ? timeTicks(r - span, r, plotW) : [];
+  const times = ok ? timeTicks(r - span, r, gw) : [];
   const last = candles[candles.length - 1];
   const now = price ?? last?.c ?? null;
-  const yNow = now !== null && ok ? Math.min(TOP + plotH, Math.max(TOP, y(now))) : null;
-  const nowOff = now !== null && !inY(now);
   const held = snap.held >= 0 ? candles[snap.held] : null;
   // "now" is off to the left, or far off to the right: offer the way back
   const showNow = !!last && (r < last.t + iv / 2 || r > last.t + iv + span * 0.3);
+  const nowTone = rising ? C.crest : C.trough;
+
+  // the tags on the price scale: every line keeps its true y; only the tags move apart (lib/chartView layoutLabels)
+  const edgeTop = TOP + TAG_H / 2;
+  const edgeBottom = TOP + plotH - TAG_H / 2;
+  const plans: TagPlan[] = [];
+  if (ok) {
+    for (const l of levels) {
+      const text = levelTagText(symbol, l);
+      if (inY(l.price)) plans.push({ key: `${l.kind}:${l.price}`, label: text, fill: l.tone, want: y(l.price), lineY: y(l.price), priority: KIND_PRIORITY[l.kind], level: l });
+      else if (pinsAtEdge(l)) {
+        // off the chart: a marker at the edge it lies beyond, so liquidation is always findable
+        const above = l.price > max;
+        plans.push({ key: `${l.kind}:${l.price}`, label: text, fill: l.tone, want: above ? edgeTop : edgeBottom, lineY: null, priority: KIND_PRIORITY[l.kind], dir: above ? "up" : "down", level: l });
+      }
+    }
+    if (now !== null) {
+      const off = !inY(now);
+      plans.push({
+        key: "now",
+        label: priceText(symbol, now),
+        fill: nowTone,
+        want: off ? (now > max ? edgeTop : edgeBottom) : y(now),
+        lineY: off ? null : y(now),
+        priority: NOW_PRIORITY,
+        dir: off ? (now > max ? "up" : "down") : undefined,
+      });
+    }
+  }
+  const placedY = layoutLabels(
+    plans.map((p) => ({ id: p.key, y: p.want, h: TAG_H, priority: p.priority })),
+    TOP,
+    TOP + plotH,
+    TAG_GAP,
+  );
+  const tags = plans.map((p, i) => ({ ...p, y: placedY[i] })).filter((p): p is TagPlan & { y: number } => p.y !== null);
+  // an ordinary price label gives way to a tag it would touch
+  const clearOfTags = (gy: number) => tags.every((tg) => Math.abs(tg.y - gy) > TAG_H / 2 + 10);
 
   return (
     <>
@@ -336,7 +404,7 @@ function Overlay({
       {children}
       <Svg width={W} height={H} style={{ position: "absolute", left: 0, top: 0 }} pointerEvents="none">
         {ticks.values.map((g) =>
-          yNow === null || Math.abs(y(g) - yNow) > 16 ? (
+          clearOfTags(y(g)) ? (
             <SvgText key={g} x={W - 6} y={y(g) + 4} fontSize={11} fontFamily={font.regular} fill={C.inkSoft} textAnchor="end" {...svgTnum}>
               {tickText(g, ticks.decimals)}
             </SvgText>
@@ -344,7 +412,7 @@ function Overlay({
         )}
         {times.map((tk) => {
           const tx = x(tk.t);
-          if (tx < 18 || tx > plotW - 18) return null;
+          if (tx < PAD_L + 18 || tx > plotW - 18) return null;
           return (
             <SvgText key={tk.t} x={tx} y={H - 7} fontSize={11} fontFamily={tk.major ? font.medium : font.regular} fill={tk.major ? C.ink : C.inkSoft} textAnchor="middle" {...svgTnum}>
               {tk.label}
@@ -352,24 +420,41 @@ function Overlay({
           );
         })}
 
-        {/* your entry, liquidation and plan lines, where they are in range (the range is never stretched for them) */}
-        {levels.map((l) =>
-          inY(l.price) ? (
-            <G key={`${l.label}:${l.price}`}>
-              <Line x1={0} x2={plotW} y1={y(l.price)} y2={y(l.price)} stroke={l.tone} strokeWidth={1} strokeDasharray="4 4" />
-              <Halo x={6} y={y(l.price) - 5} label={l.label} fill={l.tone} />
-              <AxisTag W={W} y={y(l.price)} label={priceText(symbol, l.price)} fill={l.tone} />
-            </G>
+        {/* the lines at their true prices: your entry, liquidation and plan lines (the range is never stretched for them), then the price now */}
+        {plans.map((p) =>
+          p.lineY === null ? null : p.level ? (
+            <Line
+              key={`line:${p.key}`}
+              x1={0}
+              x2={plotW}
+              y1={p.lineY}
+              y2={p.lineY}
+              stroke={p.fill}
+              strokeWidth={KIND_STROKE[p.level.kind]}
+              strokeDasharray={KIND_DASH[p.level.kind]}
+            />
+          ) : (
+            <Line key="line:now" x1={0} x2={plotW} y1={p.lineY} y2={p.lineY} stroke={nowTone} strokeWidth={1} strokeDasharray="1 4" strokeLinecap="round" />
+          ),
+        )}
+        {/* a tag moved off its line keeps a short leader back to it */}
+        {tags.map((tg) =>
+          tg.lineY !== null && Math.abs(tg.y - tg.lineY) > LEADER_MIN ? (
+            <Line
+              key={`lead:${tg.key}`}
+              x1={plotW}
+              y1={tg.lineY}
+              x2={W - tagWidth(tg.label, tg.dir ? ARROW_W : 0) - 1}
+              y2={tg.y}
+              stroke={tg.fill}
+              strokeWidth={1}
+              strokeLinecap="round"
+            />
           ) : null,
         )}
-
-        {/* the price now: a dotted line and a pill on the scale, up or down colours; held at the edge when off the range */}
-        {yNow !== null && now !== null && (
-          <G>
-            {!nowOff && <Line x1={0} x2={plotW} y1={yNow} y2={yNow} stroke={rising ? C.crest : C.trough} strokeWidth={1} strokeDasharray="1 4" strokeLinecap="round" />}
-            <AxisTag W={W} y={Math.min(TOP + plotH - 10, Math.max(TOP + 10, yNow))} label={priceText(symbol, now)} fill={rising ? C.crest : C.trough} />
-          </G>
-        )}
+        {tags.map((tg) => (
+          <AxisTag key={`tag:${tg.key}`} W={W} y={tg.y} label={tg.label} fill={tg.fill} dir={tg.dir} />
+        ))}
 
         {/* the crosshair on a held candle */}
         {held && ok && (
@@ -377,11 +462,12 @@ function Overlay({
             <Line x1={x(held.t + iv / 2)} x2={x(held.t + iv / 2)} y1={TOP - 6} y2={TOP + plotH} stroke={C.ink} strokeWidth={1} strokeDasharray="2 4" />
             {inY(held.c) && <Line x1={0} x2={plotW} y1={y(held.c)} y2={y(held.c)} stroke={C.ink} strokeWidth={1} strokeDasharray="2 4" />}
             {inY(held.c) && <AxisTag W={W} y={y(held.c)} label={priceText(symbol, held.c)} fill={C.ink} />}
-            <HeldTime x={Math.min(plotW - 52, Math.max(52, x(held.t + iv / 2)))} y={H - 12} t={held.t} iv={iv} />
+            <HeldTime x={Math.min(plotW - 52, Math.max(PAD_L + 52, x(held.t + iv / 2)))} y={H - 12} t={held.t} iv={iv} />
           </G>
         )}
       </Svg>
       {showNow && (
+        // back to the newest candle: a labelled pill, not a bare glyph
         <PressableScale
           onPress={onNow}
           accessibilityRole="button"
@@ -389,10 +475,13 @@ function Overlay({
           hitSlop={6}
           style={{
             position: "absolute",
-            left: plotW - 40,
+            right: W - plotW + space[2],
             top: TOP + plotH - 40,
-            width: 32,
             height: 32,
+            paddingLeft: space[3],
+            paddingRight: space[2],
+            flexDirection: "row",
+            gap: space[1],
             borderRadius: radius.round,
             backgroundColor: C.shell,
             borderWidth: 1,
@@ -401,7 +490,10 @@ function Overlay({
             justifyContent: "center",
           }}
         >
-          <Icon name="chevrons-right" size={18} />
+          <T step="small" weight="medium">
+            {s("chart.latest")}
+          </T>
+          <Icon name="chevrons-right" size={16} />
         </PressableScale>
       )}
     </>
@@ -476,7 +568,19 @@ export const CandleChart = memo(function CandleChart({
 }) {
   const W = Math.max(240, width);
   const H = height;
-  const plotW = W - AXIS_W;
+  // the price scale is as wide as its widest tag at this market's precision (an off-chart level adds an arrow)
+  const nowForWidth = price ?? candles[candles.length - 1]?.c ?? null;
+  const axisW = useMemo(
+    () =>
+      gutterWidth(
+        [...levels.map((l) => tagWidth(levelTagText(symbol, l), pinsAtEdge(l) ? ARROW_W : 0)), ...(nowForWidth !== null ? [tagWidth(priceText(symbol, nowForWidth), ARROW_W)] : [])],
+        AXIS_W,
+      ),
+    [levels, symbol, nowForWidth],
+  );
+  const plotW = W - axisW;
+  // the candles' own width: the plot less the padding on its left
+  const gw0 = plotW - PAD_L;
   const plotH = H - TOP - BOTTOM;
   const reduced = useReducedMotion();
   const ivMs = INTERVAL_MS[dataInterval];
@@ -497,7 +601,7 @@ export const CandleChart = memo(function CandleChart({
   const iv = useSharedValue(ivMs);
   const right = useSharedValue(initial.right);
   const span = useSharedValue(initial.span);
-  const gw = useSharedValue(plotW);
+  const gw = useSharedValue(gw0);
   const gh = useSharedValue(plotH);
   const lineMode = useSharedValue(line);
   const scrubX = useSharedValue(-1);
@@ -533,9 +637,9 @@ export const CandleChart = memo(function CandleChart({
 
   // props into the shared values
   useEffect(() => {
-    sv.gw.set(plotW);
+    sv.gw.set(gw0);
     sv.gh.set(plotH);
-  }, [plotW, plotH, sv.gw, sv.gh]);
+  }, [gw0, plotH, sv.gw, sv.gh]);
   useEffect(() => {
     sv.lineMode.set(line);
   }, [line, sv.lineMode]);
@@ -848,6 +952,7 @@ export const CandleChart = memo(function CandleChart({
         sv={sv}
         W={W}
         H={H}
+        axisW={axisW}
         symbol={symbol}
         candles={candles}
         iv={ivMs}
@@ -858,7 +963,7 @@ export const CandleChart = memo(function CandleChart({
         onView={onView}
         onNow={toNow}
       >
-        <PlotPaths sv={sv} width={plotW} height={H} line={line} stale={stale} />
+        <PlotPaths sv={sv} width={gw0} height={H} line={line} stale={stale} />
         <GestureDetector gesture={plotGesture}>
           <View
             collapsable={false}
@@ -866,11 +971,11 @@ export const CandleChart = memo(function CandleChart({
             accessibilityRole="image"
             accessibilityLabel={aria}
             accessibilityHint={s("chart.hint")}
-            style={[{ position: "absolute", left: 0, top: 0, width: plotW, height: H }, web]}
+            style={[{ position: "absolute", left: PAD_L, top: 0, width: gw0, height: H }, web]}
           />
         </GestureDetector>
         <GestureDetector gesture={axisGesture}>
-          <View collapsable={false} accessible={false} style={[{ position: "absolute", left: plotW, top: 0, width: AXIS_W, height: H }, web]} />
+          <View collapsable={false} accessible={false} style={[{ position: "absolute", left: plotW, top: 0, width: axisW, height: H }, web]} />
         </GestureDetector>
       </Overlay>
     </View>
@@ -968,23 +1073,28 @@ export function ChartHeightHandle({
           { name: "decrement", label: s("chart.shorter") },
         ]}
         onAccessibilityAction={(e) => step(e.nativeEvent.actionName === "increment" ? 48 : -48)}
-        style={{ height: 24, alignItems: "center", justifyContent: "center" }}
+        // a full 44pt to grab, with a grabber wide enough to read as one
+        style={[{ height: 44, alignItems: "center", justifyContent: "center" }, Platform.OS === "web" ? ({ cursor: "ns-resize", touchAction: "none" } as object) : null]}
       >
-        <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: C.stone }} />
+        <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: C.stone }} />
       </View>
     </GestureDetector>
   );
 }
 
 /**
- * The row under the chart: the candle interval (opens the list), the range
- * presets, and candles or a line. The highlighted range follows the span on
- * screen; none is highlighted between presets.
+ * The controls under the chart, two kinds kept apart: the range shown, as a
+ * segmented track of its own; then, on the row below, the candle interval
+ * (a candle icon and a dropdown that opens the list), candles or a line, and
+ * the change across what is on screen once the chart has been moved. The
+ * highlighted range follows the span on screen; none is highlighted between
+ * presets.
  */
 export function ChartToolbar({
   interval,
   range,
   line,
+  viewChange,
   onRange,
   onInterval,
   onLine,
@@ -992,6 +1102,8 @@ export function ChartToolbar({
   interval: CandleInterval;
   range: RangeId | null;
   line: boolean;
+  /** the change across the candles on screen, shown only once the chart has been moved; null hides it */
+  viewChange: { pct: number; span: number } | null;
   onRange: (r: (typeof RANGES)[number]) => void;
   onInterval: (i: CandleInterval) => void;
   onLine: (line: boolean) => void;
@@ -1007,31 +1119,18 @@ export function ChartToolbar({
     ],
     [],
   );
+  const kinds: { line: boolean; icon: "candles" | "line-chart"; label: string }[] = [
+    { line: false, icon: "candles", label: s("chart.candles") },
+    { line: true, icon: "line-chart", label: s("chart.line") },
+  ];
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-      <Pressable
-        onPress={() => setOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={s("chart.intervalButton", { interval: it?.spoken ?? interval })}
-        accessibilityHint={s("chart.intervalHint")}
-        hitSlop={{ top: 4, bottom: 4 }}
-        style={({ pressed }) => ({
-          minWidth: 44,
-          height: 36,
-          paddingHorizontal: space[2],
-          borderRadius: radius.round,
-          borderWidth: 1,
-          borderColor: C.stone,
-          backgroundColor: pressed ? C.sand : "transparent",
-          alignItems: "center",
-          justifyContent: "center",
-        })}
+    <View style={{ gap: space[3] }}>
+      {/* the range shown: a track of its own */}
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={s("chart.ranges")}
+        style={{ flexDirection: "row", padding: 3, borderRadius: radius.round, backgroundColor: C.sand }}
       >
-        <T step="small" weight="medium" figures>
-          {it?.label ?? interval}
-        </T>
-      </Pressable>
-      <View accessibilityRole="radiogroup" accessibilityLabel={s("chart.ranges")} style={{ flex: 1, flexDirection: "row", justifyContent: "space-around" }}>
         {RANGES.map((r) => {
           const on = r.id === range;
           return (
@@ -1045,42 +1144,104 @@ export function ChartToolbar({
               accessibilityLabel={s(`chart.range.${r.id}`)}
               accessibilityState={{ checked: on }}
               hitSlop={{ top: 4, bottom: 4 }}
-              style={({ pressed }) => ({
-                minWidth: 40,
-                height: 36,
-                paddingHorizontal: space[2],
-                borderRadius: radius.round,
-                backgroundColor: on ? C.ink : pressed ? C.sand : "transparent",
-                alignItems: "center",
-                justifyContent: "center",
-              })}
+              style={({ pressed }) => [
+                {
+                  flex: 1,
+                  height: 36,
+                  borderRadius: radius.round,
+                  backgroundColor: on ? C.paper : pressed ? C.stone : "transparent",
+                  alignItems: "center",
+                  justifyContent: "center",
+                },
+                on ? KNOB : null,
+              ]}
             >
-              <T step="small" weight="medium" tone={on ? C.paper : C.inkSoft}>
+              <T step="small" weight="medium" tone={on ? C.ink : C.inkSoft} figures>
                 {r.id}
               </T>
             </Pressable>
           );
         })}
       </View>
-      <Pressable
-        onPress={() => {
-          haptic.selection();
-          onLine(!line);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={line ? s("chart.showCandles") : s("chart.showLine")}
-        hitSlop={{ top: 4, bottom: 4 }}
-        style={({ pressed }) => ({
-          width: 40,
-          height: 36,
-          borderRadius: radius.round,
-          backgroundColor: pressed ? C.sand : "transparent",
-          alignItems: "center",
-          justifyContent: "center",
-        })}
-      >
-        <Icon name={line ? "candles" : "line-chart"} size={20} color={C.inkSoft} />
-      </Pressable>
+
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        {/* the candle interval: a dropdown */}
+        <Pressable
+          onPress={() => setOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={s("chart.intervalButton", { interval: it?.spoken ?? interval })}
+          accessibilityHint={s("chart.intervalHint")}
+          hitSlop={{ top: 4, bottom: 4 }}
+          style={({ pressed }) => ({
+            height: 36,
+            paddingLeft: space[3],
+            paddingRight: space[2],
+            flexDirection: "row",
+            gap: space[1],
+            borderRadius: radius.round,
+            borderWidth: 1,
+            borderColor: C.stone,
+            backgroundColor: pressed ? C.sand : "transparent",
+            alignItems: "center",
+            justifyContent: "center",
+          })}
+        >
+          <Icon name="candles" size={16} color={C.inkSoft} />
+          <T step="small" weight="medium" figures>
+            {it?.label ?? interval}
+          </T>
+          <View style={{ transform: [{ rotate: "90deg" }] }}>
+            <Icon name="chevron-right" size={16} color={C.inkSoft} />
+          </View>
+        </Pressable>
+
+        {/* candles or a line: two clear choices */}
+        <View accessibilityRole="radiogroup" accessibilityLabel={s("chart.kind")} style={{ flexDirection: "row", padding: 3, borderRadius: radius.round, backgroundColor: C.sand }}>
+          {kinds.map((k) => {
+            const on = k.line === line;
+            return (
+              <Pressable
+                key={k.icon}
+                onPress={() => {
+                  if (on) return;
+                  haptic.selection();
+                  onLine(k.line);
+                }}
+                accessibilityRole="radio"
+                accessibilityLabel={k.label}
+                accessibilityState={{ checked: on }}
+                hitSlop={{ top: 7, bottom: 7 }}
+                style={({ pressed }) => [
+                  {
+                    width: 40,
+                    height: 30,
+                    borderRadius: radius.round,
+                    backgroundColor: on ? C.paper : pressed ? C.stone : "transparent",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  },
+                  on ? KNOB : null,
+                ]}
+              >
+                <Icon name={k.icon} size={18} color={on ? C.ink : C.inkSoft} />
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* the change across what is on screen, labelled with its span; the header keeps the 24 hour change */}
+        <View style={{ flex: 1, alignItems: "flex-end" }}>
+          {viewChange && (
+            <T testID="view-change" step="small" tone={C.inkSoft} figures style={{ textAlign: "right" }}>
+              {s("chart.viewChange", {
+                span: spanLabel(viewChange.span),
+                dir: viewChange.pct >= 0 ? s("extra.rising").toLowerCase() : s("extra.falling").toLowerCase(),
+                pct: pctFromPct(Math.abs(viewChange.pct)),
+              })}
+            </T>
+          )}
+        </View>
+      </View>
 
       <Sheet visible={open} title={s("chart.intervals")} onClose={close} testID="interval-sheet">
         <View style={{ gap: space[4], paddingBottom: space[4] }}>
@@ -1114,7 +1275,7 @@ export function ChartToolbar({
                         justifyContent: "center",
                       })}
                     >
-                      <T step="body" weight="medium" tone={on ? C.paper : C.ink}>
+                      <T step="body" weight="medium" tone={on ? C.paper : C.ink} figures>
                         {x?.label ?? id}
                       </T>
                     </Pressable>
@@ -1131,3 +1292,6 @@ export function ChartToolbar({
     </View>
   );
 }
+
+/** The chosen option on a track: a small raised paper knob. */
+const KNOB = { ...elevation.raised, shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } };

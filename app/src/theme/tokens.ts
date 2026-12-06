@@ -28,6 +28,8 @@ export const color = {
   clay: "#D49A6A",
   /** the dialog scrim: ink at 40 percent */
   scrim: "rgba(29, 27, 42, 0.4)",
+  /** a list divider on the page or a card: ink at 7 percent, quieter than sand on paper */
+  hairline: "rgba(29, 27, 42, 0.07)",
 } as const;
 
 export type ColorName = keyof typeof color;
@@ -55,6 +57,19 @@ export const typeScale = {
   body: { size: 16, line: 1.5, tracking: 0, weight: "regular" },
   small: { size: 14, line: 1.45, tracking: 0.005, weight: "regular" },
   label: { size: 12, line: 1.3, tracking: 0.02, weight: "medium" },
+  /*
+   * The app's working scale (the audit's typography system, 5 Dec 2026). The
+   * steps above stay for existing layouts; new work picks from these:
+   * money 40 (the balance), pageTitle 30 (a tab's title), navTitle 20 (a
+   * pushed screen's title), section 17 (a block heading), body 16, secondary
+   * 14 (`small`), meta 12 (`label`).
+   */
+  money: { size: 40, line: 1.1, tracking: -0.02, weight: "medium" },
+  pageTitle: { size: 30, line: 1.12, tracking: -0.02, weight: "medium" },
+  navTitle: { size: 20, line: 1.25, tracking: -0.01, weight: "medium" },
+  section: { size: 17, line: 1.35, tracking: -0.005, weight: "semibold" },
+  secondary: { size: 14, line: 1.45, tracking: 0.005, weight: "regular" },
+  meta: { size: 12, line: 1.3, tracking: 0.01, weight: "regular" },
 } as const satisfies Record<string, { size: number; line: number; tracking: number; weight: Weight }>;
 
 export type TypeStep = keyof typeof typeScale;
@@ -80,10 +95,34 @@ export function text(step: TypeStep, o: { weight?: Weight; size?: number; tracki
 /** Every figure: tabular numerals so live digits do not jitter sideways. */
 export const num: TextStyle = { fontVariant: ["tabular-nums"] };
 
-/** Space, 4px base. `space[4]` is 16. */
+/** Space, 4px base. `space[4]` is 16. (Indexed; kept for existing layouts. New work: `gap` below.) */
 export const space = [0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192] as const;
 
-export const radius = { none: 0, sm: 6, md: 12, lg: 20, xl: 28, round: 9999 } as const;
+/**
+ * The spacing scale, by role: 4 icon to label, 8 related text and compact
+ * controls, 12 button gaps and component spacing, 16 card padding, 20 the
+ * primary screen margin, 24 between components, 32 between major sections,
+ * 40 exceptional separation.
+ */
+export const gap = { xxs: 4, xs: 8, sm: 12, md: 16, lg: 20, xl: 24, xxl: 32, xxxl: 40 } as const;
+
+/** The side margin of a tab screen (Markets, Agent, You). Pushed screens should adopt it too. */
+export const screenMargin = gap.lg;
+
+/**
+ * Radii. `sm`/`md`/`lg`/`xl`/`round` stay for existing layouts. By role: the
+ * hero account card 24, a content card 20 (`card`) or 16 (`cardSm`), a
+ * surface nested in a card 12 (`nested`), an input 16, a chart label 6,
+ * buttons, chips and the nav `round`. A surface inside another keeps the gap
+ * even: `concentric(outer, inset)`.
+ */
+export const radius = { none: 0, sm: 6, md: 12, lg: 20, xl: 28, round: 9999, hero: 24, card: 20, cardSm: 16, nested: 12, input: 16, label: 6 } as const;
+
+/** The radius for a surface inset `inset` points inside one with radius `outer`, so the corner gap stays even (never below 4). */
+export const concentric = (outer: number, inset: number): number => Math.max(4, outer - inset);
+
+/** Icon sizes by role, and one stroke. Chevrons share one size and colour so every row ends the same. */
+export const icon = { nav: 24, action: 20, inline: 16, indicator: 12, stroke: 2, chevron: 18 } as const;
 
 /* ------------------------------------------------------------------ depth */
 /*
@@ -109,24 +148,32 @@ export type Elevation = {
   elevation: number;
 };
 
-/** Three levels. raised: cards on the page. floating: bars, the hero, toasts, things over content. overlay: sheets and dialogs. */
+/**
+ * Three levels (audit, 5 Dec 2026), lighter than before so the page stays crisp:
+ * - level 0, inline: no shadow. Most cards: the shell card on the paper page is boundary enough.
+ * - level 1, `raised`: an interactive card that should read as lifted.
+ * - level 2, `floating` (bars, toasts, the hero) and `overlay` (sheets and dialogs, the same level with more lift because they cover the page).
+ */
 export const elevation = {
-  raised: { shadowColor: SHADE, shadowOpacity: 0.07, shadowRadius: 14, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
-  floating: { shadowColor: SHADE, shadowOpacity: 0.11, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 6 },
-  overlay: { shadowColor: SHADE, shadowOpacity: 0.2, shadowRadius: 40, shadowOffset: { width: 0, height: 18 }, elevation: 16 },
+  raised: { shadowColor: SHADE, shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  floating: { shadowColor: SHADE, shadowOpacity: 0.08, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 4 },
+  overlay: { shadowColor: SHADE, shadowOpacity: 0.16, shadowRadius: 28, shadowOffset: { width: 0, height: 12 }, elevation: 12 },
 } as const satisfies Record<string, Elevation>;
 
 export type ElevationLevel = keyof typeof elevation;
 
-/** A soft shadow in a fill's own colour: under a primary button or the pastel hero, so it reads as coloured light, not a dark edge. */
+/** The levels by number: 0 inline (null: no shadow), 1 card, 2 floating. */
+export const level = { 0: null, 1: elevation.raised, 2: elevation.floating } as const;
+
+/** A soft shadow in a fill's own colour: under a primary button or the pastel hero, so it reads as coloured light, not a dark edge. Kept close to the shape. */
 export function tinted(fill: string, level: "button" | "hero" = "button"): Elevation {
   return level === "hero"
-    ? { shadowColor: fill, shadowOpacity: 0.32, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 }
-    : { shadowColor: fill, shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 4 };
+    ? { shadowColor: fill, shadowOpacity: 0.2, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 4 }
+    : { shadowColor: fill, shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 };
 }
 
-/** A bar docked to the bottom edge (tab bar, composer): the shadow falls upward onto the content. */
-export const dockShadow: Elevation = { shadowColor: SHADE, shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: -4 }, elevation: 8 };
+/** A bar docked to the bottom edge (composer, the market screen's actions): the shadow falls upward onto the content. */
+export const dockShadow: Elevation = { shadowColor: SHADE, shadowOpacity: 0.05, shadowRadius: 12, shadowOffset: { width: 0, height: -3 }, elevation: 6 };
 
 /**
  * Named surface gradients, from the palette only. `from` is the top (or the
@@ -158,7 +205,7 @@ export const gradient = {
  */
 export const onHero = { text: color.ink, soft: "#4A4560", wave: color.hero, shadow: "#7D89CF" } as const;
 
-export const line = { hairline: 1, rule: 2, icon: 2.25, waveFine: 1.5, wave: 3, waveBold: 8 } as const;
+export const line = { hairline: 1, rule: 2, icon: 2, waveFine: 1.5, wave: 3, waveBold: 8 } as const;
 
 export const duration = { instant: 120, quick: 200, base: 320, slow: 640, tide: 1200, period: 4000 } as const;
 

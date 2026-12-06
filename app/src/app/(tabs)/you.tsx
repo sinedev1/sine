@@ -1,65 +1,77 @@
 /**
- * You: the reframed portfolio (GET /portfolio `reframed`) on the indigo hero,
- * then one raised card with the hide numbers switch and the Wallet row (it
- * opens the wallet page), each open position over its own plan, the latest
- * recap as one row, and the history, each group on its own raised card.
- * The gear opens settings.
- * Risk is never hidden: the closing-line sentence always shows.
+ * You, in the audit's order: performance on the pastel hero, the Wallet row,
+ * open positions (each over its own plan), the latest recap as a compact row,
+ * trading history, then the hide-the-numbers control on its own card.
+ *
+ * Title system: TabPage's title (the `pageTitle` step, 30pt) for a tab, the
+ * header title for pushed screens.
+ *
+ * Performance says only what is known (lib/accountView performanceState):
+ * practice accounts have a starting balance, so the return since you started;
+ * a live Phoenix account has no deposit history in sine, so it shows the
+ * unrealized P&L on open positions and says why the total is missing.
+ *
+ * Hide the numbers has one source of truth, settings.hide_pnl on the server
+ * (PUT /settings): the row shows the current mode and a sheet sets any of the
+ * three, the same list as Settings. Risk is never hidden.
  */
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { router } from "expo-router";
-import type { ReframedPosition } from "../../api/types";
+import type { Settings } from "../../api/types";
 import { Icon } from "../../brand/Icon";
-import { TokenIcon } from "../../brand/TokenIcon";
-import { HiddenValue, ListLabel, ListRow, TabPage, Toggle } from "../../components/controls";
-import { useToast } from "../../components/overlays";
-import { ClosedRow, EmptyState, MarketSide, Pnl, toSide } from "../../components/Positions";
-import { Badge, IconButton, LiveBadge, T } from "../../components/primitives";
+import { EmptyNote, OptionList } from "../../components/AccountControls";
+import { HiddenValue, ListLabel, ListRow, TabPage } from "../../components/controls";
+import { Sheet, useToast } from "../../components/overlays";
+import { ClosedRow, EmptyState, OpenPositionsCard, OpenPositionsHeader } from "../../components/Positions";
+import { Badge, IconButton, LinkButton, LiveBadge, ring, T } from "../../components/primitives";
 import { ErrorState } from "../../components/status";
 import { Card, HeroField } from "../../components/surface";
+import { performanceState } from "../../lib/accountView";
 import { Arrive, RowsSkeleton, Skeleton } from "../../lib/motion";
 import { money, pctFromPct, pnlText } from "../../lib/format";
 import { fitFontSize } from "../../lib/hooks";
-import { waveName } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
 import { useHidden, useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
 import { color as C, onHero, radius, space } from "../../theme/tokens";
 
-const LEVEL_TONE = { ok: C.inkSoft, warn: C.trough, critical: C.trough, unknown: C.inkSoft } as const;
 
-function PlanRow({ r, leverage, distance, first }: { r: ReframedPosition; leverage: number | null; distance: number | null; first?: boolean }) {
+const HIDE_OPTIONS = () =>
+  [
+    { value: "show", label: s("settings.hideShow"), line: s("settings.hideShowLine") },
+    { value: "positions", label: s("settings.hidePositions"), line: s("settings.hidePositionsLine") },
+    { value: "all", label: s("settings.hideAll"), line: s("settings.hideAllLine") },
+  ] as { value: Settings["hide_pnl"]; label: string; line: string }[];
+
+/** A big signed figure with its arrow; shrinks to fit one line. */
+function BigPnl({ value }: { value: number }) {
+  const [w, setW] = useState(0);
+  const size = fitFontSize(pnlText(value), w, 36, 22);
   return (
-    <ListRow
-      first={first}
-      onPress={() => router.push({ pathname: "/market/[symbol]", params: { symbol: r.market } })}
-      lead={<TokenIcon symbol={r.market} size={40} />}
-      title={<MarketSide market={waveName(r.market)} side={toSide(r.side)} leverage={leverage} />}
-      // risk is never hidden, and never cut: on its own line, wrapping if it must
-      sub={
-        <T step="small" tone={LEVEL_TONE[r.liquidation.level]} weight={r.liquidation.level === "ok" ? "regular" : "medium"} figures>
-          {distance !== null ? s("pos.fromLine", { pct: pctFromPct(distance, 1) }) : r.liquidation.sentence}
-        </T>
-      }
-      right={<Pnl value={r.pnl_over_horizon.usd} hidden={r.hidden} />}
-    />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }} onLayout={(e) => setW(e.nativeEvent.layout.width - 28 - space[2])}>
+      <Icon name={value >= 0 ? "arrow-up" : "arrow-down"} size={28} color={value >= 0 ? C.crest : C.trough} />
+      <T step="title" tone={onHero.text} figures numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ flexShrink: 1, fontSize: size, lineHeight: Math.round(size * 1.15) }}>
+        {pnlText(value)}
+      </T>
+    </View>
   );
 }
 
 export default function YouTab() {
-  const { userId, hide, settings, updateSettings, setRevealed } = useSession();
+  const { userId, hide, settings, updateSettings, revealed, setRevealed } = useSession();
   const { portfolio, open, history, refresh, simulated } = useAccount();
   const hidden = useHidden();
   const toast = useToast();
+  const [hideOpen, setHideOpen] = useState(false);
   const rf = portfolio.data?.reframed ?? null;
-  const lev = (id: string) => open.find((p) => p.id === id)?.leverage ?? null;
-  const dist = (id: string) => open.find((p) => p.id === id)?.liquidation_distance_pct ?? null;
   const positions = rf?.positions ?? [];
   const total = rf?.portfolio.total_pnl_usd ?? null;
+  const openPnl = rf?.portfolio.open_pnl_usd ?? null;
   const equity = portfolio.data?.account.equity_usd ?? null;
-  const [figureW, setFigureW] = useState(0);
+  const live = simulated === false;
 
+  // 44pt target, the glyph at 24
   const gear = <IconButton icon="settings" label={s("you.settings")} size={44} onPress={() => router.push("/settings")} />;
 
   if (!userId) {
@@ -70,54 +82,45 @@ export default function YouTab() {
     );
   }
 
+  const perf = rf ? performanceState({ hidden: rf.portfolio.hidden, total, openPnl, openCount: positions.length }) : null;
+  const hideLabel = HIDE_OPTIONS().find((o) => o.value === hide)?.label ?? s("settings.hideShow");
+
   return (
     <TabPage title={s("you.title")} right={gear} testID="you" onRefresh={refresh}>
       {portfolio.loading && !rf ? (
         <View accessibilityLabel={s("pf.loading")} style={{ gap: space[4], marginTop: space[3] }}>
-          <Skeleton width="100%" height={150} style={{ borderRadius: radius.lg }} />
+          <Skeleton width="100%" height={130} style={{ borderRadius: radius.lg }} />
           <RowsSkeleton rows={2} />
         </View>
       ) : !rf ? (
         <ErrorState failure={portfolio.error} onRetry={portfolio.refresh} />
       ) : (
         <>
+          {/* performance */}
           <Arrive>
             <HeroField testID="you-hero" style={{ marginTop: space[3], gap: space[2] }}>
-              {/* the label with the percent beside it; the figure gets the whole width below */}
               <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                 <T step="small" tone={onHero.soft}>
-                  {s("pf.overall")}
+                  {perf === "openOnly" ? s("you.unrealized") : s("pf.overall")}
                 </T>
-                {!rf.portfolio.hidden && total !== null && rf.portfolio.total_pnl_pct != null && (
-                  <View style={{ height: 24, paddingHorizontal: space[2], borderRadius: radius.round, justifyContent: "center", backgroundColor: total >= 0 ? C.crestSoft : C.troughSoft }}>
-                    <T step="small" weight="semibold" tone={total >= 0 ? C.crest : C.trough} figures>
-                      {`${total >= 0 ? "+" : "\u2212"}${pctFromPct(Math.abs(rf.portfolio.total_pnl_pct))}`}
+                {perf === "total" && rf.portfolio.total_pnl_pct != null && (
+                  <View style={{ height: 24, paddingHorizontal: space[2], borderRadius: radius.round, justifyContent: "center", backgroundColor: total! >= 0 ? C.crestSoft : C.troughSoft }}>
+                    <T step="small" weight="semibold" tone={total! >= 0 ? C.crest : C.trough} figures>
+                      {`${total! >= 0 ? "+" : "−"}${pctFromPct(Math.abs(rf.portfolio.total_pnl_pct))}`}
                     </T>
                   </View>
                 )}
               </View>
-              {rf.portfolio.hidden ? (
+              {perf === "hidden" ? (
                 <HiddenValue step="subtitle" />
-              ) : total === null ? (
-                <T step="subtitle" tone={onHero.soft}>
-                  {s("pos.pnlUnknown")}
-                </T>
+              ) : perf === "total" ? (
+                <BigPnl value={total!} />
+              ) : perf === "openOnly" ? (
+                <BigPnl value={openPnl!} />
               ) : (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }} onLayout={(e) => setFigureW(e.nativeEvent.layout.width - 28 - space[2])}>
-                  <Icon name={total >= 0 ? "arrow-up" : "arrow-down"} size={28} color={total >= 0 ? C.crest : C.trough} />
-                  {/* shrinks to fit on one line (the web has no adjustsFontSizeToFit) */}
-                  <T
-                    step="title"
-                    tone={onHero.text}
-                    figures
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.6}
-                    style={{ flexShrink: 1, fontSize: fitFontSize(pnlText(total), figureW, 36, 22), lineHeight: Math.round(fitFontSize(pnlText(total), figureW, 36, 22) * 1.15) }}
-                  >
-                    {pnlText(total)}
-                  </T>
-                </View>
+                <T step="bodyL" weight="medium" tone={onHero.text}>
+                  {s("you.noOpen")}
+                </T>
               )}
               {rf.plan_score?.sentence ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginTop: space[3] }}>
@@ -130,29 +133,19 @@ export default function YouTab() {
                 </View>
               ) : null}
             </HeroField>
+            {/* why there is no total, off the waves */}
+            {(perf === "openOnly" || perf === "noHistory") && live && (
+              <T step="small" tone={C.inkSoft} style={{ marginTop: space[3], paddingHorizontal: space[1] }}>
+                {s("you.noTotalLive")}
+              </T>
+            )}
           </Arrive>
 
+          {/* wallet */}
           <Arrive index={1}>
             <Card style={{ marginTop: space[5] }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingVertical: space[4] }}>
-                <View style={{ flex: 1 }}>
-                  <T step="body" weight="medium">
-                    {s("you.hide")}
-                  </T>
-                  <T step="small" tone={C.inkSoft}>
-                    {s("you.hideLine")}
-                  </T>
-                </View>
-                <Toggle
-                  label={s("you.hide")}
-                  value={hide !== "show"}
-                  onChange={(v) => {
-                    setRevealed(false);
-                    updateSettings({ hide_pnl: v ? "all" : "show" }).catch(() => toast({ text: s("settings.saveFailed"), icon: "info", tone: "plain" }));
-                  }}
-                />
-              </View>
               <ListRow
+                first
                 testID="wallet-row"
                 onPress={() => router.push("/wallet")}
                 lead={
@@ -165,7 +158,7 @@ export default function YouTab() {
                     <T step="body" weight="medium" numberOfLines={1}>
                       {s("wallet.title")}
                     </T>
-                    {simulated === false ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
+                    {live ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
                   </View>
                 }
                 sub={
@@ -182,61 +175,108 @@ export default function YouTab() {
             </Card>
           </Arrive>
 
-          {positions.length > 0 && (
-            <>
-              <Arrive index={2}>
-                <ListLabel label={s("pf.active")} />
-              </Arrive>
-              <Arrive index={3}>
-                <Card testID="plans-card">
-                  {positions.map((r, i) => (
-                    <Arrive key={r.position_id} small index={i + 3}>
-                      <PlanRow r={r.group === "long_term" ? { ...r, hidden: true } : r} leverage={lev(r.position_id)} distance={dist(r.position_id)} first={i === 0} />
-                    </Arrive>
-                  ))}
-                </Card>
-              </Arrive>
-            </>
+          {/* open positions */}
+          {open.length > 0 && (
+            <Arrive index={2}>
+              <OpenPositionsHeader count={open.length} />
+              <OpenPositionsCard
+                testID="plans-card"
+                positions={open}
+                hidePnl={hidden.pnl}
+                warnPct={settings?.triggers.liq_distance.warn_pct}
+                onOpen={(p) => router.push({ pathname: "/market/[symbol]", params: { symbol: p.market } })}
+              />
+            </Arrive>
           )}
 
-          <Arrive index={positions.length > 0 ? 4 : 2}>
-          <ListLabel label={s("nav.recap")} />
-          <Card>
-          <ListRow
-            first
-            testID="recap-row"
-            onPress={() => router.push("/recap")}
-            lead={
-              <View style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }}>
-                <Icon name="history" size={22} color={C.hero} />
+          {/* latest recap: a compact row, quieter than the positions */}
+          <Arrive index={positions.length > 0 ? 3 : 2}>
+            <Pressable
+              testID="recap-row"
+              onPress={() => router.push("/recap")}
+              accessibilityRole="button"
+              accessibilityLabel={s("you.recap")}
+              style={(st) => [
+                { marginTop: space[5], minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[1], opacity: st.pressed ? 0.6 : 1 },
+                ring((st as { focused?: boolean }).focused),
+              ]}
+            >
+              <Icon name="history" size={20} color={C.hero} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T step="body" weight="medium" numberOfLines={1}>
+                  {s("you.recap")}
+                </T>
+                <T step="small" tone={C.inkSoft} numberOfLines={1}>
+                  {settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")}
+                </T>
               </View>
-            }
-            title={s("you.recap")}
-            // the same words as the recap page
-            sub={settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")}
-            right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
-          />
-          </Card>
+              <Icon name="chevron-right" size={20} color={C.inkSoft} />
+            </Pressable>
           </Arrive>
 
-          <Arrive index={positions.length > 0 ? 5 : 3}>
-          <ListLabel label={s("you.history")} />
-          {history.length === 0 ? (
-            <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[3] }}>
-              {s("empty.history")}
-            </T>
-          ) : (
-            <Card testID="history-card">
-              {history.map((p, i) => (
-                <Arrive key={p.id} small index={i}>
-                  <ClosedRow p={p} first={i === 0} hidePnl={hidden.pnl} />
-                </Arrive>
-              ))}
+          {/* trading history */}
+          <Arrive index={positions.length > 0 ? 4 : 3}>
+            <ListLabel label={s("you.history")} />
+            {live ? (
+              <EmptyNote icon="history" title={s("you.historyLiveEmpty")} line={s("wallet.historyLiveEmpty")} />
+            ) : history.length === 0 ? (
+              <EmptyNote icon="history" title={s("you.historyEmpty")} line={s("you.historyEmptyLine")} />
+            ) : (
+              <Card testID="history-card">
+                {history.map((p, i) => (
+                  <Arrive key={p.id} small index={i}>
+                    <ClosedRow p={p} first={i === 0} hidePnl={hidden.pnl} />
+                  </Arrive>
+                ))}
+              </Card>
+            )}
+          </Arrive>
+
+          {/* visibility, on its own card */}
+          <Arrive index={positions.length > 0 ? 5 : 4}>
+            <Card style={{ marginTop: space[6] }}>
+              <ListRow
+                first
+                testID="hide-row"
+                onPress={() => setHideOpen(true)}
+                accessibilityLabel={`${s("you.hide")}: ${hideLabel}`}
+                lead={
+                  <View style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: C.sand, alignItems: "center", justifyContent: "center" }}>
+                    <Icon name={hide === "show" ? "eye" : "eye-off"} size={22} color={C.hero} />
+                  </View>
+                }
+                title={s("you.hide")}
+                sub={hideLabel}
+                right={<Icon name="chevron-right" size={20} color={C.inkSoft} />}
+              />
             </Card>
-          )}
+            <T step="small" tone={C.inkSoft} style={{ marginTop: space[2], paddingHorizontal: space[1] }}>
+              {s("you.hideLine")}
+            </T>
+            {hide !== "show" && revealed && (
+              <View style={{ marginTop: space[2], paddingHorizontal: space[1] }}>
+                <LinkButton label={s("hide.hideAgain")} onPress={() => setRevealed(false)} />
+              </View>
+            )}
           </Arrive>
         </>
       )}
+
+      <Sheet visible={hideOpen} title={s("you.hide")} onClose={() => setHideOpen(false)} testID="hide-sheet">
+        <T step="small" tone={C.inkSoft} style={{ marginBottom: space[2] }}>
+          {s("you.hideLine")}
+        </T>
+        <OptionList<Settings["hide_pnl"]>
+          label={s("you.hide")}
+          value={hide}
+          options={HIDE_OPTIONS()}
+          onChange={(v) => {
+            setRevealed(false);
+            setHideOpen(false);
+            updateSettings({ hide_pnl: v }).catch(() => toast({ text: s("settings.saveFailed"), icon: "info", tone: "plain" }));
+          }}
+        />
+      </Sheet>
     </TabPage>
   );
 }

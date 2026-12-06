@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import { Icon, type IconName } from "../brand/Icon";
 import { PressableScale, type HapticKind } from "../lib/motion";
-import { color as C, gradient as G, num, radius, space, text, tinted, TOUCH, type GradientSpec, type TypeStep } from "../theme/tokens";
+import { color as C, gradient as G, icon as ICON, num, radius, space, text, tinted, TOUCH, type GradientSpec, type TypeStep } from "../theme/tokens";
 import { GradientFill } from "./surface";
 
 type State = PressableStateCallbackType & { hovered?: boolean; focused?: boolean };
@@ -284,13 +284,40 @@ export function QuietTag({ label }: { label: string }) {
   );
 }
 
-/** Real funds: an ink outline pill, so it never reads as the saffron Practice badge. */
+/**
+ * Real funds: a light outline pill with a small teal status dot, so it never
+ * reads as the saffron Practice badge and never competes with the figure
+ * beside it. Its centre lines up with an adjacent label.
+ */
 export function LiveBadge({ label, onDark }: { label: string; /** paper outline and words, for the indigo hero */ onDark?: boolean }) {
   return (
-    <View style={{ height: 26, paddingHorizontal: space[3], borderRadius: radius.round, borderWidth: 1, borderColor: onDark ? C.paper : C.ink, justifyContent: "center" }}>
-      <T step="label" weight="semibold" tone={onDark ? C.paper : undefined}>
+    <View
+      style={{
+        height: 24,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: space[2],
+        paddingRight: 10,
+        borderRadius: radius.round,
+        borderWidth: 1,
+        borderColor: onDark ? "rgba(242, 236, 225, 0.5)" : "rgba(29, 27, 42, 0.16)",
+        backgroundColor: onDark ? "transparent" : "rgba(250, 247, 241, 0.55)",
+      }}
+    >
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: onDark ? C.paper : C.crest }} />
+      <T step="label" weight="medium" tone={onDark ? C.paper : C.ink}>
         {label}
       </T>
+    </View>
+  );
+}
+
+/** The trailing chevron that marks a row or card as opening something: one size, one stroke, one quiet tone everywhere. */
+export function Chevron({ tone = C.inkSoft, size = ICON.chevron }: { tone?: string; size?: number }) {
+  return (
+    <View accessible={false} importantForAccessibility="no" style={{ width: size, alignItems: "center" }}>
+      <Icon name="chevron-right" size={size} color={tone} strokeWidth={ICON.stroke} />
     </View>
   );
 }

@@ -12,20 +12,34 @@
  * note shows why it fired. Opened from a market's "Ask the agent" chip
  * (params market + ask), questions carry that market until the chip is cleared.
  *
- * An agent reply can carry small cards (a market, a position) and up to two
- * buttons: open a market, open the order screen with the agent's figures
- * filled in (the trader still reviews and confirms), or open a position's
- * plan. After a reply, the chips above the field are the agent's own
- * follow-up questions; an empty thread keeps the fixed starters.
+ * An agent reply can carry small cards (a facts snapshot, a live position, a
+ * market) and up to two buttons: open a market, open the order screen with
+ * the agent's figures filled in (the trader still reviews and confirms), or
+ * open a position's plan. "Write a plan" shows once per position in the
+ * thread (chatThread.planHosts), on the position card when there is one.
+ * After a reply, the chips above the field are the agent's own follow-up
+ * questions; an empty thread starts with questions that fit the state of the
+ * trader's position.
+ *
+ * Live versus past: alerts say when they were seen, answers with figures say
+ * when they were written, and old messages are never rewritten. Position
+ * cards are the live part. An alert superseded by a newer one of the same
+ * kind, or about a closed position, shows as past; repeats are shown once.
+ *
+ * The header's "…" menu holds "Clear conversation" (chat only: alerts, plans
+ * and saved notes stay). A "jump to latest" button appears when the reader
+ * has scrolled up.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Platform, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
 import { KeyboardChatScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
 import { useChat, type ThreadMessage } from "../../api/chat";
 import { planMarket, type ChatAction } from "../../api/chatContent";
+import { alertStates, clockTime, hasFigures, planHosts, starterKeys, type AlertState } from "../../api/chatThread";
 import type { AgentMessage } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
@@ -43,20 +57,22 @@ import { useAccount } from "../../session/AccountProvider";
 import { useAgentFeed } from "../../session/AgentFeedProvider";
 import { useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, radius, space } from "../../theme/tokens";
+import { color as C, elevation, radius, space } from "../../theme/tokens";
 
 type Item =
-  | { kind: "alert"; key: string; at: number; m: AgentMessage }
-  | { kind: "chat"; key: string; at: number; m: ThreadMessage }
+  | { kind: "alert"; key: string; at: number; m: AgentMessage; state: AlertState }
+  | { kind: "chat"; key: string; at: number; m: ThreadMessage; plans: string }
   | { kind: "greeting"; key: string }
   | { kind: "typing"; key: string }
   | { kind: "loadError"; key: string; retry: () => void }
   | { kind: "quiet"; key: string };
 
 // Every starter is answerable from what the agent has: positions, plans, price,
-// funding, liquidation distance and the market's move history. It has no news
-// source, so nothing asks why a market moved.
-const STARTERS = (market: string | null) => [s("chat.starter1"), s("chat.starter2"), s("chat.starter3"), ...(market ? [s("chat.starter4", { market })] : [])];
+// funding, liquidation distance, top traders and the market's move history. It
+// has no news source, so nothing asks why a market moved. They follow the state
+// of the newest open position (near liquidation, no plan, a plan) or, with none
+// open, ask about markets.
+const STARTERS = (p: Parameters<typeof starterKeys>[0]) => starterKeys(p).map((k) => s(k as Parameters<typeof s>[0]));
 /** Opened from a market: questions about that market (the first two only when it is held). */
 const MARKET_STARTERS = (market: string, held: boolean) => [
   ...(held ? [s("chat.mStarterPlan", { market }), s("chat.mStarterLiq", { market })] : []),
@@ -73,6 +89,7 @@ const time = (iso: string) => {
 /** What a row can do; one stable object for the screen's life, so memoised rows never re-render for a new callback. */
 type RowActions = {
   detail: (m: AgentMessage) => void;
+  writePlan: (positionId: string, market: string) => void;
   dismiss: (id: string) => void;
   retry: (id: string) => void;
   openMarket: (market: string) => void;
@@ -84,7 +101,8 @@ const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActi
   if (a.on !== b.on) return false;
   if (a.item === b.item) return true;
   if (a.item.key !== b.item.key || a.item.kind !== b.item.kind) return false;
-  if ("m" in a.item && "m" in b.item) return a.item.m === b.item.m;
+  if (a.item.kind === "alert" && b.item.kind === "alert") return a.item.m === b.item.m && a.item.state === b.item.state;
+  if (a.item.kind === "chat" && b.item.kind === "chat") return a.item.m === b.item.m && a.item.plans === b.item.plans;
   if (a.item.kind === "loadError" && b.item.kind === "loadError") return a.item.retry === b.item.retry;
   return true;
 };
@@ -92,24 +110,28 @@ const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActi
 const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowActions }) {
   switch (item.kind) {
     case "alert":
-      return <AlertBubble m={item.m} onPress={() => on.detail(item.m)} onDismiss={() => on.dismiss(item.m.id)} />;
-    case "chat":
-      return item.m.role === "user" ? (
-        <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => on.retry(item.m.id) : undefined} />
-      ) : (
+      return <AlertBubble m={item.m} state={item.state} onPress={() => on.detail(item.m)} onOpen={on.openMarket} onDismiss={() => on.dismiss(item.m.id)} />;
+    case "chat": {
+      if (item.m.role === "user") return <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => on.retry(item.m.id) : undefined} />;
+      const planFor = item.plans ? item.plans.split("|") : [];
+      // the words are a snapshot: an answer with figures says when it was written (a facts card carries its own time)
+      const stamp = hasFigures(item.m.text) && !item.m.cards.some((c) => c.type === "facts") ? clockTime(item.m.created_at) : "";
+      return (
         <AgentBubble
           text={item.m.text}
           fresh={item.m.fresh}
+          stamp={stamp ? s("chat.asOf", { time: stamp }) : null}
           footer={
             item.m.cards.length > 0 || item.m.actions.length > 0 ? (
               <>
-                <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={on.openMarket} />
-                <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={on.handlersFor(item.m)} />
+                <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={on.openMarket} planFor={planFor} onWritePlan={on.writePlan} />
+                <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={on.handlersFor(item.m)} planFor={planFor} cards={item.m.cards} />
               </>
             ) : undefined
           }
         />
       );
+    }
     case "greeting":
       return <AgentBubble text={s("chat.greeting")} />;
     case "quiet":
@@ -136,8 +158,10 @@ export default function AgentTab() {
   const toast = useToast();
   const { feed } = useAgentFeed();
   const chat = useChat(userId);
-  const open = useAccount().open;
-  const heldMarket = open[0]?.market ?? null;
+  const account = useAccount();
+  const open = account.open;
+  // null while the positions are not known yet: nothing is called closed then
+  const openKnown = account.portfolio.data ? open : null;
   const [detail, setDetail] = useState<AgentMessage | null>(null);
   // "Ask the agent" on a market screen: questions carry that market until cleared
   // `q`: a ready question (from a market's Pulse card), sent once as soon as the chat can take it
@@ -149,6 +173,9 @@ export default function AgentTab() {
   const about = askKey && askMarket && clearedAsk !== askKey ? askMarket : null;
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [confirmClear, setConfirmClear] = useState(false);
+  const [menu, setMenu] = useState(false);
+  // the reader has scrolled up from the newest message: offer a way back
+  const [away, setAway] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
@@ -163,6 +190,16 @@ export default function AgentTab() {
     if (!dragging.current) return;
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     atEnd.current = contentSize.height - (contentOffset.y + layoutMeasurement.height) < 120;
+  };
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const far = contentSize.height - (contentOffset.y + layoutMeasurement.height) > 240;
+    setAway((a) => (a === far ? a : far));
+  };
+  const jumpToLatest = () => {
+    atEnd.current = true;
+    setAway(false);
+    list.current?.scrollToEnd({ animated: true });
   };
   const stick = () => {
     if (!atEnd.current) return;
@@ -198,10 +235,10 @@ export default function AgentTab() {
 
   // oldest first; the list keeps itself pinned to the newest message (see stick below)
   const items = useMemo<Item[]>(() => {
-    const alerts = (feed.data?.messages ?? [])
-      .filter((m) => !m.dismissed_at && !gone.has(m.id))
-      .map<Item>((m) => ({ kind: "alert", key: `a:${m.id}`, at: time(m.created_at), m }));
-    const said = chatMsgs.map<Item>((m) => ({ kind: "chat", key: `c:${m.id}`, at: time(m.created_at), m }));
+    const { shown, state } = alertStates((feed.data?.messages ?? []).filter((m) => !m.dismissed_at && !gone.has(m.id)), openKnown);
+    const alerts = shown.map<Item>((m) => ({ kind: "alert", key: `a:${m.id}`, at: time(m.created_at), m, state: state.get(m.id) ?? "current" }));
+    const hosts = planHosts(chatMsgs, openKnown);
+    const said = chatMsgs.map<Item>((m) => ({ kind: "chat", key: `c:${m.id}`, at: time(m.created_at), m, plans: (hosts.get(m.id) ?? []).join("|") }));
     const all: Item[] = [...alerts, ...said].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
     if (chat.phase === "ready" && !hasChat) all.push({ kind: "greeting", key: "greeting" });
     if (chat.phase === "unavailable" && feed.data && alerts.length === 0) all.push({ kind: "quiet", key: "quiet" });
@@ -209,7 +246,7 @@ export default function AgentTab() {
     if (chat.phase === "error") all.push({ kind: "loadError", key: "loadError", retry: chat.reload });
     else if (chat.phase === "unavailable" && !feed.data && feed.error) all.push({ kind: "loadError", key: "loadError", retry: feed.refresh });
     return all;
-  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat]);
+  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown]);
 
   const dismiss = (id: string) => {
     setGone((g) => new Set(g).add(id));
@@ -239,13 +276,15 @@ export default function AgentTab() {
 
   // rows call through a ref, so their callbacks stay the same object and memo holds
   const latest = useRef<RowActions | null>(null);
-  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor };
+  const writePlan = (positionId: string, market: string) => router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: positionId } });
+  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan };
   useLayoutEffect(() => {
     latest.current = actionsNow;
   });
   const rowActions = useMemo<RowActions>(
     () => ({
       detail: (m) => latest.current?.detail(m),
+      writePlan: (id, market) => latest.current?.writePlan(id, market),
       dismiss: (id) => latest.current?.dismiss(id),
       retry: (id) => latest.current?.retry(id),
       openMarket: (market) => latest.current?.openMarket(market),
@@ -273,8 +312,8 @@ export default function AgentTab() {
           ? MARKET_STARTERS(about, heldAbout)
           : hasChat
             ? chat.suggestions
-            : STARTERS(heldMarket),
-    [chat.phase, chat.typing, chat.limited, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, heldMarket],
+            : STARTERS(open[0] ?? null),
+    [chat.phase, chat.typing, chat.limited, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, open],
   );
 
   return (
@@ -288,19 +327,14 @@ export default function AgentTab() {
         </T>
         {userId && hasChat && (
           <PressableScale
-            testID="chat-clear"
-            onPress={() => {
-              setClearError(null);
-              setConfirmClear(true);
-            }}
+            testID="chat-menu"
+            onPress={() => setMenu(true)}
             accessibilityRole="button"
-            accessibilityLabel={s("chat.clearLabel")}
-            hitSlop={8}
-            style={(st) => ({ height: 32, paddingHorizontal: space[3], borderRadius: radius.round, justifyContent: "center", backgroundColor: st.pressed || st.hovered ? C.sand : "transparent" }) as ViewStyle}
+            accessibilityLabel={s("chat.moreLabel")}
+            accessibilityState={{ expanded: menu }}
+            style={(st) => ({ width: 44, height: 44, marginRight: -space[2], borderRadius: radius.round, alignItems: "center", justifyContent: "center", backgroundColor: st.pressed || st.hovered || menu ? C.sand : "transparent" }) as ViewStyle}
           >
-            <T step="small" weight="medium" tone={C.inkSoft}>
-              {s("chat.clear")}
-            </T>
+            <Ellipsis size={22} color={C.ink} strokeWidth={2} />
           </PressableScale>
         )}
       </Arrive>
@@ -326,6 +360,8 @@ export default function AgentTab() {
             keyboardLiftBehavior="always"
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            onScroll={onScroll}
+            scrollEventThrottle={100}
             onScrollBeginDrag={() => (dragging.current = true)}
             onScrollEndDrag={where}
             onMomentumScrollEnd={(e) => {
@@ -345,6 +381,22 @@ export default function AgentTab() {
           </KeyboardChatScrollView>
           {/* the composer (and the market chip over it) sits on the keyboard: a transform, never a relayout */}
           <KeyboardStickyView offset={{ closed: 0, opened: barSpace }}>
+          {away && hasChat && (
+            <View style={{ position: "absolute", top: -56, right: space[4] }} pointerEvents="box-none">
+              <Arrive small>
+                <PressableScale
+                  testID="chat-jump"
+                  onPress={jumpToLatest}
+                  accessibilityRole="button"
+                  accessibilityLabel={s("chat.jumpLatest")}
+                  lift={elevation.floating}
+                  style={(st) => ({ width: 44, height: 44, borderRadius: radius.round, alignItems: "center", justifyContent: "center", backgroundColor: st.pressed || st.hovered ? C.sand : C.shell, borderWidth: 1, borderColor: C.sand }) as ViewStyle}
+                >
+                  <Icon name="arrow-down" size={20} color={C.ink} />
+                </PressableScale>
+              </Arrive>
+            </View>
+          )}
           {about && chat.phase === "ready" && (
             <Arrive small style={{ flexDirection: "row", paddingHorizontal: space[4], paddingTop: space[2] }}>
               <PressableScale
@@ -374,6 +426,33 @@ export default function AgentTab() {
           />
           </KeyboardStickyView>
         </Arrive>
+      )}
+
+      {menu && (
+        <View style={StyleSheet.absoluteFill} testID="chat-menu-sheet">
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenu(false)} accessibilityLabel={s("btn.cancel")} />
+          <Arrive
+            small
+            style={{ position: "absolute", top: insets.top + 52, right: space[4], minWidth: 220, paddingVertical: space[1], borderRadius: radius.md, backgroundColor: C.shell, ...elevation.overlay }}
+          >
+            <PressableScale
+              testID="chat-clear"
+              onPress={() => {
+                setMenu(false);
+                setClearError(null);
+                setConfirmClear(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={s("chat.clearLabel")}
+              style={(st) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4], backgroundColor: st.pressed || st.hovered ? C.sand : "transparent" }) as ViewStyle}
+            >
+              <Icon name="delete" size={18} color={C.trough} />
+              <T step="body" tone={C.trough}>
+                {s("chat.clearMenu")}
+              </T>
+            </PressableScale>
+          </Arrive>
+        </View>
       )}
 
       <AlertDetailSheet

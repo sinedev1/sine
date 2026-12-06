@@ -1,7 +1,9 @@
 /**
- * What an agent reply can carry beside its words: up to three small cards
- * (a market, one of the trader's positions) and up to two actions (open a
- * market, open the order screen with figures filled in, write a plan).
+ * What an agent reply can carry beside its words: up to four small cards
+ * (a market, one of the trader's positions, a facts card with a position's,
+ * a scenario's or funding figures as they were when the reply was written)
+ * and up to two actions (open a market, open the order screen with figures
+ * filled in, write a plan).
  *
  * The backend is adding these fields; until schema.d.ts is regenerated they
  * are typed here and read defensively. A missing or malformed field reads as
@@ -31,7 +33,35 @@ export type PositionCard = {
   liquidation_distance_pct: number | null;
 };
 
-export type ChatCard = MarketCard | PositionCard;
+/** One figure on a facts card: built by the backend as text (with − and ×), so the app only lays it out. */
+export type FactRow = {
+  label: string;
+  value: string;
+  sub: string | null;
+  tone: "gain" | "loss" | "risk" | null;
+  /** a profit, loss or money result: left out while the trader hides P&L */
+  pnl: boolean;
+};
+
+/**
+ * Figures for a position, a scenario or funding cost, as they were at `as_of`:
+ * a snapshot that never updates (the position card beside it is the live one).
+ */
+export type FactsCard = {
+  type: "facts";
+  kind: "position" | "scenario" | "funding";
+  title: string;
+  position_id: string | null;
+  market: string;
+  side: Side | null;
+  rows: FactRow[];
+  warning: string | null;
+  note: string | null;
+  /** ISO time the figures were read; null when missing */
+  as_of: string | null;
+};
+
+export type ChatCard = MarketCard | PositionCard | FactsCard;
 
 export type OpenMarketAction = { type: "open_market"; label: string; symbol: string };
 export type DraftOrderAction = { type: "draft_order"; label: string; symbol: string; side: Side; leverage: number | null; margin_usd: number | null };
@@ -39,7 +69,8 @@ export type WritePlanAction = { type: "write_plan"; label: string; position_id: 
 
 export type ChatAction = OpenMarketAction | DraftOrderAction | WritePlanAction;
 
-export const MAX_CARDS = 3;
+export const MAX_CARDS = 4;
+const MAX_ROWS = 10;
 export const MAX_ACTIONS = 2;
 export const MAX_SUGGESTIONS = 3;
 const MAX_LABEL = 40;
@@ -93,7 +124,37 @@ export function parseCard(raw: unknown): ChatCard | null {
       liquidation_distance_pct: num(o.liquidation_distance_pct),
     };
   }
+  if (o.type === "facts") {
+    const market = symbolOf(o.market);
+    const title = str(o.title);
+    const kind = o.kind === "position" || o.kind === "scenario" || o.kind === "funding" ? o.kind : null;
+    if (!market || !title || !kind) return null;
+    const rows = Array.isArray(o.rows) ? o.rows.map(parseFactRow).filter((r): r is FactRow => r !== null).slice(0, MAX_ROWS) : [];
+    if (rows.length === 0) return null;
+    const at = str(o.as_of);
+    return {
+      type: "facts",
+      kind,
+      title,
+      position_id: str(o.position_id),
+      market,
+      side: sideOf(o.side),
+      rows,
+      warning: str(o.warning),
+      note: str(o.note),
+      as_of: at && Number.isFinite(Date.parse(at)) ? at : null,
+    };
+  }
   return null;
+}
+
+/** One row of a facts card, or null without a label and a value. */
+export function parseFactRow(raw: unknown): FactRow | null {
+  const o = obj(raw);
+  const l = o ? str(o.label) : null;
+  const v = o ? str(o.value) : null;
+  if (!o || !l || !v) return null;
+  return { label: l, value: v, sub: str(o.sub), tone: o.tone === "gain" || o.tone === "loss" || o.tone === "risk" ? o.tone : null, pnl: o.pnl === true };
 }
 
 /** One action, or null when it is malformed or of a type this app does not know. */
@@ -128,7 +189,7 @@ export function parseAction(raw: unknown): ChatAction | null {
   return null;
 }
 
-/** The cards of a message: known, well-formed ones only, at most three. */
+/** The cards of a message: known, well-formed ones only, at most four. */
 export const parseCards = (raw: unknown): ChatCard[] =>
   Array.isArray(raw) ? raw.map(parseCard).filter((c): c is ChatCard => c !== null).slice(0, MAX_CARDS) : [];
 
@@ -170,6 +231,6 @@ export function withContent<M extends object>(m: M): M & { text: string; cards: 
  * position in the same message, else from the trader's open positions.
  */
 export function planMarket(a: WritePlanAction, cards: ChatCard[], open: { id: string; market: string }[]): string | null {
-  for (const c of cards) if (c.type === "position" && c.position_id === a.position_id) return c.market;
+  for (const c of cards) if ((c.type === "position" || c.type === "facts") && c.position_id === a.position_id) return c.market;
   return open.find((p) => p.id === a.position_id)?.market ?? null;
 }

@@ -10,7 +10,7 @@ import Animated, { interpolateColor, useAnimatedStyle } from "react-native-reani
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t as s } from "../strings";
-import { color as C, elevation, font, num, radius, space, text } from "../theme/tokens";
+import { color as C, elevation, font, num, radius, screenMargin, space, text } from "../theme/tokens";
 import { useSession } from "../session/SessionProvider";
 import { Arrive, haptic, motion, PressableScale, ScrollHairline, SlidingLabel, useProgress, useScrollHairline, useSlidingSelection } from "../lib/motion";
 import { Icon, type IconName } from "../brand/Icon";
@@ -384,7 +384,7 @@ export function Page({ title, line, children, testID, right, arrive = true }: { 
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }}>
       <ScreenHeader title={title} right={right} />
       <ScrollHairline style={hairline} />
-      <Animated.ScrollView {...scrollProps} testID={testID ?? "page-scroll"} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[8] + insets.bottom }}>
+      <Animated.ScrollView {...scrollProps} testID={testID ?? "page-scroll"} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: screenMargin, paddingBottom: space[8] + insets.bottom }}>
         {arrive ? <Arrive>{body}</Arrive> : body}
       </Animated.ScrollView>
     </View>
@@ -431,13 +431,14 @@ export function TabPage({
       <Animated.ScrollView
         {...scrollProps}
         testID={testID ?? "tab-scroll"}
-        contentContainerStyle={{ paddingHorizontal: space[5], paddingBottom: barSpace + space[6] }}
+        // the screen margin (20), and a bottom inset that already holds the bar, the safe area and breathing room
+        contentContainerStyle={{ paddingHorizontal: screenMargin, paddingBottom: barSpace + space[2] }}
         scrollIndicatorInsets={{ bottom: barSpace }}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={C.inkSoft} colors={[C.hero]} progressBackgroundColor={C.shell} /> : undefined}
       >
         {title !== undefined && (
           <Arrive style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[4], paddingBottom: space[2] }}>
-            <T step="title" accessibilityRole="header">
+            <T step="pageTitle" accessibilityRole="header">
               {title}
             </T>
             {right}
@@ -449,7 +450,11 @@ export function TabPage({
   );
 }
 
-/** A tappable list row: an optional lead (glyph), a title and one sub-line, something on the right. 68pt tall; `roomy` is 76pt with more air between the parts (the Markets list). */
+/**
+ * A tappable list row: an optional lead (glyph), a title and one sub-line, something on the right. 68pt tall; `roomy` is 76pt with more air between the parts.
+ * `dividerInset`: the divider above starts this far in (at the text column, not under the glyph) in the quieter `hairline` tone.
+ * `dense`: 64pt with 12pt padding (the Markets list), still well over the 44pt target.
+ */
 export function ListRow({
   lead,
   title,
@@ -460,6 +465,8 @@ export function ListRow({
   first,
   testID,
   roomy,
+  dense,
+  dividerInset,
 }: {
   lead?: ReactNode;
   title: ReactNode;
@@ -470,7 +477,10 @@ export function ListRow({
   first?: boolean;
   testID?: string;
   roomy?: boolean;
+  dense?: boolean;
+  dividerInset?: number;
 }) {
+  const inset = dividerInset !== undefined;
   return (
     <PressableScale
       testID={testID}
@@ -482,17 +492,18 @@ export function ListRow({
       accessibilityLabel={accessibilityLabel}
       style={(st) => [
         {
-          minHeight: roomy ? 76 : 68,
+          minHeight: dense ? 64 : roomy ? 76 : 68,
           flexDirection: "row",
           alignItems: "center",
-          gap: roomy ? space[4] : space[3],
-          paddingVertical: roomy ? space[4] : space[3],
-          borderTopWidth: first ? 0 : 1,
+          gap: dense ? space[3] : roomy ? space[4] : space[3],
+          paddingVertical: dense ? space[3] : roomy ? space[4] : space[3],
+          borderTopWidth: first || inset ? 0 : 1,
           borderTopColor: C.sand,
         } as ViewStyle,
         ring((st as St).focused),
       ]}
     >
+      {inset && !first && <View pointerEvents="none" style={{ position: "absolute", top: 0, left: dividerInset, right: 0, height: 1, backgroundColor: C.hairline }} />}
       {lead}
       <View style={{ flex: 1, gap: roomy ? space[1] : 2, minWidth: 0 }}>
         {typeof title === "string" ? (

@@ -184,8 +184,8 @@ export function WaveDrift({
 
 /**
  * The one hero moment on a screen: the pastel gradient (mist to periwinkle), a soft light in the
- * top right, and three paper sines drifting across the lower half behind the
- * content. Lifts with a periwinkle-tinted shadow; with `onPress` the whole field
+ * top right, and three faint indigo sines drifting along the lower third,
+ * clear of the figure. Radius 24. Lifts with a light periwinkle-tinted shadow held close to the card; with `onPress` the whole field
  * is a button and the shadow sinks as it is pressed. Text on it uses
  * `onHero` (ink, or a quieter violet ink for labels).
  */
@@ -206,11 +206,11 @@ export function HeroField({
 }) {
   const [box, setBox] = useState({ w: 0, h: 0 });
   const lift = tinted(onHero.shadow, "hero");
-  const shape: ViewStyle = { borderRadius: radius.xl, backgroundColor: C.periwinkle, padding: space[5] };
+  const shape: ViewStyle = { borderRadius: radius.hero, backgroundColor: C.periwinkle, padding: space[5] };
   const back = (
     <View
       pointerEvents="none"
-      style={[StyleSheet.absoluteFill, { borderRadius: radius.xl, overflow: "hidden" }]}
+      style={[StyleSheet.absoluteFill, { borderRadius: radius.hero, overflow: "hidden" }]}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
         setBox((b) => (b.w === width && b.h === height ? b : { w: width, h: height }));
@@ -218,7 +218,18 @@ export function HeroField({
     >
       <GradientFill spec={G.hero} />
       <GradientFill spec={{ from: C.shell, to: C.mist, fromOpacity: 0.55, toOpacity: 0 }} radial={{ cx: 0.92, cy: 0.05, r: 0.75 }} />
-      <WaveDrift width={box.w} height={box.h} lines={3} amplitude={9} wavelength={Math.max(160, box.w * 0.6)} gap={12} stroke={onHero.wave} opacity={0.14} centre={0.74} />
+      {/* the waves keep to the lower third, faint, so they never run behind the figure */}
+      <WaveDrift
+        width={box.w}
+        height={box.h}
+        lines={3}
+        amplitude={6}
+        wavelength={Math.max(160, box.w * 0.6)}
+        gap={Math.min(10, box.h * 0.06)}
+        stroke={onHero.wave}
+        opacity={0.09}
+        centre={0.86}
+      />
     </View>
   );
   if (!onPress) {

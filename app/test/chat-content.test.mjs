@@ -26,7 +26,7 @@ test("a market card without a name uses its symbol", () => {
   assert.equal(X.parseCard({ type: "market", symbol: "JUP" }).name, "JUP");
 });
 
-test("unknown or malformed cards are left out, at most three kept", () => {
+test("unknown or malformed cards are left out, at most four kept", () => {
   const cards = X.parseCards([
     { type: "chart", symbol: "SOL" },
     null,
@@ -38,9 +38,10 @@ test("unknown or malformed cards are left out, at most three kept", () => {
     position,
     { ...market, symbol: "BTC" },
     { ...market, symbol: "ETH" },
+    { ...market, symbol: "JUP" },
   ]);
-  assert.equal(cards.length, 3);
-  assert.deepEqual(cards.map((c) => c.type), ["market", "position", "market"]);
+  assert.equal(cards.length, 4);
+  assert.deepEqual(cards.map((c) => c.type), ["market", "position", "market", "market"]);
 });
 
 test("a missing or odd cards field reads as an empty list", () => {
@@ -105,4 +106,33 @@ test("a plan's market comes from the reply's card, else the open positions", () 
   assert.equal(X.planMarket(a, [X.parseCard(position)], []), "SOL");
   assert.equal(X.planMarket(a, [], [{ id: "p1", market: "BTC" }]), "BTC");
   assert.equal(X.planMarket(a, [], [{ id: "p2", market: "BTC" }]), null);
+});
+
+test("a facts card: rows read defensively, a bad row dropped, no rows means no card", () => {
+  const facts = {
+    type: "facts",
+    kind: "position",
+    title: "Your live SOL long",
+    position_id: "phoenix:0:SOL",
+    market: "SOL",
+    side: "long",
+    rows: [
+      { label: "Unrealized P&L", value: "−$2.08", sub: "−5.1% on $41.11 margin", tone: "loss", pnl: true },
+      { label: "From liquidation", value: "2.3%", tone: "risk" },
+      { label: "", value: "x" },
+      "junk",
+    ],
+    warning: null,
+    note: null,
+    as_of: "2026-12-05T18:44:00.000Z",
+  };
+  const c = X.parseCard(facts);
+  assert.equal(c.type, "facts");
+  assert.equal(c.rows.length, 2);
+  assert.deepEqual(c.rows[1], { label: "From liquidation", value: "2.3%", sub: null, tone: "risk", pnl: false });
+  assert.equal(c.as_of, "2026-12-05T18:44:00.000Z");
+  assert.equal(X.parseCard({ ...facts, as_of: "later" }).as_of, null);
+  assert.equal(X.parseCard({ ...facts, rows: [] }), null);
+  assert.equal(X.parseCard({ ...facts, kind: "chart" }), null);
+  assert.equal(X.planMarket({ type: "write_plan", label: "x", position_id: "phoenix:0:SOL" }, [c], []), "SOL");
 });

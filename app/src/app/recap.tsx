@@ -11,7 +11,8 @@ import { router } from "expo-router";
 import { api } from "../api/client";
 import type { DigestData } from "../api/cards";
 import { usePolled } from "../api/hooks";
-import { HiddenValue, Page, SectionTitle } from "../components/controls";
+import { SectionHead } from "../components/AccountControls";
+import { HiddenValue, Page } from "../components/controls";
 import { EmptyState } from "../components/Positions";
 import { Button, LinkButton, T } from "../components/primitives";
 import { ErrorState, Loading } from "../components/status";
@@ -108,7 +109,7 @@ export default function RecapScreen() {
 
           {(data.attention ?? []).length > 0 && (
             <Arrive index={2}>
-              <SectionTitle title={s("recap.attention")} />
+              <SectionHead title={s("recap.attention")} />
               <Card>
                 {data.attention!.map((a, i) => (
                   <T key={a} step="body" weight="medium" tone={C.trough} style={{ paddingVertical: space[3], borderTopWidth: i ? 1 : 0, borderTopColor: C.sand }}>
@@ -121,7 +122,7 @@ export default function RecapScreen() {
 
           {(data.positions ?? []).length > 0 && (
             <Arrive index={3}>
-              <SectionTitle title={s("recap.plans")} line={s("recap.plansLine")} />
+              <SectionHead title={s("recap.plans")} line={s("recap.plansLine")} />
               <Card>
               {data.positions!.map((p, i) => {
                 const st = STATUS[p.thesis.status] ?? STATUS.no_thesis;
