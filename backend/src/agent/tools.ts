@@ -376,16 +376,15 @@ export function compactPulse(p: MarketPulse) {
           })),
         }
       : null,
-    perp_flow: p.flow
+    // Fewer than 50 trades is not a read of flow; the model would quote it anyway.
+    perp_flow: p.flow && p.flow.trades >= 50
       ? { source: 'Hyperliquid', last_minutes: p.flow.window_minutes, trades: p.flow.trades, buy_usd: Math.round(p.flow.buy_usd), sell_usd: Math.round(p.flow.sell_usd), buy_share_pct: p.flow.buy_share_pct }
       : null,
-    dex_flow: p.spot_flow
+    dex_flow: p.spot_flow && p.spot_flow.trades >= 50
       ? { source: 'CoinGecko', pool: p.spot_flow.pool, last_minutes: p.spot_flow.window_minutes, trades: p.spot_flow.trades, buy_usd: Math.round(p.spot_flow.buy_usd), sell_usd: Math.round(p.spot_flow.sell_usd), buy_share_pct: p.spot_flow.buy_share_pct }
       : null,
     order_book: p.book ? { source: 'Hyperliquid', within_pct_of_price: p.book.within_pct, bid_usd: Math.round(p.book.bid_usd), ask_usd: Math.round(p.book.ask_usd), bid_share_pct: p.book.bid_share_pct, spread_bps: p.book.spread_bps } : null,
-    hyperliquid_funding_and_oi: p.crowd
-      ? { funding_rate_pct_per_hour: p.crowd.funding_rate_hourly_pct, funding_apr_pct: p.crowd.funding_apr_pct, open_interest_usd: p.crowd.open_interest_usd, day_volume_usd: p.crowd.day_volume_usd }
-      : null,
+    hyperliquid_open_interest_usd: p.crowd ? Math.round(p.crowd.open_interest_usd) : null,
     reading: p.reading,
     notes: p.notes,
   };
