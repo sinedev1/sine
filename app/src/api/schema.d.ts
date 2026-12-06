@@ -332,6 +332,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/markets/{symbol}/pulse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market read: what top Hyperliquid traders hold, trade flow, order book lean, funding (facts, not advice)
+         * @description Facts with sources. top_traders: where the 50 most profitable Hyperliquid accounts of the last 30 days stand in this market (cohort_rule says who; positions cached 5 minutes; null with a note while warming up). flow and book: recent Hyperliquid perp trades and the order book (cached about 20 s). spot_flow: recent DEX trades in the market's chart pool (CoinGecko, cached 60 s). crowd: Hyperliquid funding and open interest. A block that cannot be read is null and notes says why; the response is still 200. Markets with no Hyperliquid perp have null Hyperliquid blocks and a note.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT */
+                    symbol: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Market pulse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MarketPulse"];
+                    };
+                };
+                /** @description Unknown market */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/nonce": {
         parameters: {
             query?: never;
@@ -2596,6 +2647,109 @@ export interface components {
             /** @example SOL/USDC */
             pair: string;
             address: string;
+        };
+        MarketPulse: {
+            symbol: string;
+            as_of: string;
+            /** @description Where the most profitable Hyperliquid traders of the last 30 days stand in this market. Facts only: top traders can be wrong and can be hedged elsewhere. */
+            top_traders: {
+                /** @enum {string} */
+                source: "Hyperliquid";
+                /** @description When the cohort positions were read (cached up to 5 minutes) */
+                as_of: string;
+                /** @description Cohort accounts whose positions were read */
+                cohort_size: number;
+                /** @description Plain sentence describing who is in the cohort */
+                cohort_rule: string;
+                long_count: number;
+                short_count: number;
+                /** @description Cohort accounts with no position in this market */
+                flat_count: number;
+                long_usd: number;
+                short_usd: number;
+                /** @description long_usd / (long_usd + short_usd) * 100; null when both are 0 */
+                long_share_pct: number | null;
+                /** @description Size-weighted average entry price of the longs */
+                avg_long_entry: number | null;
+                avg_short_entry: number | null;
+                /** @description Up to 10, largest position first */
+                traders: components["schemas"]["PulseTrader"][];
+            } | null;
+            /** @description Recent perp trades on Hyperliquid: a rolling buffer of up to 15 minutes, restarted after any gap between reads, so window_minutes is the unbroken span covered. Too few trades for a reading gives a note. */
+            flow: {
+                /** @enum {string} */
+                source: "Hyperliquid";
+                /** @description Minutes the trades cover, rounded up, at least 1 */
+                window_minutes: number;
+                trades: number;
+                /** @description Taker buys */
+                buy_usd: number;
+                /** @description Taker sells */
+                sell_usd: number;
+                buy_share_pct: number | null;
+                largest: {
+                    /** @enum {string} */
+                    side: "buy" | "sell";
+                    usd: number;
+                    price: number;
+                    at: string;
+                } | null;
+            } | null;
+            /** @description Hyperliquid order book, 20 levels a side (cached about 20 s) */
+            book: {
+                /** @enum {string} */
+                source: "Hyperliquid";
+                /** @description Depth is counted within this percent of the mid price */
+                within_pct: number;
+                bid_usd: number;
+                ask_usd: number;
+                bid_share_pct: number | null;
+                spread_bps: number | null;
+            } | null;
+            /** @description Recent DEX trades in the market's chart pool (CoinGecko onchain trades, cached 60 s) */
+            spot_flow: {
+                /** @enum {string} */
+                source: "CoinGecko";
+                /** @example SOL/USDC on Orca */
+                pool: string;
+                window_minutes: number;
+                trades: number;
+                buy_usd: number;
+                sell_usd: number;
+                buy_share_pct: number | null;
+            } | null;
+            crowd: {
+                /** @enum {string} */
+                source: "Hyperliquid";
+                /** @description Hyperliquid funding, percent per hour; positive means longs pay shorts */
+                funding_rate_hourly_pct: number;
+                funding_apr_pct: number;
+                open_interest_usd: number;
+                day_volume_usd: number;
+            } | null;
+            /** @description 0 to 3 short plain sentences built from the blocks (templates, no model) */
+            reading: string[];
+            /** @description What is missing and why, in plain words */
+            notes: string[];
+            attribution: string;
+        };
+        PulseTrader: {
+            /** @description Rank in the cohort by profit over the last 30 days; 1 is the highest */
+            rank: number;
+            /** @description Full Hyperliquid account address (0x) */
+            address: string;
+            /** @example 0x12ab…9f3c */
+            label: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            size_usd: number;
+            entry_price: number;
+            leverage: number | null;
+            open_pnl_usd: number | null;
+            liquidation_price: number | null;
+            month_pnl_usd: number;
+            month_roi_pct: number;
+            account_value_usd: number;
         };
         NonceResponse: {
             nonce: string;

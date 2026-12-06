@@ -54,7 +54,7 @@ const HIT = (h: number) => {
   return { top: pad, bottom: pad, left: 0, right: 0 };
 };
 
-/** plain: ink outline. quiet: bare. small: sand. light: a shell pill for the indigo hero. */
+/** plain: ink outline. quiet: bare. small: sand. light: a shell pill for the pastel hero. */
 export type PillVariant = "plain" | "quiet" | "small" | "light";
 
 export function Pill({

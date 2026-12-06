@@ -1,8 +1,11 @@
 /**
  * Agent tab: one thread with the agent, newest at the bottom.
  * The agent's notes (GET /agent/feed) and the chat (GET /agent/chat) are
- * merged by time into the same thread. The composer sits above the tab bar
- * and rides up with the keyboard. If the chat endpoint is not there yet the
+ * merged by time into the same thread. The composer sits above the floating
+ * tab bar and rides up with the keyboard frame by frame (keyboard-controller:
+ * a sticky view for the composer, a chat scroll view that lifts the newest
+ * message with it, all on the UI thread). Rows are memoised, so opening the
+ * keyboard or typing re-renders no bubble. If the chat endpoint is not there yet the
  * thread shows the notes only, with the composer switched off.
  *
  * The feed comes from AgentFeedProvider (one poll for the whole app). Tapping a
@@ -15,8 +18,9 @@
  * plan. After a reply, the chips above the field are the agent's own
  * follow-up questions; an empty thread keeps the fixed starters.
  */
-import { useMemo, useRef, useState, type ComponentRef } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Platform, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from "react-native";
+import { KeyboardChatScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
@@ -27,6 +31,7 @@ import { Icon } from "../../brand/Icon";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
 import { Composer } from "../../components/chat/Composer";
+import { useTabBarSpace } from "../../components/TabBar";
 import { ReplyActions, ReplyCards, type ActionHandlers } from "../../components/chat/ReplyExtras";
 import { ConfirmDialog, useToast } from "../../components/overlays";
 import { EmptyState } from "../../components/Positions";
@@ -58,14 +63,76 @@ const MARKET_STARTERS = (market: string, held: boolean) => [
   s("chat.starter4", { market }),
   s("chat.mStarterFunding", { market }),
 ];
+/** Ready questions already sent, by ask key: each is sent once, even if this screen mounts again. */
+const sentAsks = new Set<string>();
 const time = (iso: string) => {
   const v = Date.parse(iso);
   return Number.isFinite(v) ? v : 0;
 };
 
+/** What a row can do; one stable object for the screen's life, so memoised rows never re-render for a new callback. */
+type RowActions = {
+  detail: (m: AgentMessage) => void;
+  dismiss: (id: string) => void;
+  retry: (id: string) => void;
+  openMarket: (market: string) => void;
+  handlersFor: (m: ThreadMessage) => ActionHandlers;
+};
+
+/** Same row: same key and the same message object (a poll that returns the same thread keeps every bubble as it is). */
+const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActions }) => {
+  if (a.on !== b.on) return false;
+  if (a.item === b.item) return true;
+  if (a.item.key !== b.item.key || a.item.kind !== b.item.kind) return false;
+  if ("m" in a.item && "m" in b.item) return a.item.m === b.item.m;
+  if (a.item.kind === "loadError" && b.item.kind === "loadError") return a.item.retry === b.item.retry;
+  return true;
+};
+
+const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowActions }) {
+  switch (item.kind) {
+    case "alert":
+      return <AlertBubble m={item.m} onPress={() => on.detail(item.m)} onDismiss={() => on.dismiss(item.m.id)} />;
+    case "chat":
+      return item.m.role === "user" ? (
+        <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => on.retry(item.m.id) : undefined} />
+      ) : (
+        <AgentBubble
+          text={item.m.text}
+          fresh={item.m.fresh}
+          footer={
+            item.m.cards.length > 0 || item.m.actions.length > 0 ? (
+              <>
+                <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={on.openMarket} />
+                <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={on.handlersFor(item.m)} />
+              </>
+            ) : undefined
+          }
+        />
+      );
+    case "greeting":
+      return <AgentBubble text={s("chat.greeting")} />;
+    case "quiet":
+      return <AgentBubble text={s("feed.empty")} />;
+    case "typing":
+      return <TypingBubble />;
+    case "loadError":
+      return (
+        <View style={{ alignSelf: "center", alignItems: "center", gap: space[1] }}>
+          <T step="small" tone={C.inkSoft}>
+            {s("chat.loadFailed")}
+          </T>
+          <LinkButton label={s("chat.retry")} onPress={item.retry} />
+        </View>
+      );
+  }
+}, sameRow);
+
 export default function AgentTab() {
   const { userId } = useSession();
   const insets = useSafeAreaInsets();
+  // the floating tab bar covers this much of the bottom; the composer's dock runs under it
+  const barSpace = useTabBarSpace();
   const toast = useToast();
   const { feed } = useAgentFeed();
   const chat = useChat(userId);
@@ -73,7 +140,8 @@ export default function AgentTab() {
   const heldMarket = open[0]?.market ?? null;
   const [detail, setDetail] = useState<AgentMessage | null>(null);
   // "Ask the agent" on a market screen: questions carry that market until cleared
-  const params = useLocalSearchParams<{ market?: string; ask?: string }>();
+  // `q`: a ready question (from a market's Pulse card), sent once as soon as the chat can take it
+  const params = useLocalSearchParams<{ market?: string; ask?: string; q?: string }>();
   const askKey = typeof params.ask === "string" ? params.ask : null;
   const askMarket = typeof params.market === "string" && params.market ? params.market : null;
   // each ask has its own key, so clearing one does not hide the next
@@ -87,9 +155,6 @@ export default function AgentTab() {
   // A plain list that follows the newest message while the reader is at the end
   // (lists that measure rows lazily clipped the newest one on iOS).
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
-  // where the thread starts on screen, for the keyboard lift
-  const threadBox = useRef<ComponentRef<typeof View>>(null);
-  const [threadTop, setThreadTop] = useState(0);
   const dragging = useRef(false);
   const atEnd = useRef(true);
   const settled = useRef(false);
@@ -107,13 +172,28 @@ export default function AgentTab() {
 
   // once a question has gone out about the market the screen was opened for, its starters give way to the agent's suggestions
   const [askUsed, setAskUsed] = useState<string | null>(null);
-  const sendNow = (q: string) => {
+  const send = chat.send;
+  // stable while the ask is the same, so the memoised composer does not re-render on every poll
+  const sendNow = useCallback(
+    (q: string) => {
+      atEnd.current = true;
+      if (about) setAskUsed(askKey);
+      send(q, about ?? undefined);
+    },
+    [about, askKey, send],
+  );
+  const askQ = typeof params.q === "string" && params.q.trim() ? params.q.trim() : null;
+  const canAsk = chat.phase === "ready" && !chat.limited && !chat.typing;
+  const sendChat = chat.send;
+  useEffect(() => {
+    if (!askKey || !askQ || !canAsk || sentAsks.has(askKey)) return;
+    sentAsks.add(askKey);
     atEnd.current = true;
-    if (about) setAskUsed(askKey);
-    chat.send(q, about ?? undefined);
-  };
+    sendChat(askQ, askMarket ?? undefined);
+  }, [askKey, askQ, askMarket, canAsk, sendChat]);
 
-  const chatMsgs = chat.phase === "ready" ? chat.messages : [];
+  // one array per change of the thread, so the merged list below is not rebuilt (and no row re-rendered) on unrelated renders
+  const chatMsgs = useMemo(() => (chat.phase === "ready" ? chat.messages : []), [chat.phase, chat.messages]);
   const hasChat = chatMsgs.length > 0;
 
   // oldest first; the list keeps itself pinned to the newest message (see stick below)
@@ -157,44 +237,22 @@ export default function AgentTab() {
     },
   });
 
-  const render = ({ item }: { item: Item }) => {
-    switch (item.kind) {
-      case "alert":
-        return <AlertBubble m={item.m} onPress={() => setDetail(item.m)} onDismiss={() => dismiss(item.m.id)} />;
-      case "chat":
-        return item.m.role === "user" ? (
-          <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => chat.retry(item.m.id) : undefined} />
-        ) : (
-          <AgentBubble
-            text={item.m.text}
-            fresh={item.m.fresh}
-            footer={
-              item.m.cards.length > 0 || item.m.actions.length > 0 ? (
-                <>
-                  <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={openMarket} />
-                  <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={handlersFor(item.m)} />
-                </>
-              ) : undefined
-            }
-          />
-        );
-      case "greeting":
-        return <AgentBubble text={s("chat.greeting")} />;
-      case "quiet":
-        return <AgentBubble text={s("feed.empty")} />;
-      case "typing":
-        return <TypingBubble />;
-      case "loadError":
-        return (
-          <View style={{ alignSelf: "center", alignItems: "center", gap: space[1] }}>
-            <T step="small" tone={C.inkSoft}>
-              {s("chat.loadFailed")}
-            </T>
-            <LinkButton label={s("chat.retry")} onPress={item.retry} />
-          </View>
-        );
-    }
-  };
+  // rows call through a ref, so their callbacks stay the same object and memo holds
+  const latest = useRef<RowActions | null>(null);
+  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor };
+  useLayoutEffect(() => {
+    latest.current = actionsNow;
+  });
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      detail: (m) => latest.current?.detail(m),
+      dismiss: (id) => latest.current?.dismiss(id),
+      retry: (id) => latest.current?.retry(id),
+      openMarket: (market) => latest.current?.openMarket(market),
+      handlersFor: (m) => latest.current?.handlersFor(m) ?? { can: () => false, run: () => {} },
+    }),
+    [],
+  );
 
   const loading = !!userId && chat.phase === "loading" && !feed.data;
   const note =
@@ -206,14 +264,18 @@ export default function AgentTab() {
           ? s("feed.agentOff")
           : null;
   // a fresh ask from a market: that market's starters; then the agent's own follow-ups; an empty thread: the starters
-  const chips =
-    chat.phase !== "ready" || chat.typing || chat.limited
-      ? []
-      : about && askUsed !== askKey
-        ? MARKET_STARTERS(about, open.some((p) => p.market === about))
-        : hasChat
-          ? chat.suggestions
-          : STARTERS(heldMarket);
+  const heldAbout = !!about && open.some((p) => p.market === about);
+  const chips = useMemo(
+    () =>
+      chat.phase !== "ready" || chat.typing || chat.limited
+        ? []
+        : about && askUsed !== askKey && !askQ
+          ? MARKET_STARTERS(about, heldAbout)
+          : hasChat
+            ? chat.suggestions
+            : STARTERS(heldMarket),
+    [chat.phase, chat.typing, chat.limited, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, heldMarket],
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: C.paper, paddingTop: insets.top }} testID="agent-chat">
@@ -252,12 +314,16 @@ export default function AgentTab() {
       ) : (
         // the thread fades in once (no rise: the composer must not move under the keyboard)
         <Arrive lift={0} index={1} style={{ flex: 1 }}>
-        <View ref={threadBox} style={{ flex: 1 }} onLayout={() => threadBox.current?.measureInWindow((_x, y) => setThreadTop(y))}>
-        {/* the offset is where the thread starts on screen: without it the lift is short by the header and the field sits under the keyboard */}
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" keyboardVerticalOffset={threadTop}>
-          <ScrollView
+          {/*
+            The thread lifts its content by exactly as much as the composer moves (keyboard height less the tab bar's
+            space, which the keyboard covers), so the newest message stays just above the field all the way up and down.
+            Both run off the keyboard's frame on the UI thread: no layout pass per frame.
+          */}
+          <KeyboardChatScrollView
             testID="chat-thread"
             ref={list}
+            offset={barSpace}
+            keyboardLiftBehavior="always"
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             onScrollBeginDrag={() => (dragging.current = true)}
@@ -272,9 +338,13 @@ export default function AgentTab() {
             style={{ flex: 1 }}
           >
             {items.map((item) => (
-              <View key={item.key}>{render({ item })}</View>
+              <View key={item.key}>
+                <ThreadRow item={item} on={rowActions} />
+              </View>
             ))}
-          </ScrollView>
+          </KeyboardChatScrollView>
+          {/* the composer (and the market chip over it) sits on the keyboard: a transform, never a relayout */}
+          <KeyboardStickyView offset={{ closed: 0, opened: barSpace }}>
           {about && chat.phase === "ready" && (
             <Arrive small style={{ flexDirection: "row", paddingHorizontal: space[4], paddingTop: space[2] }}>
               <PressableScale
@@ -300,9 +370,9 @@ export default function AgentTab() {
             placeholder={about ? s("chat.placeholderAbout", { market: about }) : s("chat.placeholder")}
             chips={chips}
             onChip={sendNow}
+            bottomInset={barSpace}
           />
-        </KeyboardAvoidingView>
-        </View>
+          </KeyboardStickyView>
         </Arrive>
       )}
 

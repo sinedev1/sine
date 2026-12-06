@@ -134,6 +134,8 @@ export const api = {
   candles: (symbol: string, interval: string, limit = 60) =>
     get<Ok<"/markets/{symbol}/candles", "get">>(`/markets/${seg(symbol)}/candles?interval=${seg(interval)}&limit=${limit}`),
   marketStats: (symbol: string) => get<Ok<"/markets/{symbol}/stats", "get">>(`/markets/${seg(symbol)}/stats`),
+  /** Top traders, order flow and the book lean. Not in schema.d.ts yet: read by toPulse (api/pulseContent.ts). */
+  pulse: (symbol: string) => get<unknown>(`/markets/${seg(symbol)}/pulse`),
 
   // auth
   nonce: (wallet: string) => post<Ok<"/auth/nonce", "post">>("/auth/nonce", { wallet }),

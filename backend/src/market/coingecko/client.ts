@@ -25,6 +25,7 @@ import type {
   MarketChartResponse,
   OhlcResponse,
   OnchainOhlcvResponse,
+  OnchainTradesResponse,
   PingResponse,
   SimplePriceResponse,
 } from './types.js';
@@ -65,6 +66,9 @@ export const ENDPOINT_TTL_MS = {
   // Onchain pool OHLCV, per candle interval. The responses carry cache-control s-maxage=10; the
   // TTLs below keep the forming candle fresh while capping use at about 8 requests per minute per
   // pool even if every interval is polled continuously (requests are made only when asked for).
+  // Onchain pool trades (Pulse spot flow): asked for only when a pulse is read, at most once a
+  // minute per pool.
+  onchainTrades: 60_000,
   onchainOhlcv: { '1m': 15_000, '5m': 30_000, '15m': 60_000, '1h': 120_000, '4h': 300_000, '1d': 600_000 },
   ping: 60_000,
 } as const;
@@ -373,6 +377,17 @@ export class CoinGeckoClient {
         params: { aggregate, limit, currency: 'usd', token },
       },
       ttlMs,
+    );
+  }
+
+  /**
+   * GET /onchain/networks/{network}/pools/{pool}/trades: the pool's last 300 trades in the past
+   * 24 hours, newest first (GeckoTerminal data). kind is buy or sell of the pool's base token.
+   */
+  poolTrades(network: string, poolAddress: string): Promise<OnchainTradesResponse> {
+    return this.request(
+      { path: `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/trades` },
+      ENDPOINT_TTL_MS.onchainTrades,
     );
   }
 

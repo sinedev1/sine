@@ -1,5 +1,5 @@
 /**
- * Depth: the raised surface, the gradient fill, the indigo hero field and the
+ * Depth: the raised surface, the gradient fill, the pastel hero field and the
  * drifting wave. The design's "Flat colour" rule became "allow depth" on
  * 5 Dec 2026; these keep depth to a few named levels and gradients from the
  * palette (theme/tokens: elevation, gradient), so it reads as one system.
@@ -12,7 +12,7 @@
  * - WaveDrift: parallel true sines (brand/wave) that travel at constant
  *   speed, one period per `period` ms, on the UI thread. Still with reduced
  *   motion and while the screen is not focused.
- * - HeroField: the indigo gradient with the drifting wave behind its content.
+ * - HeroField: the pastel blue gradient with the drifting wave behind its content.
  */
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
@@ -183,11 +183,11 @@ export function WaveDrift({
 /* ------------------------------------------------------------------ the hero */
 
 /**
- * The one indigo moment on a screen: the hero gradient, a faint light in the
+ * The one hero moment on a screen: the pastel gradient (mist to periwinkle), a soft light in the
  * top right, and three paper sines drifting across the lower half behind the
- * content. Lifts with an indigo-tinted shadow; with `onPress` the whole field
+ * content. Lifts with a periwinkle-tinted shadow; with `onPress` the whole field
  * is a button and the shadow sinks as it is pressed. Text on it uses
- * `onHero` (paper, or quieter paper for labels).
+ * `onHero` (ink, or a quieter violet ink for labels).
  */
 export function HeroField({
   children,
@@ -205,8 +205,8 @@ export function HeroField({
   style?: StyleProp<ViewStyle>;
 }) {
   const [box, setBox] = useState({ w: 0, h: 0 });
-  const lift = tinted(C.heroDeep, "hero");
-  const shape: ViewStyle = { borderRadius: radius.xl, backgroundColor: C.hero, padding: space[5] };
+  const lift = tinted(onHero.shadow, "hero");
+  const shape: ViewStyle = { borderRadius: radius.xl, backgroundColor: C.periwinkle, padding: space[5] };
   const back = (
     <View
       pointerEvents="none"
@@ -217,8 +217,8 @@ export function HeroField({
       }}
     >
       <GradientFill spec={G.hero} />
-      <GradientFill spec={{ from: C.lilac, to: C.hero, fromOpacity: 0.28, toOpacity: 0 }} radial={{ cx: 0.92, cy: 0.05, r: 0.75 }} />
-      <WaveDrift width={box.w} height={box.h} lines={3} amplitude={9} wavelength={Math.max(160, box.w * 0.6)} gap={12} stroke={onHero.wave} opacity={0.16} centre={0.74} />
+      <GradientFill spec={{ from: C.shell, to: C.mist, fromOpacity: 0.55, toOpacity: 0 }} radial={{ cx: 0.92, cy: 0.05, r: 0.75 }} />
+      <WaveDrift width={box.w} height={box.h} lines={3} amplitude={9} wavelength={Math.max(160, box.w * 0.6)} gap={12} stroke={onHero.wave} opacity={0.14} centre={0.74} />
     </View>
   );
   if (!onPress) {

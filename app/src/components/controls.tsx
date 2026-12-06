@@ -15,6 +15,7 @@ import { useSession } from "../session/SessionProvider";
 import { Arrive, haptic, motion, PressableScale, ScrollHairline, SlidingLabel, useProgress, useScrollHairline, useSlidingSelection } from "../lib/motion";
 import { Icon, type IconName } from "../brand/Icon";
 import { IconButton, ring, T } from "./primitives";
+import { useTabBarSpace } from "./TabBar";
 
 type St = { hovered?: boolean; focused?: boolean; pressed?: boolean };
 
@@ -412,6 +413,8 @@ export function TabPage({
   onRefresh?: () => Promise<unknown>;
 }) {
   const insets = useSafeAreaInsets();
+  // the floating tab bar covers the bottom of the page: the list ends clear of it
+  const barSpace = useTabBarSpace();
   const [refreshing, setRefreshing] = useState(false);
   const { scrollProps, hairline } = useScrollHairline();
   const pull = useCallback(() => {
@@ -428,7 +431,8 @@ export function TabPage({
       <Animated.ScrollView
         {...scrollProps}
         testID={testID ?? "tab-scroll"}
-        contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[7] }}
+        contentContainerStyle={{ paddingHorizontal: space[5], paddingBottom: barSpace + space[6] }}
+        scrollIndicatorInsets={{ bottom: barSpace }}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={C.inkSoft} colors={[C.hero]} progressBackgroundColor={C.shell} /> : undefined}
       >
         {title !== undefined && (
@@ -445,7 +449,7 @@ export function TabPage({
   );
 }
 
-/** A tappable list row: an optional lead (glyph), a title and one sub-line, something on the right. 64pt tall. */
+/** A tappable list row: an optional lead (glyph), a title and one sub-line, something on the right. 68pt tall; `roomy` is 76pt with more air between the parts (the Markets list). */
 export function ListRow({
   lead,
   title,
@@ -455,6 +459,7 @@ export function ListRow({
   accessibilityLabel,
   first,
   testID,
+  roomy,
 }: {
   lead?: ReactNode;
   title: ReactNode;
@@ -464,6 +469,7 @@ export function ListRow({
   accessibilityLabel?: string;
   first?: boolean;
   testID?: string;
+  roomy?: boolean;
 }) {
   return (
     <PressableScale
@@ -476,11 +482,11 @@ export function ListRow({
       accessibilityLabel={accessibilityLabel}
       style={(st) => [
         {
-          minHeight: 68,
+          minHeight: roomy ? 76 : 68,
           flexDirection: "row",
           alignItems: "center",
-          gap: space[3],
-          paddingVertical: space[3],
+          gap: roomy ? space[4] : space[3],
+          paddingVertical: roomy ? space[4] : space[3],
           borderTopWidth: first ? 0 : 1,
           borderTopColor: C.sand,
         } as ViewStyle,
@@ -488,7 +494,7 @@ export function ListRow({
       ]}
     >
       {lead}
-      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+      <View style={{ flex: 1, gap: roomy ? space[1] : 2, minWidth: 0 }}>
         {typeof title === "string" ? (
           <T step="body" weight="medium" numberOfLines={1}>
             {title}

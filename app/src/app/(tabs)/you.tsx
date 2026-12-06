@@ -91,14 +91,14 @@ export default function YouTab() {
                 {s("pf.overall")}
               </T>
               {rf.portfolio.hidden ? (
-                <HiddenValue step="subtitle" onDark />
+                <HiddenValue step="subtitle" />
               ) : total === null ? (
                 <T step="subtitle" tone={onHero.soft}>
                   {s("pos.pnlUnknown")}
                 </T>
               ) : (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                  <Icon name={total >= 0 ? "arrow-up" : "arrow-down"} size={28} color={total >= 0 ? C.crestSoft : C.troughSoft} />
+                  <Icon name={total >= 0 ? "arrow-up" : "arrow-down"} size={28} color={total >= 0 ? C.crest : C.trough} />
                   <T step="title" tone={onHero.text} figures numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ flexShrink: 1 }}>
                     {pnlText(total)}
                   </T>
@@ -113,7 +113,7 @@ export default function YouTab() {
               )}
               {rf.plan_score?.sentence ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], marginTop: space[3] }}>
-                  <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: "rgba(242, 236, 225, 0.16)", alignItems: "center", justifyContent: "center" }}>
+                  <View style={{ width: 22, height: 22, borderRadius: radius.round, backgroundColor: "rgba(250, 247, 241, 0.6)", alignItems: "center", justifyContent: "center" }}>
                     <Icon name="check" size={14} color={onHero.text} />
                   </View>
                   <T step="small" weight="medium" tone={onHero.text} figures style={{ flex: 1 }}>

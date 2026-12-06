@@ -1,5 +1,5 @@
 /**
- * Markets, the home tab: the account value large at the top on the indigo
+ * Markets, the home tab: the account value large at the top on the pastel
  * hero with a slow drifting wave (a tap opens the wallet), your open
  * positions as rows on one raised card, then every market GET /markets
  * returns, one row each, with a search field and Top / Movers / Funding sort
@@ -17,7 +17,7 @@ import type { MarketSummary } from "../../api/types";
 import { Icon } from "../../brand/Icon";
 import { Lockup } from "../../brand/Logo";
 import { TokenIcon } from "../../brand/TokenIcon";
-import { HiddenValue, ListLabel, ListRow, Segmented, TabPage } from "../../components/controls";
+import { HiddenValue, ListRow, Segmented, TabPage } from "../../components/controls";
 import { OpenRow } from "../../components/Positions";
 import { TipTag } from "../../components/overlays";
 import { Badge, LinkButton, LiveBadge, Pill, T } from "../../components/primitives";
@@ -29,7 +29,7 @@ import { isPracticeOnly, marketFacts, marketImage, n } from "../../lib/markets";
 import { useAccount } from "../../session/AccountProvider";
 import { useHidden, useSession } from "../../session/SessionProvider";
 import { t as s } from "../../strings";
-import { color as C, elevation, font, num, onHero, radius, space, text } from "../../theme/tokens";
+import { color as C, font, num, onHero, radius, space, text } from "../../theme/tokens";
 
 const openMarket = (symbol: string) => router.push({ pathname: "/market/[symbol]", params: { symbol } });
 
@@ -51,26 +51,26 @@ function Balance() {
   }
   const parts = equity !== null ? moneyParts(equity) : null;
   return (
-    <HeroField testID="balance-wallet" onPress={() => router.push("/wallet")} accessibilityHint={s("home.openWallet")} style={{ marginTop: space[3] }}>
+    <HeroField testID="balance-wallet" onPress={() => router.push("/wallet")} accessibilityHint={s("home.openWallet")} style={{ marginTop: space[4] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <T step="small" tone={onHero.soft}>
           {s("home.balance")}
         </T>
-        {live ? <LiveBadge onDark label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
+        {live ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
         <View style={{ flex: 1 }} />
         <Icon name="chevron-right" size={18} color={onHero.soft} />
       </View>
       <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space[3], marginTop: space[3], minHeight: 56 }}>
         {balanceHidden ? (
           <View style={{ height: 52, justifyContent: "center" }}>
-            <HiddenValue step="subtitle" onDark />
+            <HiddenValue step="subtitle" />
           </View>
         ) : parts ? (
           <SettleText
             value={equity}
             base={onHero.text}
-            up={C.crestSoft}
-            down={C.troughSoft}
+            up={C.crest}
+            down={C.trough}
             testID="balance"
             accessibilityLabel={`${s("home.balance")}: ${money(equity!)}`}
             numberOfLines={1}
@@ -88,6 +88,17 @@ function Balance() {
         {kind === "phantom" && live && <Pill variant="light" icon="plus" label={s("home.deposit")} onPress={() => router.push("/venue")} />}
       </View>
     </HeroField>
+  );
+}
+
+/** A section heading on Markets: more air above (it starts a new block) than below (it belongs to the list under it). */
+function SectionHead({ label }: { label: string }) {
+  return (
+    <View style={{ paddingTop: space[7], paddingBottom: space[3] }}>
+      <T step="body" weight="semibold" accessibilityRole="header">
+        {label}
+      </T>
+    </View>
   );
 }
 
@@ -127,13 +138,14 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
   return (
     <ListRow
       first={first}
+      roomy
       testID={`market-${m.symbol}`}
       onPress={() => openMarket(m.symbol)}
       accessibilityLabel={`${m.symbol}, ${m.name}${practice ? `, ${s("market.practiceOnly")}` : ""}, ${m.price_usd === null ? "price not available" : priceText(m.symbol, m.price_usd)}${chg === null ? "" : `, ${up ? s("extra.rising") : s("extra.falling")} ${pctFromPct(Math.abs(chg))} today`}`}
       lead={
-        // the logo sits on a shell disc that lifts a little off the page
-        <View style={{ width: 40, height: 40, borderRadius: radius.round, backgroundColor: C.shell, ...elevation.raised }}>
-          <TokenIcon symbol={m.symbol} size={40} image={marketImage(m)} />
+        // the logo on a shell disc with a hairline edge (no per-row shadow, so the list scrolls cheaply)
+        <View style={{ width: 44, height: 44, borderRadius: radius.round, backgroundColor: C.shell, borderWidth: 1, borderColor: C.sand, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+          <TokenIcon symbol={m.symbol} size={42} image={marketImage(m)} />
         </View>
       }
       title={
@@ -146,7 +158,7 @@ function MarketRow({ m, first, sort }: { m: MarketSummary; first?: boolean; sort
       }
       sub={sort === "funding" ? fundingLine(m.funding_rate_pct) : m.name}
       right={
-        <View style={{ alignItems: "flex-end", gap: 2, flexShrink: 0 }}>
+        <View style={{ alignItems: "flex-end", gap: space[1], flexShrink: 0, paddingLeft: space[2] }}>
           <SettleText value={m.price_usd} numberOfLines={1} style={[text("body", { weight: "medium" }), num]}>
             {m.price_usd === null ? "–" : priceText(m.symbol, m.price_usd)}
           </SettleText>
@@ -233,13 +245,13 @@ export default function MarketsTab() {
       {account.open.length > 0 && (
         <>
           <Arrive index={1}>
-            <ListLabel label={s("pos.title")} />
+            <SectionHead label={s("pos.title")} />
           </Arrive>
           <Arrive index={2}>
             <Card testID="open-card">
               {account.open.map((p, i) => (
                 <Arrive key={p.id} small index={i + 2}>
-                  <OpenRow p={p} first={i === 0} hidePnl={hidden.pnl} warnPct={warnPct} onPress={() => openMarket(p.market)} />
+                  <OpenRow roomy p={p} first={i === 0} hidePnl={hidden.pnl} warnPct={warnPct} onPress={() => openMarket(p.market)} />
                 </Arrive>
               ))}
             </Card>
@@ -247,7 +259,7 @@ export default function MarketsTab() {
         </>
       )}
       <Arrive index={account.open.length > 0 ? 3 : 1}>
-        <ListLabel label={s("home.waves")} />
+        <SectionHead label={s("home.waves")} />
       </Arrive>
       {markets.loading && !markets.data ? (
         <RowsSkeleton rows={6} />
@@ -255,13 +267,13 @@ export default function MarketsTab() {
         <ErrorState failure={markets.error} onRetry={markets.refresh} />
       ) : (
         <>
-          <Arrive index={2} style={{ gap: space[3], paddingTop: space[2], paddingBottom: space[2] }}>
+          <Arrive index={2} style={{ gap: space[3], paddingBottom: space[3] }}>
             <SearchField value={query} onChange={setQuery} />
             <Segmented<Sort> label={s("home.sortLabel")} value={sort} onChange={setSort} options={SORTS.map((o) => ({ value: o.id, label: s(o.label) }))} />
           </Arrive>
           {list.length === 0 && query.trim() !== "" ? (
             <Arrive small>
-              <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[4] }}>
+              <T step="body" tone={C.inkSoft} style={{ paddingVertical: space[5] }}>
                 {s("home.noMatch", { q: query.trim() })}
               </T>
             </Arrive>
@@ -278,7 +290,7 @@ export default function MarketsTab() {
         </>
       )}
       {markets.data && (
-        <View testID="markets-attribution" style={{ alignItems: "center", gap: space[1], marginTop: space[5], paddingTop: space[3], borderTopWidth: 1, borderTopColor: C.sand }}>
+        <View testID="markets-attribution" style={{ alignItems: "center", gap: space[1], marginTop: space[6], paddingTop: space[4], borderTopWidth: 1, borderTopColor: C.sand }}>
           {anyPractice && (
             <T testID="practice-legend" step="small" tone={C.inkSoft} style={{ textAlign: "center", paddingBottom: space[2] }}>
               {s("market.practiceLegend")}

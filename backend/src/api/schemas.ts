@@ -398,3 +398,96 @@ export function txDto(t: UnsignedTx & Partial<{ signers: string[]; lastValidBloc
     simulation: t.simulation ?? null,
   };
 }
+
+// ---------------------------------------------------------------- pulse
+
+const PULSE_HL = z.literal('Hyperliquid');
+
+export const PulseTraderSchema = z
+  .object({
+    rank: num.openapi({ description: 'Rank in the cohort by profit over the last 30 days; 1 is the highest' }),
+    address: z.string().openapi({ description: 'Full Hyperliquid account address (0x)' }),
+    label: z.string().openapi({ example: '0x12ab…9f3c' }),
+    side: z.enum(['long', 'short']),
+    size_usd: num,
+    entry_price: num,
+    leverage: nnum,
+    open_pnl_usd: nnum,
+    liquidation_price: nnum,
+    month_pnl_usd: num,
+    month_roi_pct: num,
+    account_value_usd: num,
+  })
+  .openapi('PulseTrader');
+
+export const MarketPulseSchema = z
+  .object({
+    symbol: z.string(),
+    as_of: z.string(),
+    top_traders: z
+      .object({
+        source: PULSE_HL,
+        as_of: z.string().openapi({ description: 'When the cohort positions were read (cached up to 5 minutes)' }),
+        cohort_size: num.openapi({ description: 'Cohort accounts whose positions were read' }),
+        cohort_rule: z.string().openapi({ description: 'Plain sentence describing who is in the cohort' }),
+        long_count: num,
+        short_count: num,
+        flat_count: num.openapi({ description: 'Cohort accounts with no position in this market' }),
+        long_usd: num,
+        short_usd: num,
+        long_share_pct: nnum.openapi({ description: 'long_usd / (long_usd + short_usd) * 100; null when both are 0' }),
+        avg_long_entry: nnum.openapi({ description: 'Size-weighted average entry price of the longs' }),
+        avg_short_entry: nnum,
+        traders: z.array(PulseTraderSchema).openapi({ description: 'Up to 10, largest position first' }),
+      })
+      .nullable()
+      .openapi({ description: 'Where the most profitable Hyperliquid traders of the last 30 days stand in this market. Facts only: top traders can be wrong and can be hedged elsewhere.' }),
+    flow: z
+      .object({
+        source: PULSE_HL,
+        window_minutes: num.openapi({ description: 'Minutes the trades cover, rounded up, at least 1' }),
+        trades: num,
+        buy_usd: num.openapi({ description: 'Taker buys' }),
+        sell_usd: num.openapi({ description: 'Taker sells' }),
+        buy_share_pct: nnum,
+        largest: z.object({ side: z.enum(['buy', 'sell']), usd: num, price: num, at: z.string() }).nullable(),
+      })
+      .nullable()
+      .openapi({ description: 'Recent perp trades on Hyperliquid: a rolling buffer of up to 15 minutes, restarted after any gap between reads, so window_minutes is the unbroken span covered. Too few trades for a reading gives a note.' }),
+    book: z
+      .object({
+        source: PULSE_HL,
+        within_pct: num.openapi({ description: 'Depth is counted within this percent of the mid price' }),
+        bid_usd: num,
+        ask_usd: num,
+        bid_share_pct: nnum,
+        spread_bps: nnum,
+      })
+      .nullable()
+      .openapi({ description: 'Hyperliquid order book, 20 levels a side (cached about 20 s)' }),
+    spot_flow: z
+      .object({
+        source: z.literal('CoinGecko'),
+        pool: z.string().openapi({ example: 'SOL/USDC on Orca' }),
+        window_minutes: num,
+        trades: num,
+        buy_usd: num,
+        sell_usd: num,
+        buy_share_pct: nnum,
+      })
+      .nullable()
+      .openapi({ description: "Recent DEX trades in the market's chart pool (CoinGecko onchain trades, cached 60 s)" }),
+    crowd: z
+      .object({
+        source: PULSE_HL,
+        funding_rate_hourly_pct: num.openapi({ description: 'Hyperliquid funding, percent per hour; positive means longs pay shorts' }),
+        funding_apr_pct: num,
+        open_interest_usd: num,
+        day_volume_usd: num,
+      })
+      .nullable(),
+    reading: z.array(z.string()).openapi({ description: '0 to 3 short plain sentences built from the blocks (templates, no model)' }),
+    notes: z.array(z.string()).openapi({ description: 'What is missing and why, in plain words' }),
+    attribution: z.string(),
+  })
+  .openapi('MarketPulse');

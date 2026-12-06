@@ -4,6 +4,7 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   BricolageGrotesque_400Regular,
@@ -40,6 +41,8 @@ export default function RootLayout() {
     // gesture-handler's root: the market chart's pan, pinch and scrub run through it
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
+    {/* keyboard-controller: the keyboard's frame on the UI thread, so the agent's composer and the tab bar move with it frame by frame */}
+    <KeyboardProvider>
       <StatusBar style="dark" />
       <View style={{ flex: 1, backgroundColor: C.paper }}>
         <SessionProvider>
@@ -65,6 +68,7 @@ export default function RootLayout() {
           </AccountProvider>
         </SessionProvider>
       </View>
+    </KeyboardProvider>
     </SafeAreaProvider>
     </GestureHandlerRootView>
   );

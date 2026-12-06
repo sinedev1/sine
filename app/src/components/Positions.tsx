@@ -70,13 +70,14 @@ export const LIQ_WARN_PCT = 15;
  * shows (hiding the numbers hides only the result); within `warnPct` it turns
  * the warning tone, as on the You tab.
  */
-export function OpenRow({ p, hidePnl, onPress, first, warnPct = LIQ_WARN_PCT }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean; warnPct?: number }) {
+export function OpenRow({ p, hidePnl, onPress, first, warnPct = LIQ_WARN_PCT, roomy }: { p: Position; hidePnl: boolean; onPress: () => void; first?: boolean; warnPct?: number; roomy?: boolean }) {
   const dist = p.liquidation_distance_pct;
   const near = dist !== null && dist <= warnPct;
   const distLine = dist !== null ? s("pos.fromLine", { pct: pctFromPct(dist, 1) }) : null;
   return (
     <ListRow
       first={first}
+      roomy={roomy}
       testID="open-row"
       onPress={onPress}
       accessibilityLabel={[p.market, `${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`, distLine].filter(Boolean).join(", ")}

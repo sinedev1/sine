@@ -105,18 +105,18 @@ export default function WalletScreen() {
                 <T step="small" tone={onHero.soft}>
                   {s("wallet.value")}
                 </T>
-                {live ? <LiveBadge onDark label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
+                {live ? <LiveBadge label={s("badge.live")} /> : <Badge label={s("badge.practice")} />}
               </View>
               {hidden.balances || (equity === null && serverHid) ? (
                 <View style={{ height: 52, justifyContent: "center" }}>
-                  <HiddenValue step="subtitle" onDark />
+                  <HiddenValue step="subtitle" />
                 </View>
               ) : parts ? (
                 <SettleText
                   value={equity}
                   base={onHero.text}
-                  up={C.crestSoft}
-                  down={C.troughSoft}
+                  up={C.crest}
+                  down={C.trough}
                   testID="wallet-value"
                   accessibilityLabel={`${s("wallet.value")}: ${money(equity!)}`}
                   numberOfLines={1}

@@ -16,6 +16,8 @@ import { migrate } from './db/migrate.js';
 import { CoinGeckoClient } from './market/coingecko/client.js';
 import type { Transport } from './market/coingecko/transport.js';
 import { MarketService } from './market/service.js';
+import { FixtureHlTransport, HyperliquidClient, LiveHlTransport, type HlTransport } from './market/hyperliquid.js';
+import { PulseService } from './market/pulse-service.js';
 import { LiveMarketFeed, type MarketFeed } from './perps/feed.js';
 import { PaperAdapter } from './perps/paper/adapter.js';
 import { PhoenixAdapter } from './perps/phoenix/adapter.js';
@@ -28,12 +30,15 @@ import type { PerpAdapter } from './perps/types.js';
 export const FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'coingecko');
 export const PHOENIX_FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'phoenix');
 export const LLM_FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'llm');
+export const HL_FIXTURES_DIR = path.join(BACKEND_ROOT, 'fixtures', 'hyperliquid');
 
 export interface Services {
   config: AppConfig;
   db: Db;
   coingecko: CoinGeckoClient;
   market: MarketService;
+  /** Market read per market: top traders, flow and book (Hyperliquid), DEX flow (CoinGecko). */
+  pulse: PulseService;
   phoenixClient: PhoenixClient;
   phoenix: PhoenixAdapter;
   /** Read-only Solana RPC (blockhash, simulation, reading reported signatures). null offline or without an RPC URL. */
@@ -64,6 +69,8 @@ export interface Services {
 export interface BuildOptions {
   /** Override the CoinGecko transport (tests). */
   transport?: Transport;
+  /** Override the Hyperliquid transport (tests). */
+  hlTransport?: HlTransport;
   /** Override the market feed (the price-path harness). */
   feed?: MarketFeed;
   now?: () => Date;
@@ -122,6 +129,10 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     venue: phoenix,
   });
 
+  // Hyperliquid reads follow the same offline switch: fixtures when offline.
+  const hl = new HyperliquidClient({ transport: opts.hlTransport ?? (config.offline ? new FixtureHlTransport(HL_FIXTURES_DIR) : new LiveHlTransport()) });
+  const pulse = new PulseService({ hl, coingecko, now, logger: log });
+
   const demoFeed = new DemoOverlayFeed(opts.feed ?? new LiveMarketFeed(market, phoenix, now), now);
   const feed: MarketFeed = demoFeed;
   const paper = new PaperAdapter(db, feed, { now });
@@ -173,7 +184,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
       },
     );
   if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, smart ${llm.stats().models.smart}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
-  const toolDeps = { db, feed, market, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix' };
+  const toolDeps = { db, feed, market, pulse, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix' };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
@@ -185,6 +196,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     db,
     coingecko,
     market,
+    pulse,
     phoenixClient,
     phoenix,
     solana,

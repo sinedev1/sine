@@ -105,3 +105,19 @@ export interface OnchainOhlcvResponse {
     quote?: { name?: string; symbol?: string; address?: string; coingecko_coin_id?: string | null };
   };
 }
+
+/** GET /onchain/networks/{network}/pools/{pool}/trades: the pool's last 300 trades (24h), newest first. */
+export interface OnchainTradesResponse {
+  data: Array<{
+    id: string;
+    type: string;
+    attributes: {
+      block_timestamp: string;
+      /** buy or sell of the pool's base token. */
+      kind: 'buy' | 'sell';
+      volume_in_usd: string;
+      is_anomalous?: boolean;
+      [k: string]: unknown;
+    };
+  }>;
+}

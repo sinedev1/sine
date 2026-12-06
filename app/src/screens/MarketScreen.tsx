@@ -4,7 +4,8 @@
  * width and about half the screen tall (a handle under it makes it taller or
  * shorter), with the candle interval, range presets and candles-or-line under
  * it. Then what the agent has to say here, your position here as one card,
- * the Stats (see MarketStats) and the data attribution. Long and Short sit in
+ * the Pulse (top traders and order flow, see MarketPulse), the Stats (see
+ * MarketStats) and the data attribution. Long and Short sit in
  * a bar at the bottom; with a position open the bar closes it.
  *
  * The chart (CandleChart) pans, pinches and scrubs on its own; pinching
@@ -22,7 +23,8 @@
  *
  * Data: GET /markets/:symbol (price, funding, context), /markets/:symbol/history
  * (the line), /portfolio via AccountProvider (the position), the agent feed via
- * AgentFeedProvider, and /positions/:id/thesis for the plan's one line.
+ * AgentFeedProvider, /positions/:id/thesis for the plan's one line, and
+ * /markets/:symbol/pulse (api/pulse) while the screen is focused.
  * Without real price data the chart says so; it never draws a made-up line.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,11 +35,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { rememberedInterval, rememberInterval, CANDLE_INTERVALS, useCandles, type Candle, type CandleInterval } from "../api/candles";
 import { useHistory, useMarket, useMarkets } from "../api/hooks";
+import { pulseView, usePulse } from "../api/pulse";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
 import { ScreenHeader } from "../components/controls";
 import { Sheet, SHEET_LEAVE_MS, TipTag, useToast } from "../components/overlays";
 import { MarketStats } from "../components/MarketStats";
+import { MarketPulse } from "../components/MarketPulse";
+import { GradientFill } from "../components/surface";
 import { Pnl, SideTag, toSide } from "../components/Positions";
 import { Button, LinkButton, Pill, ring, T } from "../components/primitives";
 import { AlertDetailSheet } from "../components/chat/AlertDetail";
@@ -58,7 +63,7 @@ import { useAgentFeed } from "../session/AgentFeedProvider";
 import type { AgentMessage } from "../api/types";
 import { useHidden, useSession } from "../session/SessionProvider";
 import { t as s } from "../strings";
-import { color as C, font, radius, space, text } from "../theme/tokens";
+import { color as C, dockShadow, elevation, font, gradient as G, radius, space, text } from "../theme/tokens";
 import { useCloseFlow } from "../trading/useCloseFlow";
 
 
@@ -123,6 +128,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const close = useCloseFlow();
   const { scrollProps, hairline } = useScrollHairline();
   const agentNote = useAgentFeed().latestFor(symbol);
+  const pulse = usePulse(symbol);
 
   const signedIn = session.status === "signedIn";
   const summary = markets.data?.markets.find((m) => m.symbol === symbol) ?? null;
@@ -214,6 +220,9 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
   const move24h = d?.volatility.move_24h.sentence ?? null;
 
   const practice = isPracticeOnly(d ?? summary);
+  // the Pulse card carries its own "Ask the agent" (with a ready question), so the plain chip steps aside while it shows
+  const pulseShown = pulseView(pulse.data).kind !== "hide";
+  const askChip = signedIn && !pulseShown;
 
   const unknown = detail.error?.kind === "http" && detail.error.code === "unknown_market";
   const stale = !!d && !!detail.error && !unknown;
@@ -371,7 +380,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
           </Arrive>
 
           {/* the agent here: how unusual today is, its latest note on this market, and a way to ask */}
-          {(move24h || agentNote || signedIn) && (
+          {(move24h || agentNote || askChip) && (
             <Arrive index={2} style={{ marginTop: space[4], gap: space[2] }}>
               {move24h && (
                 <T testID="move-24h" step="small" tone={C.inkSoft} figures>
@@ -379,14 +388,14 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 </T>
               )}
               {agentNote && <NoteCard m={agentNote} onPress={() => setNote(agentNote)} />}
-              {signedIn && (
+              {askChip && (
                 <View style={{ flexDirection: "row" }}>
                   <Pill
                     variant="small"
                     icon="agent"
                     label={s("market.askAgent")}
                     accessibilityLabel={s("market.askAgentLabel", { market: waveName(symbol) })}
-                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()) } })}
+                    onPress={() => router.navigate({ pathname: "/agent", params: { market: symbol, ask: String(Date.now()), q: "" } })}
                   />
                 </View>
               )}
@@ -399,6 +408,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             <PressableScale
               testID="position-card"
               scaleTo={0.98}
+              lift={elevation.raised}
               onPress={() => setSheet("position")}
               accessibilityRole="button"
               accessibilityHint={s("pos.detail")}
@@ -407,12 +417,14 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                   marginTop: space[4],
                   padding: space[4],
                   borderRadius: radius.lg,
-                  backgroundColor: st.pressed ? C.stone : C.sand,
+                  backgroundColor: C.shell,
                   gap: space[2],
                 } as ViewStyle,
                 ring(st.focused),
               ]}
             >
+              {/* a soft wash in the position's own colour, from the top left */}
+              <GradientFill spec={toSide(position.side) === "crest" ? G.crestSoft : G.troughSoft} radius={radius.lg} />
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[3] }}>
                 <SideTag side={toSide(position.side)} amplitude={position.leverage} step="body" />
                 <Pnl value={position.unrealized_pnl_usd} hidden={hidden.pnl || position.hidden} />
@@ -444,7 +456,21 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
             </T>
           )}
 
-          <Arrive index={4}>
+          {/* what other traders are doing here: top traders, order flow, the book (hidden on an older backend) */}
+          {!pulse.unavailable && (pulse.loading || pulseShown) && (
+            <Arrive index={4} style={{ marginTop: space[4] }}>
+              <MarketPulse
+                symbol={symbol}
+                pulse={pulse.data}
+                loading={pulse.loading}
+                signedIn={signedIn}
+                side={position ? (toSide(position.side) === "crest" ? "long" : "short") : null}
+                entry={position?.entry_price ?? null}
+              />
+            </Arrive>
+          )}
+
+          <Arrive index={5}>
             <MarketStats symbol={symbol} d={d} summary={summary} position={position} positionHidden={pHidden} />
           </Arrive>
 
@@ -477,7 +503,8 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
 
       {/* the bar at the bottom */}
       {price !== null && !unknown && (
-        <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: insets.bottom + space[3], borderTopWidth: 1, borderTopColor: C.sand, backgroundColor: C.paper }}>
+        // docked like the tab bar: a shell bar whose shadow falls upward onto the page
+        <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: insets.bottom + space[3], backgroundColor: C.shell, ...dockShadow }}>
           {!signedIn ? (
             <Button big tone="hero" icon="wallet" label={s("ticket.signIn")} style={{ flex: 1 }} onPress={() => router.push("/welcome")} />
           ) : position ? (
@@ -551,7 +578,8 @@ function NoteCard({ m, onPress }: { m: AgentMessage; onPress: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={`${s("market.agentNote")}: ${m.title}. ${m.body}`}
       accessibilityHint={s("ev.open")}
-      style={(st) => [{ padding: space[3], borderRadius: radius.lg, backgroundColor: st.pressed ? C.stone : C.sand, gap: space[1] } as ViewStyle, ring(st.focused)]}
+      lift={elevation.raised}
+      style={(st) => [{ padding: space[3], borderRadius: radius.lg, backgroundColor: C.shell, gap: space[1] } as ViewStyle, ring(st.focused)]}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="agent" size={14} color={C.hero} />

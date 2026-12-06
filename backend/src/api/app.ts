@@ -17,6 +17,8 @@ import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from
 import { FixtureMissingError } from '../market/coingecko/transport.js';
 import { CANDLE_INTERVALS, CANDLE_LIMIT_DEFAULT, CANDLE_LIMIT_MAX, CandlesSchema, HISTORY_WINDOWS, MarketDetailSchema, MarketListSchema, MarketStatsRowSchema, PriceHistorySchema } from '../market/dto.js';
 import { ATTRIBUTION, ATTRIBUTION_URL, UnknownMarketError, type MarketService } from '../market/service.js';
+import type { PulseService } from '../market/pulse-service.js';
+import { MarketPulseSchema } from './schemas.js';
 
 export const API_VERSION = '0.1.0';
 
@@ -24,6 +26,7 @@ export interface AppDeps extends AgentRouteDeps {
   db: Db;
   coingecko: CoinGeckoClient;
   market: MarketService;
+  pulse: PulseService;
   startedAt?: number;
 }
 
@@ -167,6 +170,20 @@ const getMarketCandlesRoute = createRoute({
   responses: {
     200: { description: 'Candles', content: { 'application/json': { schema: CandlesSchema } } },
     ...errorResponses,
+  },
+});
+
+const getMarketPulseRoute = createRoute({
+  method: 'get',
+  path: '/markets/{symbol}/pulse',
+  tags: ['Markets'],
+  summary: 'Market read: what top Hyperliquid traders hold, trade flow, order book lean, funding (facts, not advice)',
+  description:
+    "Facts with sources. top_traders: where the 50 most profitable Hyperliquid accounts of the last 30 days stand in this market (cohort_rule says who; positions cached 5 minutes; null with a note while warming up). flow and book: recent Hyperliquid perp trades and the order book (cached about 20 s). spot_flow: recent DEX trades in the market's chart pool (CoinGecko, cached 60 s). crowd: Hyperliquid funding and open interest. A block that cannot be read is null and notes says why; the response is still 200. Markets with no Hyperliquid perp have null Hyperliquid blocks and a note.",
+  request: { params: SymbolParam },
+  responses: {
+    200: { description: 'Market pulse', content: { 'application/json': { schema: MarketPulseSchema } } },
+    404: errorResponses[404],
   },
 });
 
@@ -340,6 +357,11 @@ export function createApp(deps: AppDeps) {
     const close = last.c * o.multiplier;
     const candle = { ...last, c: close, h: Math.max(last.h, close), l: Math.min(last.l, close) };
     return c.json({ ...k, candles: [...k.candles.slice(0, -1), candle] }, 200);
+  });
+
+  app.openapi(getMarketPulseRoute, async (c) => {
+    const { symbol } = c.req.valid('param');
+    return c.json(await deps.pulse.pulse(symbol), 200);
   });
 
   registerUserRoutes(app, deps);

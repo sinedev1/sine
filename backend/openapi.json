@@ -1392,6 +1392,370 @@
           "address"
         ]
       },
+      "MarketPulse": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "top_traders": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "Hyperliquid"
+                ]
+              },
+              "as_of": {
+                "type": "string",
+                "description": "When the cohort positions were read (cached up to 5 minutes)"
+              },
+              "cohort_size": {
+                "type": "number",
+                "description": "Cohort accounts whose positions were read"
+              },
+              "cohort_rule": {
+                "type": "string",
+                "description": "Plain sentence describing who is in the cohort"
+              },
+              "long_count": {
+                "type": "number"
+              },
+              "short_count": {
+                "type": "number"
+              },
+              "flat_count": {
+                "type": "number",
+                "description": "Cohort accounts with no position in this market"
+              },
+              "long_usd": {
+                "type": "number"
+              },
+              "short_usd": {
+                "type": "number"
+              },
+              "long_share_pct": {
+                "type": "number",
+                "nullable": true,
+                "description": "long_usd / (long_usd + short_usd) * 100; null when both are 0"
+              },
+              "avg_long_entry": {
+                "type": "number",
+                "nullable": true,
+                "description": "Size-weighted average entry price of the longs"
+              },
+              "avg_short_entry": {
+                "type": "number",
+                "nullable": true
+              },
+              "traders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PulseTrader"
+                },
+                "description": "Up to 10, largest position first"
+              }
+            },
+            "required": [
+              "source",
+              "as_of",
+              "cohort_size",
+              "cohort_rule",
+              "long_count",
+              "short_count",
+              "flat_count",
+              "long_usd",
+              "short_usd",
+              "long_share_pct",
+              "avg_long_entry",
+              "avg_short_entry",
+              "traders"
+            ],
+            "description": "Where the most profitable Hyperliquid traders of the last 30 days stand in this market. Facts only: top traders can be wrong and can be hedged elsewhere."
+          },
+          "flow": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "Hyperliquid"
+                ]
+              },
+              "window_minutes": {
+                "type": "number",
+                "description": "Minutes the trades cover, rounded up, at least 1"
+              },
+              "trades": {
+                "type": "number"
+              },
+              "buy_usd": {
+                "type": "number",
+                "description": "Taker buys"
+              },
+              "sell_usd": {
+                "type": "number",
+                "description": "Taker sells"
+              },
+              "buy_share_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "largest": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "buy",
+                      "sell"
+                    ]
+                  },
+                  "usd": {
+                    "type": "number"
+                  },
+                  "price": {
+                    "type": "number"
+                  },
+                  "at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "side",
+                  "usd",
+                  "price",
+                  "at"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "window_minutes",
+              "trades",
+              "buy_usd",
+              "sell_usd",
+              "buy_share_pct",
+              "largest"
+            ],
+            "description": "Recent perp trades on Hyperliquid: a rolling buffer of up to 15 minutes, restarted after any gap between reads, so window_minutes is the unbroken span covered. Too few trades for a reading gives a note."
+          },
+          "book": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "Hyperliquid"
+                ]
+              },
+              "within_pct": {
+                "type": "number",
+                "description": "Depth is counted within this percent of the mid price"
+              },
+              "bid_usd": {
+                "type": "number"
+              },
+              "ask_usd": {
+                "type": "number"
+              },
+              "bid_share_pct": {
+                "type": "number",
+                "nullable": true
+              },
+              "spread_bps": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "required": [
+              "source",
+              "within_pct",
+              "bid_usd",
+              "ask_usd",
+              "bid_share_pct",
+              "spread_bps"
+            ],
+            "description": "Hyperliquid order book, 20 levels a side (cached about 20 s)"
+          },
+          "spot_flow": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "CoinGecko"
+                ]
+              },
+              "pool": {
+                "type": "string",
+                "example": "SOL/USDC on Orca"
+              },
+              "window_minutes": {
+                "type": "number"
+              },
+              "trades": {
+                "type": "number"
+              },
+              "buy_usd": {
+                "type": "number"
+              },
+              "sell_usd": {
+                "type": "number"
+              },
+              "buy_share_pct": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "required": [
+              "source",
+              "pool",
+              "window_minutes",
+              "trades",
+              "buy_usd",
+              "sell_usd",
+              "buy_share_pct"
+            ],
+            "description": "Recent DEX trades in the market's chart pool (CoinGecko onchain trades, cached 60 s)"
+          },
+          "crowd": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "Hyperliquid"
+                ]
+              },
+              "funding_rate_hourly_pct": {
+                "type": "number",
+                "description": "Hyperliquid funding, percent per hour; positive means longs pay shorts"
+              },
+              "funding_apr_pct": {
+                "type": "number"
+              },
+              "open_interest_usd": {
+                "type": "number"
+              },
+              "day_volume_usd": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "source",
+              "funding_rate_hourly_pct",
+              "funding_apr_pct",
+              "open_interest_usd",
+              "day_volume_usd"
+            ]
+          },
+          "reading": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "0 to 3 short plain sentences built from the blocks (templates, no model)"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is missing and why, in plain words"
+          },
+          "attribution": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "as_of",
+          "top_traders",
+          "flow",
+          "book",
+          "spot_flow",
+          "crowd",
+          "reading",
+          "notes",
+          "attribution"
+        ]
+      },
+      "PulseTrader": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "number",
+            "description": "Rank in the cohort by profit over the last 30 days; 1 is the highest"
+          },
+          "address": {
+            "type": "string",
+            "description": "Full Hyperliquid account address (0x)"
+          },
+          "label": {
+            "type": "string",
+            "example": "0x12ab…9f3c"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "size_usd": {
+            "type": "number"
+          },
+          "entry_price": {
+            "type": "number"
+          },
+          "leverage": {
+            "type": "number",
+            "nullable": true
+          },
+          "open_pnl_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "liquidation_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "month_pnl_usd": {
+            "type": "number"
+          },
+          "month_roi_pct": {
+            "type": "number"
+          },
+          "account_value_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rank",
+          "address",
+          "label",
+          "side",
+          "size_usd",
+          "entry_price",
+          "leverage",
+          "open_pnl_usd",
+          "liquidation_price",
+          "month_pnl_usd",
+          "month_roi_pct",
+          "account_value_usd"
+        ]
+      },
       "NonceResponse": {
         "type": "object",
         "properties": {
@@ -4916,6 +5280,51 @@
           },
           "502": {
             "description": "Market data provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/{symbol}/pulse": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "Market read: what top Hyperliquid traders hold, trade flow, order book lean, funding (facts, not advice)",
+        "description": "Facts with sources. top_traders: where the 50 most profitable Hyperliquid accounts of the last 30 days stand in this market (cohort_rule says who; positions cached 5 minutes; null with a note while warming up). flow and book: recent Hyperliquid perp trades and the order book (cached about 20 s). spot_flow: recent DEX trades in the market's chart pool (CoinGecko, cached 60 s). crowd: Hyperliquid funding and open interest. A block that cannot be read is null and notes says why; the response is still 200. Markets with no Hyperliquid perp have null Hyperliquid blocks and a note.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "example": "SOL",
+              "description": "One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT"
+            },
+            "required": true,
+            "description": "One of SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT",
+            "name": "symbol",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Market pulse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPulse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown market",
             "content": {
               "application/json": {
                 "schema": {

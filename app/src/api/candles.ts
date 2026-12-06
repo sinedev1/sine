@@ -80,7 +80,7 @@ export type CandleData = {
 };
 
 /** The endpoint is not there (yet): a 404 or 501 that is not about the market itself. */
-const isMissing = (e: unknown) => {
+export const isMissing = (e: unknown) => {
   if (!(e instanceof ApiRequestError)) return false;
   const f = e.failure;
   if (f.kind === "http") return (f.status === 404 || f.status === 501) && errorCode(e) !== "unknown_market";

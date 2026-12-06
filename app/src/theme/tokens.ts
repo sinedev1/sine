@@ -13,6 +13,9 @@ export const color = {
   inkSoft: "#5B5664",
   hero: "#2E3891",
   heroDeep: "#232B73",
+  /** the pastel hero field: a soft sky at the top left easing into periwinkle */
+  mist: "#DCE6F8",
+  periwinkle: "#C3CDF2",
   crest: "#13647D",
   crestSoft: "#CFE2E3",
   trough: "#A5392A",
@@ -115,7 +118,7 @@ export const elevation = {
 
 export type ElevationLevel = keyof typeof elevation;
 
-/** A soft shadow in a fill's own colour: under a primary button or the indigo hero, so it reads as coloured light, not a dark edge. */
+/** A soft shadow in a fill's own colour: under a primary button or the pastel hero, so it reads as coloured light, not a dark edge. */
 export function tinted(fill: string, level: "button" | "hero" = "button"): Elevation {
   return level === "hero"
     ? { shadowColor: fill, shadowOpacity: 0.32, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 }
@@ -133,8 +136,8 @@ export const dockShadow: Elevation = { shadowColor: SHADE, shadowOpacity: 0.07, 
 export type GradientSpec = { from: string; to: string; fromOpacity?: number; toOpacity?: number; angle?: "down" | "diagonal" };
 
 export const gradient = {
-  /** the indigo hero field */
-  hero: { from: "#36419E", to: color.heroDeep, angle: "diagonal" },
+  /** the pastel hero field (account value): mist to periwinkle, ink text on it */
+  hero: { from: color.mist, to: color.periwinkle, angle: "diagonal" },
   /** a page that deepens from shell at the top to paper */
   paper: { from: color.shell, to: color.paper, angle: "down" },
   /** soft tints for a crest or trough moment */
@@ -148,8 +151,12 @@ export const gradient = {
   ink: { from: "#2C2A3B", to: color.ink, angle: "down" },
 } as const satisfies Record<string, GradientSpec>;
 
-/** Text on the indigo hero: paper, and a quieter paper for labels (about 9:1 and 6:1 on hero). */
-export const onHero = { text: color.paper, soft: "rgba(242, 236, 225, 0.76)", wave: color.paper } as const;
+/**
+ * Text on the pastel hero: ink, and a quieter violet ink for labels. Ink is
+ * 13.5:1 on mist and 10.7:1 on periwinkle; soft is 7.2:1 and 5.8:1. The
+ * drifting wave is indigo at low opacity. `shadow` tints the hero's lift.
+ */
+export const onHero = { text: color.ink, soft: "#4A4560", wave: color.hero, shadow: "#7D89CF" } as const;
 
 export const line = { hairline: 1, rule: 2, icon: 2.25, waveFine: 1.5, wave: 3, waveBold: 8 } as const;
 

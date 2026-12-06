@@ -9,6 +9,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { Db } from '../db/index.js';
 import { iso } from '../db/index.js';
 import type { MarketService } from '../market/service.js';
+import type { MarketPulse, PulseService } from '../market/pulse-service.js';
 import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
@@ -105,6 +106,12 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { market: { type: 'string' } }, required: ['market'], additionalProperties: false },
   },
   {
+    name: 'get_market_pulse',
+    description:
+      "What the market is doing, as facts with sources: where the 50 most profitable Hyperliquid traders of the last 30 days stand in this market (how many long, short or flat, dollars each side, size-weighted average entries, the five largest positions), recent taker buys and sells in Hyperliquid perp trades and in the market's DEX pool, the order book within 1% of price, and Hyperliquid funding and open interest. Blocks that could not be read are null with a note. Top traders can be wrong and can be hedged elsewhere.",
+    input_schema: { type: 'object', properties: { symbol: { type: 'string' } }, required: ['symbol'], additionalProperties: false },
+  },
+  {
     name: 'get_price_path',
     description:
       'Recent price path of a market from candles: change, high and low over 1h, 4h, 24h, 7d and 30d (null when history is short), and up to 24 closes over the chosen span (series: 24h, 7d or 30d) to describe the shape of the move.',
@@ -150,6 +157,8 @@ export interface ToolDeps {
   db: Db;
   feed: MarketFeed;
   market: MarketService;
+  /** Market pulse (top traders, flow, book). Without it get_market_pulse says it is unavailable. */
+  pulse?: PulseService;
   paper: PaperAdapter;
   now: () => Date;
   /** Read-only live venue (Phoenix). Without it the tools know the practice account only. */
@@ -319,6 +328,10 @@ export class ToolSession {
         return marketDetailTool(this.deps, input);
       case 'get_price_path':
         return pricePathTool(this.deps, input);
+      case 'get_market_pulse': {
+        if (!this.deps.pulse) return { error: 'market pulse is not available in this build' };
+        return compactPulse(await this.deps.pulse.pulse(String(input.symbol ?? input.market ?? '')));
+      }
       case 'get_account':
         return accountTool(this.deps, this.userId, this.hide());
       case 'get_trade_history':
@@ -329,6 +342,53 @@ export class ToolSession {
         return { error: `unknown tool ${name}` };
     }
   }
+}
+
+/** The pulse for the model: same facts, top five traders, short labels instead of addresses. */
+export function compactPulse(p: MarketPulse) {
+  const t = p.top_traders;
+  return {
+    market: p.symbol,
+    as_of: p.as_of,
+    top_traders: t
+      ? {
+          source: 'Hyperliquid',
+          positions_read_at: t.as_of,
+          who: t.cohort_rule,
+          cohort_size: t.cohort_size,
+          long_count: t.long_count,
+          short_count: t.short_count,
+          flat_count: t.flat_count,
+          long_usd: Math.round(t.long_usd),
+          short_usd: Math.round(t.short_usd),
+          long_share_pct: t.long_share_pct,
+          avg_long_entry: t.avg_long_entry,
+          avg_short_entry: t.avg_short_entry,
+          largest: t.traders.slice(0, 5).map((x) => ({
+            trader: x.label,
+            cohort_rank: x.rank,
+            side: x.side,
+            size_usd: Math.round(x.size_usd),
+            entry_price: x.entry_price,
+            leverage: x.leverage,
+            liquidation_price: x.liquidation_price,
+            month_roi_pct: r(x.month_roi_pct, 1),
+          })),
+        }
+      : null,
+    perp_flow: p.flow
+      ? { source: 'Hyperliquid', last_minutes: p.flow.window_minutes, trades: p.flow.trades, buy_usd: Math.round(p.flow.buy_usd), sell_usd: Math.round(p.flow.sell_usd), buy_share_pct: p.flow.buy_share_pct }
+      : null,
+    dex_flow: p.spot_flow
+      ? { source: 'CoinGecko', pool: p.spot_flow.pool, last_minutes: p.spot_flow.window_minutes, trades: p.spot_flow.trades, buy_usd: Math.round(p.spot_flow.buy_usd), sell_usd: Math.round(p.spot_flow.sell_usd), buy_share_pct: p.spot_flow.buy_share_pct }
+      : null,
+    order_book: p.book ? { source: 'Hyperliquid', within_pct_of_price: p.book.within_pct, bid_usd: Math.round(p.book.bid_usd), ask_usd: Math.round(p.book.ask_usd), bid_share_pct: p.book.bid_share_pct, spread_bps: p.book.spread_bps } : null,
+    hyperliquid_funding_and_oi: p.crowd
+      ? { funding_rate_pct_per_hour: p.crowd.funding_rate_hourly_pct, funding_apr_pct: p.crowd.funding_apr_pct, open_interest_usd: p.crowd.open_interest_usd, day_volume_usd: p.crowd.day_volume_usd }
+      : null,
+    reading: p.reading,
+    notes: p.notes,
+  };
 }
 
 export type PositionFacts = ReturnType<typeof positionFacts>;

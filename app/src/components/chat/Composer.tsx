@@ -1,11 +1,13 @@
 /**
  * The bottom of the agent thread: optional suggestion chips, a calm note
  * (limit reached, not available), and one text field with a send button.
- * Sits above the tab bar; the screen's KeyboardAvoidingView lifts it. The
- * bar is a shell dock with a soft shadow falling up onto the thread; the
- * field is a paper well in it; send is the indigo primary with its sheen.
+ * The dock runs to the bottom of the screen under the floating tab bar
+ * (`bottomInset` keeps the field clear of it); the agent screen moves it with
+ * the keyboard on the UI thread. The bar is a shell dock with a soft shadow
+ * falling up onto the thread; the field is a paper well in it; send is the
+ * indigo primary with its sheen. Typing re-renders only this component.
  */
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Platform, ScrollView, TextInput, View, type ViewStyle } from "react-native";
 import { Icon } from "../../brand/Icon";
 import { Arrive, haptic, PressableScale } from "../../lib/motion";
@@ -16,7 +18,7 @@ import { GradientFill } from "../surface";
 
 type St = { pressed?: boolean; hovered?: boolean; focused?: boolean };
 
-export function SuggestionChips({ items, onPick, disabled }: { items: string[]; onPick: (q: string) => void; disabled?: boolean }) {
+export const SuggestionChips = memo(function SuggestionChips({ items, onPick, disabled }: { items: string[]; onPick: (q: string) => void; disabled?: boolean }) {
   if (items.length === 0) return null;
   // a new set of chips arrives as a small rise (4px); the same set stays put
   return (
@@ -59,9 +61,9 @@ export function SuggestionChips({ items, onPick, disabled }: { items: string[]; 
     </ScrollView>
     </Arrive>
   );
-}
+});
 
-export function Composer({
+export const Composer = memo(function Composer({
   onSend,
   disabled,
   busy,
@@ -69,6 +71,7 @@ export function Composer({
   chips,
   onChip,
   placeholder,
+  bottomInset = 0,
 }: {
   onSend: (text: string) => void;
   /** no typing at all (not available, limit reached, signed out) */
@@ -81,6 +84,8 @@ export function Composer({
   onChip?: (q: string) => void;
   /** the field's prompt; defaults to the general one */
   placeholder?: string;
+  /** space under the field for what floats over the dock's bottom (the tab bar) */
+  bottomInset?: number;
 }) {
   const [value, setValue] = useState("");
   const canSend = !disabled && !busy && value.trim().length > 0;
@@ -91,7 +96,7 @@ export function Composer({
     setValue("");
   };
   return (
-    <View style={{ paddingTop: space[3], paddingBottom: space[2], gap: space[2], backgroundColor: C.shell, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, ...dockShadow }}>
+    <View style={{ paddingTop: space[3], paddingBottom: space[3] + bottomInset, gap: space[2], backgroundColor: C.shell, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, ...dockShadow }}>
       {chips && chips.length > 0 && !disabled && (
         <SuggestionChips
           items={chips}
@@ -177,4 +182,4 @@ export function Composer({
       </View>
     </View>
   );
-}
+});

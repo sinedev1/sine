@@ -18,8 +18,9 @@ import type { MarketDetail, MarketSummary, Position } from "../api/types";
 import { compactNum, compactUsd, money, pctFromPct, priceText } from "../lib/format";
 import { marketFacts, n } from "../lib/markets";
 import { t as s } from "../strings";
-import { color as C, radius, space } from "../theme/tokens";
+import { color as C, space } from "../theme/tokens";
 import { HiddenValue, ListLabel } from "./controls";
+import { Card, Surface } from "./surface";
 import { T } from "./primitives";
 
 type Cell = { key: string; label: string; value: string; sub?: string | null; subTone?: string };
@@ -32,7 +33,7 @@ function Grid({ cells }: { cells: Cell[] }) {
           key={c.key}
           accessible
           accessibilityLabel={`${c.label}: ${c.value}${c.sub ? `, ${c.sub}` : ""}`}
-          style={{ width: "50%", paddingVertical: space[3], paddingRight: i % 2 === 0 ? space[3] : 0, paddingLeft: i % 2 === 1 ? space[3] : 0, borderTopWidth: 1, borderTopColor: C.sand, gap: 2 }}
+          style={{ width: "50%", paddingVertical: space[3], paddingRight: i % 2 === 0 ? space[3] : 0, paddingLeft: i % 2 === 1 ? space[3] : 0, borderTopWidth: i < 2 ? 0 : 1, borderTopColor: C.sand, gap: 2 }}
         >
           <T step="small" tone={C.inkSoft} numberOfLines={1}>
             {c.label}
@@ -107,7 +108,7 @@ function Funding({ d, summary, position, positionHidden }: { d: MarketDetail | n
   }
 
   return (
-    <View testID="funding-card" style={{ padding: space[4], borderRadius: radius.lg, backgroundColor: C.sand, gap: space[1] }}>
+    <Surface testID="funding-card" style={{ padding: space[4], gap: space[1] }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space[3] }}>
         <T step="small" tone={C.inkSoft}>
           {onVenue ? s("market.fundingVenue", { period: hours === 1 ? s("market.fundingHour") : s("market.fundingHours", { h: hours }) }) : s("market.funding")}
@@ -126,8 +127,8 @@ function Funding({ d, summary, position, positionHidden }: { d: MarketDetail | n
           {l}
         </T>
       ))}
-      {yours && <View style={{ marginTop: space[2], paddingTop: space[2], borderTopWidth: 1, borderTopColor: C.stone }}>{yours}</View>}
-    </View>
+      {yours && <View style={{ marginTop: space[2], paddingTop: space[2], borderTopWidth: 1, borderTopColor: C.sand }}>{yours}</View>}
+    </Surface>
   );
 }
 
@@ -176,13 +177,14 @@ export const MarketStats = memo(function MarketStats({
       <ListLabel label={s("market.stats")} />
       <Funding d={d} summary={summary} position={position} positionHidden={positionHidden} />
       {cells.length > 0 && (
-        <View style={{ marginTop: space[3] }}>
+        <Card style={{ marginTop: space[3] }}>
           <Grid cells={cells} />
-        </View>
+        </Card>
       )}
       {venues.length > 0 && (
         <>
           <ListLabel label={s("market.venues")} />
+          <Card>
           {venues.map((v, i) => {
             const vol = n(v.volume_24h_usd);
             const fr = n(v.funding_rate_pct);
@@ -208,6 +210,7 @@ export const MarketStats = memo(function MarketStats({
               </View>
             );
           })}
+          </Card>
         </>
       )}
     </View>
