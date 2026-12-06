@@ -338,7 +338,8 @@ export function CloseDialog({
           <View style={{ gap: space[4], paddingBottom: space[2] }}>
             <DoneMark
               tone={C.hero}
-              title={s("flow.closeDone")}
+              // the sheet's title already says "Position closed": the mark names which one
+              title={`${waveName(p.market)} · ${p.side === "long" ? s("pos.onCrest") : s("pos.inTrough")} ${p.leverage}×`}
               line={!showPnl || donePnl === null ? null : donePnl >= 0 ? s("flow.closeDoneUp", { amount: money(donePnl) }) : s("flow.closeDoneDown", { amount: money(-donePnl) })}
             />
             {checkin}

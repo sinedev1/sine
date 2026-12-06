@@ -103,7 +103,8 @@ export default function YouTab() {
                 <T step="small" tone={onHero.soft}>
                   {perf === "openOnly" ? s("you.unrealized") : s("pf.overall")}
                 </T>
-                {perf === "total" && rf.portfolio.total_pnl_pct != null && (
+                {/* no pill when the return rounds to 0.00% (it would read "−0.00%" beside a loss) */}
+                {perf === "total" && rf.portfolio.total_pnl_pct != null && Math.abs(rf.portfolio.total_pnl_pct) >= 0.005 && (
                   <View style={{ height: 24, paddingHorizontal: space[2], borderRadius: radius.round, justifyContent: "center", backgroundColor: total! >= 0 ? C.crestSoft : C.troughSoft }}>
                     <T step="small" weight="semibold" tone={total! >= 0 ? C.crest : C.trough} figures>
                       {`${total! >= 0 ? "+" : "−"}${pctFromPct(Math.abs(rf.portfolio.total_pnl_pct))}`}
@@ -252,6 +253,28 @@ export default function YouTab() {
                 </T>
                 <T step="small" tone={C.inkSoft} numberOfLines={1}>
                   {s("you.howYouTradeLine")}
+                </T>
+              </View>
+              <Icon name="chevron-right" size={20} color={C.inkSoft} />
+            </Pressable>
+            {/* what sine remembers: notes, rules and plans the agent keeps in mind */}
+            <Pressable
+              testID="memory-row"
+              onPress={() => router.push("/memory")}
+              accessibilityRole="button"
+              accessibilityLabel={s("mem.title")}
+              style={(st) => [
+                { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[1], marginTop: space[2], opacity: st.pressed ? 0.6 : 1 },
+                ring((st as { focused?: boolean }).focused),
+              ]}
+            >
+              <Icon name="agent" size={20} color={C.hero} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T step="body" weight="medium" numberOfLines={1}>
+                  {s("mem.title")}
+                </T>
+                <T step="small" tone={C.inkSoft} numberOfLines={1}>
+                  {s("mem.rowLine")}
                 </T>
               </View>
               <Icon name="chevron-right" size={20} color={C.inkSoft} />

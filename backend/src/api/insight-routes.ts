@@ -40,7 +40,7 @@ export const OverviewSchema = z
         z
           .object({
             id: z.string(),
-            kind: z.enum(['position_risk', 'plan', 'exposure', 'funding', 'pattern']),
+            kind: z.enum(['position_risk', 'plan', 'watch', 'exposure', 'funding', 'pattern']),
             tone: z.enum(['calm', 'notice', 'warn']),
             title: z.string().openapi({ example: 'Position risk' }),
             body: z.string().openapi({ description: 'One or two sentences with the numbers' }),
@@ -139,7 +139,7 @@ export function registerInsightRoutes(app: OpenAPIHono<any>, deps: InsightRouteD
       tags: ['Agent'],
       summary: 'What matters now, in at most three items, and everything the agent watches for you',
       description:
-        'Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline "Nothing significant has changed." when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades).',
+        'Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline "Nothing significant has changed." when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades), watch (a watch you set that fired in the last 24 hours and still holds; tone notice).',
       security,
       responses: { 200: json(OverviewSchema, 'Overview'), ...authErrors },
     }),

@@ -1,9 +1,9 @@
 /**
  * What an agent reply can carry beside its words: up to four small cards
  * (a market, one of the trader's positions, a facts card with a position's,
- * a scenario's or funding figures as they were when the reply was written)
- * and up to two actions (open a market, open the order screen with figures
- * filled in, write a plan).
+ * a scenario's or funding figures as they were when the reply was written, a
+ * calculator's table) and up to two actions (open a market, open the order
+ * screen with figures filled in, write a plan, possibly from a drafted plan).
  *
  * The backend is adding these fields; until schema.d.ts is regenerated they
  * are typed here and read defensively. A missing or malformed field reads as
@@ -60,11 +60,41 @@ export type FactsCard = {
   as_of: string | null;
 };
 
-export type ChatCard = MarketCard | PositionCard | FactsCard;
+/** One row of a calculator table: already formatted by the backend's code. */
+export type CalcRow = {
+  label: string;
+  cells: string[];
+  tone: "calm" | "notice" | "warn" | null;
+  /** a profit, loss or money result: left out while the trader hides P&L */
+  pnl: boolean;
+};
+
+export type CalcKind = "compare_leverage" | "partial_close" | "funding_cost" | "stress";
+
+/**
+ * A calculator's answer (POST /agent/calc, or a chat reply that used one): a
+ * small table worked out in code, drawn as it comes. `columns` heads the cells
+ * (one more when it also heads the row labels); `note` carries the assumptions.
+ */
+export type CalcResult = {
+  kind: CalcKind | string;
+  title: string;
+  columns: string[];
+  rows: CalcRow[];
+  note: string | null;
+  /** ISO time the figures were read; null when missing */
+  as_of: string | null;
+};
+
+export type CalcCard = { type: "calc" } & CalcResult;
+
+export type ChatCard = MarketCard | PositionCard | FactsCard | CalcCard;
 
 export type OpenMarketAction = { type: "open_market"; label: string; symbol: string };
 export type DraftOrderAction = { type: "draft_order"; label: string; symbol: string; side: Side; leverage: number | null; margin_usd: number | null };
-export type WritePlanAction = { type: "write_plan"; label: string; position_id: string };
+/** A plan sine could draft from what the trader said: opens the plan sheet filled in; saved only when the trader confirms there. */
+export type PlanDraft = { text: string; wrong_if: { type: string; params: Record<string, unknown> }[]; hold_hours: number | null };
+export type WritePlanAction = { type: "write_plan"; label: string; position_id: string; draft: PlanDraft | null };
 
 /** The agent understood a request to watch something: the trader confirms before it is saved (api/watches.ts). */
 export type ConfirmWatchAction = { type: "confirm_watch"; label: string; watch: WatchDraft };
@@ -73,6 +103,8 @@ export type ChatAction = OpenMarketAction | DraftOrderAction | WritePlanAction |
 
 export const MAX_CARDS = 4;
 const MAX_ROWS = 10;
+const MAX_CALC_ROWS = 12;
+const MAX_CALC_COLS = 4;
 export const MAX_ACTIONS = 2;
 export const MAX_SUGGESTIONS = 3;
 const MAX_LABEL = 40;
@@ -147,7 +179,45 @@ export function parseCard(raw: unknown): ChatCard | null {
       as_of: at && Number.isFinite(Date.parse(at)) ? at : null,
     };
   }
+  if (o.type === "calc") {
+    const c = parseCalc(o);
+    return c ? { type: "calc", ...c } : null;
+  }
   return null;
+}
+
+/**
+ * A calculator's answer, or null without a title and at least one row. Cells
+ * are kept as text, never cut; a row has as many cells as the widest row
+ * (missing ones read as empty), at most four.
+ */
+export function parseCalc(raw: unknown): CalcResult | null {
+  const o = obj(raw);
+  const title = o ? str(o.title) : null;
+  if (!o || !title) return null;
+  const rows: CalcRow[] = [];
+  for (const r of Array.isArray(o.rows) ? o.rows : []) {
+    const x = obj(r);
+    const l = x ? str(x.label) : null;
+    if (!x || !l || !Array.isArray(x.cells)) continue;
+    const cells = x.cells.slice(0, MAX_CALC_COLS).map((c) => (typeof c === "string" ? c.trim() : typeof c === "number" && Number.isFinite(c) ? String(c) : ""));
+    rows.push({ label: l, cells, tone: x.tone === "calm" || x.tone === "notice" || x.tone === "warn" ? x.tone : null, pnl: x.pnl === true });
+    if (rows.length === MAX_CALC_ROWS) break;
+  }
+  if (rows.length === 0) return null;
+  const width = Math.max(...rows.map((r) => r.cells.length));
+  for (const r of rows) while (r.cells.length < width) r.cells.push("");
+  const cols = (Array.isArray(o.columns) ? o.columns : []).map((c) => (typeof c === "string" ? c.trim() : ""));
+  const at = str(o.as_of);
+  return {
+    kind: str(o.kind) ?? "calc",
+    title,
+    // headers only when they fit the cells: one per cell, or one more for the labels
+    columns: cols.length === width || cols.length === width + 1 ? cols : [],
+    rows,
+    note: str(o.note),
+    as_of: at && Number.isFinite(Date.parse(at)) ? at : null,
+  };
 }
 
 /** One row of a facts card, or null without a label and a value. */
@@ -237,9 +307,26 @@ export function parseAction(raw: unknown): ChatAction | null {
   }
   if (o.type === "write_plan") {
     const id = str(o.position_id);
-    return id ? { type: "write_plan", label: l, position_id: id } : null;
+    return id ? { type: "write_plan", label: l, position_id: id, draft: toPlanDraft(o.draft) } : null;
   }
   return null;
+}
+
+/** A drafted plan: its words, the lines where it would be wrong (as the plan endpoint takes them), how long to hold. Null without words. */
+export function toPlanDraft(raw: unknown): PlanDraft | null {
+  const o = obj(raw);
+  const text = o ? str(o.text) : null;
+  if (!o || !text) return null;
+  const wrong = (Array.isArray(o.wrong_if) ? o.wrong_if : [])
+    .map((w) => {
+      const x = obj(w);
+      const type = x ? str(x.type) : null;
+      const params = x ? obj(x.params) : null;
+      return type && params ? { type, params } : null;
+    })
+    .filter((w): w is PlanDraft["wrong_if"][number] => w !== null);
+  const hold = num(o.hold_hours);
+  return { text, wrong_if: wrong, hold_hours: hold !== null && hold > 0 ? hold : null };
 }
 
 /** The cards of a message: known, well-formed ones only, at most four. */

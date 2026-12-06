@@ -31,6 +31,8 @@ export default function HowYouTradeScreen() {
   const hidePnl = useHidden().pnl;
   const fp = useFingerprint(userId, useRevealParam());
   const f = fp.data;
+  // a pattern that restates a figure already shown as a tile ("plan_share": "With a plan 1 of 9") is left out
+  const patterns = f ? f.patterns.filter((p) => !f.stats.some((x) => x.key === p.id)) : [];
 
   return (
     <Page title={s("fp.title")} line={f && f.enough ? periodLine(f) : undefined} testID="how-you-trade" arrive={false}>
@@ -58,13 +60,13 @@ export default function HowYouTradeScreen() {
           </Arrive>
           <Arrive index={1}>
             <ListLabel label={s("fp.patterns")} />
-            {f.patterns.length === 0 ? (
+            {patterns.length === 0 ? (
               <T step="small" tone={C.inkSoft} style={{ paddingHorizontal: space[1] }}>
                 {s("fp.noPatterns")}
               </T>
             ) : (
               <Card testID="fp-patterns">
-                {f.patterns.map((p, i) => (
+                {patterns.map((p, i) => (
                   <View key={p.id} accessible style={{ paddingVertical: space[3], gap: 2, borderTopWidth: i ? 1 : 0, borderTopColor: C.sand }}>
                     <T step="body" figures>
                       {p.text}

@@ -21,6 +21,10 @@ import type { TradeRecordService } from '../record/service.js';
 import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
+import { CalcRequestSchema, CalcService } from './calc-service.js';
+import { looksSecret, NOTES_IN_PROMPT } from './memory.js';
+import { loadSettings } from './settings.js';
+import type { OrderRequest, Quote } from '../perps/types.js';
 
 export const TOOL_DEFS: Anthropic.Tool[] = [
   {
@@ -61,7 +65,7 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   },
   {
     name: 'get_user_memory',
-    description: 'Short durable notes about the user (stated goals, risk comfort, observed patterns).',
+    description: "Short durable notes about the user (their own notes, things they asked you to remember, goals and preferences they stated) and the trading rules they set for themselves (null when not set).",
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -188,8 +192,30 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: 'get_notable_markets',
     description:
-      "Markets where something measurably unusual is happening now, by rules in code: funding at the edge of its own 30-day range, open interest moving 10% in a day while price is flat, a day's move of 2.5 typical moves or more, and the trader's own position inside their liquidation alert level. At most 6, their markets first; [] is a valid answer. Facts, never picks.",
+      "Markets where something measurably unusual is happening now, by rules in code: funding at the edge of its own 30-day range, open interest moving 10% in a day while price is flat, a day's move of 2.5 typical moves or more, and the trader's own position inside their liquidation alert level. At most 4 (at most 2 about volatility in markets they do not hold), their markets first; [] is a valid answer. Facts, never picks.",
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'calculate',
+    description:
+      "Calculators, computed in code; never do this arithmetic yourself. The server shows the result as a table card under your answer. kind compare_leverage: market, side, margin_usd and up to 4 leverages (size, liquidation price, move to liquidation, a 1% and 5% move against, funding a day, fee to open at each). partial_close: position_id and close_pct (what remains: size, margin, liquidation price and distance, and the realized result of the part closed). funding_cost: position_id (or market, side, notional_usd) and hours (cost at the current rate and at the 30-day median; the rate changes every hour). stress: position_id for one position, or none for every open position at once, and optional moves_pct (default -10, -5, -2, 2, 5, 10 on the underlying): result and distance to liquidation after each move. summary is one sentence you may use.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['compare_leverage', 'partial_close', 'funding_cost', 'stress'] },
+        market: { type: 'string' },
+        side: { type: 'string', enum: ['long', 'short'] },
+        margin_usd: { type: 'number' },
+        leverages: { type: 'array', items: { type: 'number' } },
+        position_id: { type: 'string' },
+        close_pct: { type: 'number' },
+        notional_usd: { type: 'number' },
+        hours: { type: 'number' },
+        moves_pct: { type: 'array', items: { type: 'number' } },
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'get_chart_range',
@@ -225,6 +251,8 @@ export interface ToolDeps {
   record?: TradeRecordService;
   /** The trader's watches (chat drafts one when asked to be told about something). */
   watches?: WatchService;
+  /** Quotes from the venue the server trades on (the calculators); the practice venue's when not given. */
+  quoteOrder?: (req: OrderRequest) => Promise<Quote>;
 }
 
 export interface ToolCallRecord {
@@ -372,16 +400,24 @@ export class ToolSession {
         };
       }
       case 'get_user_memory': {
-        const { rows } = await this.deps.db
-          .asUser(this.userId)
-          .query<{ key: string; value: string; updated_at: unknown }>(`select key, value, updated_at from user_memory where user_id = $1 order by updated_at desc limit 20`, [this.userId]);
-        return { notes: rows.map((x) => ({ key: x.key, value: x.value, updated_at: iso(x.updated_at) })) };
+        const db = this.deps.db.asUser(this.userId);
+        const { rows } = await db.query<{ key: string; value: string; source: string; updated_at: unknown }>(
+          `select key, value, source, updated_at from user_memory where user_id = $1 order by updated_at desc limit $2`,
+          [this.userId, NOTES_IN_PROMPT],
+        );
+        const rules = (await loadSettings(db, this.userId)).rules;
+        return {
+          // A note the trader wrote or asked you to remember carries no key of yours: it is in their words.
+          notes: rows.map((x) => ({ ...(String(x.key).startsWith('note:') ? {} : { key: x.key }), value: x.value, from: x.source === 'chat' ? 'saved_by_you' : 'the_trader', updated_at: iso(x.updated_at) })),
+          your_rules: { max_leverage: rules.max_leverage, max_margin_usd: rules.max_margin_usd, max_daily_loss_usd: rules.max_daily_loss_usd, note: 'Rules the trader set for themselves; null when not set. Reminders only, nothing is blocked.' },
+        };
       }
       case 'write_user_memory': {
         if (++this.writes > 2) return { error: 'at most two memory writes per message' };
         const key = String(input.key ?? '').trim().slice(0, 60);
         const value = String(input.value ?? '').trim().slice(0, 280);
         if (!key || !value) return { error: 'key and value are required' };
+        if (looksSecret(value)) return { error: 'not saved: sine never keeps keys, passwords or seed phrases' };
         await this.deps.db
           .asUser(this.userId)
           .query(
@@ -423,6 +459,12 @@ export class ToolSession {
       }
       case 'get_chart_range':
         return chartRangeTool(this.deps, input);
+      case 'calculate': {
+        const parsed = CalcRequestSchema.safeParse(input);
+        if (!parsed.success) return { error: `invalid calculate input: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; ')}` };
+        const out = await new CalcService(this.deps).compute(this.userId, parsed.data);
+        return { as_of: this.deps.now().toISOString(), ...out.table, summary: out.summary };
+      }
       case 'get_fingerprint': {
         const h = this.historyService();
         if (!h) return { error: 'the trade record is not available' };

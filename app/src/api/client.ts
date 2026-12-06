@@ -160,6 +160,11 @@ export const api = {
   agentBrief: (tzOffsetMin: number) => get<unknown>(`/agent/brief?tz_offset_min=${Math.round(tzOffsetMin)}`),
   agentBriefSeen: () => post<unknown>("/agent/brief/seen"),
   notable: () => get<unknown>("/markets/notable"),
+  // what sine remembers (not in schema.d.ts yet: read by api/memory.ts)
+  memory: () => get<unknown>("/agent/memory"),
+  addMemory: (text: string) => post<unknown>("/agent/memory", { text }),
+  updateMemory: (id: string, text: string) => put<unknown>(`/agent/memory/${seg(id)}`, { text }),
+  deleteMemory: (id: string) => request<unknown>("DELETE", `/agent/memory/${seg(id)}`),
 
   // auth
   nonce: (wallet: string) => post<Ok<"/auth/nonce", "post">>("/auth/nonce", { wallet }),

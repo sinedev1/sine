@@ -20,6 +20,7 @@ import {
   snapshotOf,
   NOTHING_CHANGED,
   type ChangeRow,
+  type FiredWatch,
   type HistoryTrade,
   type Overview,
   type OverviewPosition,
@@ -100,6 +101,8 @@ export interface PositionChanges {
 }
 
 export const FIRST_LOOK = 'Changes show from your next visit.';
+/** A fired watch stays an overview item this long (while it still holds and its message is not dismissed). */
+export const FIRED_WATCH_HOURS = 24;
 
 export class InsightService {
   constructor(private readonly deps: InsightDeps) {}
@@ -313,7 +316,9 @@ export class InsightService {
           now,
         )
       : null;
+    const fired = settings.agent_enabled ? await this.firedWatches(db, userId).catch(() => [] as FiredWatch[]) : [];
     const o = buildOverview({
+      fired,
       agentEnabled: settings.agent_enabled,
       checkinsEnabled: settings.checkins_enabled,
       triggers: settings.triggers,
@@ -324,6 +329,29 @@ export class InsightService {
     });
     const own = settings.agent_enabled ? await loadWatches(db, userId).catch(() => [] as Watch[]) : [];
     return { as_of: now.toISOString(), ...o, watching: [...own.map(watchEntry), ...o.watching] };
+  }
+
+  /**
+   * The trader's watches that fired in the last 24 hours and still hold (not re-armed, not paused),
+   * with the feed message each wrote; a dismissed message drops the item.
+   */
+  async firedWatches(db: Db, userId: string): Promise<FiredWatch[]> {
+    const since = new Date(this.deps.now().getTime() - FIRED_WATCH_HOURS * 3600_000).toISOString();
+    const { rows } = await db.query<{ id: string; summary: string; rule: { market?: string | null } }>(
+      `select id, summary, rule from watches where user_id = $1 and not paused and not armed and last_fired_at >= $2 order by last_fired_at desc`,
+      [userId, since],
+    );
+    if (!rows.length) return [];
+    const msgs = await db.query<{ body: string; evidence: any }>(
+      `select body, evidence from agent_messages where user_id = $1 and kind = 'watch' and dismissed_at is null and created_at >= $2 order by created_at desc`,
+      [userId, since],
+    );
+    const out: FiredWatch[] = [];
+    for (const w of rows) {
+      const m = msgs.rows.find((x) => String(x.evidence?.trigger?.data_snapshot?.watch?.id ?? '') === String(w.id));
+      if (m) out.push({ id: String(w.id), summary: w.summary, market: w.rule?.market ?? null, body: m.body });
+    }
+    return out;
   }
 
   /** The settings the preview reads (exposed so the route stays thin). */

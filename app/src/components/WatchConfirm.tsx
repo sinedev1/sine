@@ -16,6 +16,7 @@ import { color as C, elevation, radius, space } from "../theme/tokens";
 import { Button, T } from "./primitives";
 
 type Phase = "open" | "saving" | "saved" | "declined";
+const HALF = { flex: 1, minWidth: 0, alignSelf: "stretch", paddingHorizontal: space[3] } as const;
 const decided = new Map<string, Phase>();
 
 export function WatchConfirm({ id, draft, onSaved }: { id: string; draft: WatchDraft; onSaved?: () => void }) {
@@ -76,9 +77,15 @@ export function WatchConfirm({ id, draft, onSaved }: { id: string; draft: WatchD
           {error}
         </T>
       ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-        <Button label={phase === "saving" ? s("watch.starting") : s("watch.start")} icon="eye" disabled={phase === "saving"} onPress={start} />
-        <Button label={s("watch.notThis")} tone="quiet" disabled={phase === "saving"} onPress={() => phase === "open" && setPhase("declined")} />
+      {/* side by side, half the card each: never wrapped onto a second line in a narrow bubble */}
+      <View style={{ flexDirection: "row", gap: space[2] }}>
+        <Button
+          label={phase === "saving" ? s("watch.starting") : s("watch.start")}
+          disabled={phase === "saving"}
+          onPress={start}
+          style={HALF}
+        />
+        <Button label={s("watch.notThis")} tone="quiet" disabled={phase === "saving"} onPress={() => phase === "open" && setPhase("declined")} style={HALF} />
       </View>
     </View>
   );

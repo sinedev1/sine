@@ -6,6 +6,9 @@
 import { WatchDraftSchema } from './history-routes.js';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { ChatService } from '../agent/chat.js';
+import { CalcRequestSchema, CalcResultSchema, type CalcService } from '../agent/calc-service.js';
+import { MemoryItemSchema, MemorySchema, NOTE_MAX, type MemoryService } from '../agent/memory.js';
+import { InvalidationInputSchema } from '../agent/thesis.js';
 import type { CheckinService } from '../agent/checkin.js';
 import type { DigestService } from '../agent/digest.js';
 import type { Llm } from '../agent/llm.js';
@@ -29,6 +32,8 @@ export interface AgentRouteDeps extends UserRouteDeps {
   checkins: CheckinService;
   digests: DigestService;
   chat: ChatService;
+  calc: CalcService;
+  memory: MemoryService;
   demoFeed: DemoOverlayFeed;
   config: { demoEnabled: boolean; demoWallets: string[]; demoOpen: boolean; adminToken?: string; authRatePerMinute?: number };
 }
@@ -111,6 +116,9 @@ export const ChatCardSchema = z
       .openapi('ChatFactsCard', {
         description: 'Figures for one position, a scenario (from the what_if tool) or funding cost, built by the server from real data at as_of. A snapshot, unlike the position card, which the app keeps live.',
       }),
+    CalcResultSchema.extend({ type: z.literal('calc') }).openapi('ChatCalcCard', {
+      description: 'A calculator table (the same object POST /agent/calc returns, with type "calc"), from a calculation the agent ran in code for this reply. A snapshot at as_of.',
+    }),
   ])
   .openapi('ChatCard', {
     description: 'Built by the server from live data (feed and your positions) for markets and positions the reply names. The model never writes these numbers.',
@@ -131,7 +139,21 @@ export const ChatActionSchema = z
       .openapi('ChatDraftOrderAction', {
         description: 'Only when the trader asked in that message to set up a trade. Opens a pre-filled order screen; the trader reviews and confirms. Nothing is placed.',
       }),
-    z.object({ type: z.literal('write_plan'), label: z.string().max(28), position_id: z.string() }).openapi('ChatWritePlanAction', { description: 'For one of your open positions that has no plan' }),
+    z
+      .object({
+        type: z.literal('write_plan'),
+        label: z.string().max(28),
+        position_id: z.string(),
+        draft: z
+          .object({
+            text: z.string().openapi({ description: "The plan in the trader's own words" }),
+            wrong_if: z.array(InvalidationInputSchema).openapi({ description: 'Conditions taken from those words only (no suggested levels)' }),
+            hold_hours: z.number().nullable(),
+          })
+          .optional()
+          .openapi('WritePlanDraft', { description: 'Challenge my plan: a plan drafted from what the trader said, to prefill the plan sheet. Saved only by PUT /positions/{id}/thesis after the trader confirms.' }),
+      })
+      .openapi('ChatWritePlanAction', { description: 'For one of your open positions: write a plan (no plan yet), or "Turn this into a plan" with a draft' }),
     z
       .object({ type: z.literal('confirm_watch'), label: z.string().max(28), watch: WatchDraftSchema })
       .openapi('ChatConfirmWatchAction', { description: 'You asked to be told about something: what sine understood, as a card to confirm. Saved only when the app posts it to POST /watches (text, rule, summary)' }),
@@ -151,8 +173,8 @@ export const ChatMessageSchema = z
       .nullable()
       .openapi({ description: 'Assistant replies: llm (written by Claude) or template (built from stored data: model off, slow, capped or rejected). null for user messages.' }),
     position_id: z.string().nullable(),
-    cards: z.array(ChatCardSchema).max(4).openapi({ description: 'Zero to four cards (at most two facts cards). Always [] for user messages; a template reply about a position carries its facts and position cards.' }),
-    actions: z.array(ChatActionSchema).max(2).openapi({ description: 'Zero to two buttons. Always [] for user messages and template replies.' }),
+    cards: z.array(ChatCardSchema).max(4).openapi({ description: 'Zero to four cards (at most two facts cards and two calc cards, calc first). Always [] for user messages; a template reply about a position carries its facts and position cards; a calculator question carries its calc card either way.' }),
+    actions: z.array(ChatActionSchema).max(2).openapi({ description: 'Zero to two buttons. Always [] for user messages. Template replies carry only confirm_watch and the write_plan of a challenge.' }),
   })
   .openapi('ChatMessage');
 
@@ -172,6 +194,11 @@ const ChatRequestSchema = z
         description:
           'A range the trader selected on the chart of `market` (needs `market`). The server loads those candles and gives them to the agent, so "What happened during this candle?" needs no times typed. The answer separates what the data shows, a possible reading and what is unknown.',
       }),
+    challenge: z.boolean().optional().openapi({
+      description:
+        'Challenge my plan: list what the plan of `position_id` (or the plan in `plan_text`) does not say, each from a check in code, as questions. Also recognised from the message ("challenge my plan", "what am I missing"). No model call.',
+    }),
+    plan_text: z.string().max(2000).optional().openapi({ description: 'A drafted plan in your words, for challenge (otherwise the words after "challenge my plan" are used)' }),
   })
   .openapi('ChatRequest');
 
@@ -354,6 +381,102 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       const { user } = await requireUser(c, deps);
       await deps.chat.clear(user.id);
       return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- calculators and memory
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/agent/calc',
+      tags: ['Agent'],
+      summary: 'Calculators: compare leverage, close part of a position, funding cost over a period, stress test',
+      description:
+        'Computed in code, no model call; the same table the chat shows as a calc card. compare_leverage: market, side, margin_usd, up to 4 leverages (quotes from the venue maths). partial_close: an open position and close_pct (what remains, and the realized result of the part closed). funding_cost: an open position or market, side and notional_usd, over hours (at the current rate and at the 30-day median). stress: one open position, or every open position when position_id is left out, after each price move (default −10, −5, −2, 2, 5, 10). Rows with pnl: true are left out while you hide P&L. Works for practice and live positions.',
+      security,
+      request: { body: { content: { 'application/json': { schema: CalcRequestSchema } }, required: true } },
+      responses: {
+        200: json(CalcResultSchema, 'Table'),
+        400: errorResponse('Invalid request (code says why)'),
+        404: errorResponse('Open position not found'),
+        ...authErrors,
+      },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json(await deps.calc.run(user.id, c.req.valid('json')), 200);
+    },
+  );
+
+  const NoteBody = z.object({ text: z.string().min(1).max(NOTE_MAX).openapi({ example: 'I only trade majors.' }) }).openapi('MemoryNoteInput');
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: '/agent/memory',
+      tags: ['Agent'],
+      summary: 'What sine remembers about you, in groups',
+      description:
+        'notes: your notes, things you asked the chat to remember and notes the chat saved from what you said (editable and removable; the chat reads them on every message). Read-only, listed with where they come from: rules (your own rules in settings), plans (plans on open positions), playbooks, watches, preferences (settings the agent follows), close_reasons (why you closed recent trades). Groups other than notes appear only when they have items.',
+      security,
+      responses: { 200: json(MemorySchema, 'Memory'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json(await deps.memory.list(user.id), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/agent/memory',
+      tags: ['Agent'],
+      summary: 'Add a note for the agent to keep in mind',
+      description: 'One line, at most 280 characters. Keys, passwords and seed phrases are refused (code not_kept). At most 50 notes.',
+      security,
+      request: { body: { content: { 'application/json': { schema: NoteBody } }, required: true } },
+      responses: { 200: json(MemoryItemSchema, 'Note'), 400: errorResponse('Invalid, refused or too many notes'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json(await deps.memory.add(user.id, c.req.valid('json').text, 'you'), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'put',
+      path: '/agent/memory/{id}',
+      tags: ['Agent'],
+      summary: 'Edit a note',
+      description: 'Only notes are editable; anything else is 400 read_only with where to change it.',
+      security,
+      request: { params: IdParam, body: { content: { 'application/json': { schema: NoteBody } }, required: true } },
+      responses: { 200: json(MemoryItemSchema, 'Note'), 400: errorResponse('Read only or invalid'), 404: errorResponse('Note not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      return c.json(await deps.memory.update(user.id, c.req.valid('param').id, c.req.valid('json').text), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/agent/memory/{id}',
+      tags: ['Agent'],
+      summary: 'Remove a note; the agent stops using it from the next message',
+      description: 'Only notes are removable; anything else is 400 read_only with where to change it.',
+      security,
+      request: { params: IdParam },
+      responses: { 204: { description: 'Removed' }, 400: errorResponse('Read only'), 404: errorResponse('Note not found'), ...authErrors },
+    }),
+    async (c) => {
+      const { user } = await requireUser(c, deps);
+      await deps.memory.remove(user.id, c.req.valid('param').id);
+      return c.body(null, 204);
     },
   );
 

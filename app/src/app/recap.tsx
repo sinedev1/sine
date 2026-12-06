@@ -43,6 +43,9 @@ const STATUS: Record<string, { key: Parameters<typeof s>[0]; tone: string }> = {
   no_thesis: { key: "recap.noPlan", tone: C.inkSoft },
 };
 
+// each as wide as its label, the two sharing what is left (equal halves cut "Open the Agent tab" at 375pt)
+const RECAP_BUTTON = { flexGrow: 1, alignSelf: "auto", paddingHorizontal: space[3] } as const;
+
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export default function RecapScreen() {
@@ -173,9 +176,10 @@ export default function RecapScreen() {
               {error}
             </T>
           )}
-          <View style={{ flexDirection: "row", gap: space[3], flexWrap: "wrap" }}>
-            <Button tone="quiet" label={making ? s("recap.making") : s("recap.makeNow")} disabled={making} onPress={() => !making && makeNow()} />
-            <Button tone="quiet" label={s("recap.toFeed")} onPress={() => router.push("/agent")} />
+          {/* one row of two buttons: with their wide padding they did not fit at 375pt and wrapped onto two uneven rows */}
+          <View style={{ flexDirection: "row", gap: space[3] }}>
+            <Button tone="quiet" label={making ? s("recap.making") : s("recap.makeNow")} disabled={making} onPress={() => !making && makeNow()} style={RECAP_BUTTON} />
+            <Button tone="quiet" label={s("recap.toFeed")} onPress={() => router.push("/agent")} style={RECAP_BUTTON} />
           </View>
         </View>
       )}

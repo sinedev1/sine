@@ -10,6 +10,8 @@ import { findAsset } from '../market/assets.js';
 import type { WatchDraft } from './watches.js';
 import { checkAdvice } from './guard.js';
 import { marketQuote, type ChatToolDeps } from './chat-tools.js';
+import type { CalcResult } from './calc.js';
+import type { WritePlanDraft } from './challenge.js';
 import { fundingFactsCard, positionFactsCard, scenarioFactsCard, type FactsCard, type FactsHide, type FactsPosition } from './chat-facts.js';
 
 export type { FactsCard, FactRow } from './chat-facts.js';
@@ -25,18 +27,39 @@ export type ChatCard =
       move_since_entry_pct: number | null;
       liquidation_distance_pct: number | null;
     }
-  | FactsCard;
+  | FactsCard
+  /** A calculator's table (POST /agent/calc's result), from a calculate call in this turn. */
+  | ({ type: 'calc' } & CalcResult);
 
 export type ChatAction =
   | { type: 'open_market'; label: string; symbol: string }
   | { type: 'draft_order'; label: string; symbol: string; side: 'long' | 'short'; leverage: number | null; margin_usd: number | null }
-  | { type: 'write_plan'; label: string; position_id: string }
+  /** draft: a plan drafted from the trader's own words (challenge my plan), to prefill the plan sheet. Saved only by the plan endpoint. */
+  | { type: 'write_plan'; label: string; position_id: string; draft?: WritePlanDraft }
   /** The trader asked to be told about something: a drafted watch to confirm. Saved only by POST /watches. */
   | { type: 'confirm_watch'; label: string; watch: WatchDraft };
 
-/** Cards in all; at most MAX_FACTS of them facts cards. */
+/** Cards in all; at most MAX_FACTS of them facts cards and MAX_CALC calculator tables. */
 export const MAX_CARDS = 4;
 export const MAX_FACTS = 2;
+export const MAX_CALC = 2;
+
+/**
+ * Calculator cards from this turn's calculate calls: the latest result of each kind and title,
+ * newest last, at most MAX_CALC. The tool's summary sentence is not part of the card.
+ */
+export function calcCards(calls: Array<{ tool: string; output: unknown }>): ChatCard[] {
+  const out = new Map<string, ChatCard>();
+  for (const c of calls) {
+    if (c.tool !== 'calculate' || !c.output || typeof c.output !== 'object' || 'error' in c.output) continue;
+    const { summary: _s, ...t } = c.output as CalcResult & { summary?: string };
+    if (!Array.isArray(t.rows) || !Array.isArray(t.columns)) continue;
+    const key = `${t.kind}:${t.title}`;
+    out.delete(key);
+    out.set(key, { type: 'calc', ...t });
+  }
+  return [...out.values()].slice(-MAX_CALC);
+}
 export const MAX_ACTIONS = 2;
 export const MAX_LABEL = 28;
 export const MAX_SUGGESTION = 40;

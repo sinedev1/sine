@@ -2446,6 +2446,291 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/calc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Calculators: compare leverage, close part of a position, funding cost over a period, stress test
+         * @description Computed in code, no model call; the same table the chat shows as a calc card. compare_leverage: market, side, margin_usd, up to 4 leverages (quotes from the venue maths). partial_close: an open position and close_pct (what remains, and the realized result of the part closed). funding_cost: an open position or market, side and notional_usd, over hours (at the current rate and at the 30-day median). stress: one open position, or every open position when position_id is left out, after each price move (default −10, −5, −2, 2, 5, 10). Rows with pnl: true are left out while you hide P&L. Works for practice and live positions.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CalcRequest"];
+                };
+            };
+            responses: {
+                /** @description Table */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalcResult"];
+                    };
+                };
+                /** @description Invalid request (code says why) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Open position not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What sine remembers about you, in groups
+         * @description notes: your notes, things you asked the chat to remember and notes the chat saved from what you said (editable and removable; the chat reads them on every message). Read-only, listed with where they come from: rules (your own rules in settings), plans (plans on open positions), playbooks, watches, preferences (settings the agent follows), close_reasons (why you closed recent trades). Groups other than notes appear only when they have items.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Memory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMemory"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a note for the agent to keep in mind
+         * @description One line, at most 280 characters. Keys, passwords and seed phrases are refused (code not_kept). At most 50 notes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemoryNoteInput"];
+                };
+            };
+            responses: {
+                /** @description Note */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MemoryItem"];
+                    };
+                };
+                /** @description Invalid, refused or too many notes */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/memory/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a note
+         * @description Only notes are editable; anything else is 400 read_only with where to change it.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MemoryNoteInput"];
+                };
+            };
+            responses: {
+                /** @description Note */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MemoryItem"];
+                    };
+                };
+                /** @description Read only or invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Note not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Remove a note; the agent stops using it from the next message
+         * @description Only notes are removable; anything else is 400 read_only with where to change it.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Read only */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Note not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/positions/{id}/close/checkin": {
         parameters: {
             query?: never;
@@ -2771,7 +3056,7 @@ export interface paths {
         };
         /**
          * What matters now, in at most three items, and everything the agent watches for you
-         * @description Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline "Nothing significant has changed." when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades).
+         * @description Built in code from your positions, plans, settings and trade history; no model call. quiet: true with items [] and the headline "Nothing significant has changed." when nothing is material. Items: position_risk (liquidation distance inside your alert level, or much closer than when you last looked), plan (a line, target or horizon newly met since you last looked at the position), funding (a position pays a lot or unusually high funding), exposure (open exposure all on one side or mostly in one coin), pattern (a count from your own history, only with enough trades), watch (a watch you set that fired in the last 24 hours and still holds; tone notice).
          */
         get: {
             parameters: {
@@ -3569,6 +3854,7 @@ export interface components {
         };
         NotableMarkets: {
             as_of: string;
+            /** @description At most 4, held markets first; at most 2 with the tag Volatility about markets you do not hold */
             items: components["schemas"]["NotableMarket"][];
             /** @example Selected for relevance, not predicted returns. */
             note: string;
@@ -4839,13 +5125,13 @@ export interface components {
              */
             generator: "llm" | "template" | null;
             position_id: string | null;
-            /** @description Zero to four cards (at most two facts cards). Always [] for user messages; a template reply about a position carries its facts and position cards. */
+            /** @description Zero to four cards (at most two facts cards and two calc cards, calc first). Always [] for user messages; a template reply about a position carries its facts and position cards; a calculator question carries its calc card either way. */
             cards: components["schemas"]["ChatCard"][];
-            /** @description Zero to two buttons. Always [] for user messages and template replies. */
+            /** @description Zero to two buttons. Always [] for user messages. Template replies carry only confirm_watch and the write_plan of a challenge. */
             actions: components["schemas"]["ChatAction"][];
         };
         /** @description Built by the server from live data (feed and your positions) for markets and positions the reply names. The model never writes these numbers. */
-        ChatCard: components["schemas"]["ChatMarketCard"] | components["schemas"]["ChatPositionCard"] | components["schemas"]["ChatFactsCard"];
+        ChatCard: components["schemas"]["ChatMarketCard"] | components["schemas"]["ChatPositionCard"] | components["schemas"]["ChatFactsCard"] | components["schemas"]["ChatCalcCard"];
         ChatMarketCard: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -4913,6 +5199,44 @@ export interface components {
             /** @description A profit, loss or money result: leave it out while the trader hides P&L */
             pnl?: boolean;
         };
+        /** @description A calculator table (the same object POST /agent/calc returns, with type "calc"), from a calculation the agent ran in code for this reply. A snapshot at as_of. */
+        ChatCalcCard: components["schemas"]["CalcResult"] & {
+            /** @enum {string} */
+            type: "calc";
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "calc";
+        };
+        CalcRow: {
+            label: string;
+            /** @description Formatted, one per column */
+            cells: string[];
+            /**
+             * @description warn: liquidated at this row; notice: inside your liquidation alert level
+             * @enum {string}
+             */
+            tone?: "calm" | "notice" | "warn";
+            /** @description A profit or loss row: left out by the server while you hide P&L */
+            pnl?: boolean;
+        };
+        CalcResult: {
+            as_of: string;
+            /** @enum {string} */
+            kind: "compare_leverage" | "partial_close" | "funding_cost" | "stress";
+            /** @example SOL long with $100 margin */
+            title: string;
+            /** @description Headers of the cells, one per cell (the row label column has no header) */
+            columns: string[];
+            rows: components["schemas"]["CalcRow"][];
+            /**
+             * @description The assumptions
+             * @example Before fees and funding.
+             */
+            note: string;
+        };
         ChatAction: components["schemas"]["ChatOpenMarketAction"] | components["schemas"]["ChatDraftOrderAction"] | components["schemas"]["ChatWritePlanAction"] | components["schemas"]["ChatConfirmWatchAction"];
         ChatOpenMarketAction: {
             /**
@@ -4938,7 +5262,7 @@ export interface components {
             leverage: number | null;
             margin_usd: number | null;
         };
-        /** @description For one of your open positions that has no plan */
+        /** @description For one of your open positions: write a plan (no plan yet), or "Turn this into a plan" with a draft */
         ChatWritePlanAction: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -4947,6 +5271,15 @@ export interface components {
             type: "write_plan";
             label: string;
             position_id: string;
+            draft?: components["schemas"]["WritePlanDraft"];
+        };
+        /** @description Challenge my plan: a plan drafted from what the trader said, to prefill the plan sheet. Saved only by PUT /positions/{id}/thesis after the trader confirms. */
+        WritePlanDraft: {
+            /** @description The plan in the trader's own words */
+            text: string;
+            /** @description Conditions taken from those words only (no suggested levels) */
+            wrong_if: components["schemas"]["InvalidationInput"][];
+            hold_hours: number | null;
         };
         /** @description You asked to be told about something: what sine understood, as a card to confirm. Saved only when the app posts it to POST /watches (text, rule, summary) */
         ChatConfirmWatchAction: {
@@ -4975,6 +5308,10 @@ export interface components {
             /** @description Position the question is about, if any (ignored when it is not one of yours) */
             position_id?: string;
             chart?: components["schemas"]["ChatChartSelection"];
+            /** @description Challenge my plan: list what the plan of `position_id` (or the plan in `plan_text`) does not say, each from a check in code, as questions. Also recognised from the message ("challenge my plan", "what am I missing"). No model call. */
+            challenge?: boolean;
+            /** @description A drafted plan in your words, for challenge (otherwise the words after "challenge my plan" are used) */
+            plan_text?: string;
         };
         /** @description A range the trader selected on the chart of `market` (needs `market`). The server loads those candles and gives them to the agent, so "What happened during this candle?" needs no times typed. The answer separates what the data shows, a possible reading and what is unknown. */
         ChatChartSelection: {
@@ -4990,6 +5327,81 @@ export interface components {
              * @description End of the selected range, ISO 8601
              */
             to: string;
+        };
+        CalcRequest: components["schemas"]["CalcCompareLeverage"] | components["schemas"]["CalcPartialClose"] | components["schemas"]["CalcFundingCost"] | components["schemas"]["CalcStress"];
+        CalcCompareLeverage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "compare_leverage";
+            /** @example SOL */
+            market: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            margin_usd: number;
+            /** @description Up to 4 */
+            leverages: number[];
+        };
+        CalcPartialClose: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "partial_close";
+            /** @description A practice position id (uuid) or a live one (row uuid, or phoenix:0:SOL) */
+            position_id: string;
+            close_pct: number;
+        };
+        /** @description An open position (position_id), or market, side and notional_usd */
+        CalcFundingCost: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "funding_cost";
+            /** @description A practice position id (uuid) or a live one (row uuid, or phoenix:0:SOL) */
+            position_id?: string;
+            market?: string;
+            /** @enum {string} */
+            side?: "long" | "short";
+            notional_usd?: number;
+            hours: number;
+        };
+        /** @description One position, or every open position when position_id is left out (all markets move by the same percent) */
+        CalcStress: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "stress";
+            /** @description A practice position id (uuid) or a live one (row uuid, or phoenix:0:SOL) */
+            position_id?: string;
+            /** @description Price moves of the underlying, percent (+ up, − down); default −10, −5, −2, 2, 5, 10 */
+            moves_pct?: number[];
+        };
+        AgentMemory: {
+            as_of: string;
+            groups: components["schemas"]["MemoryGroup"][];
+        };
+        MemoryGroup: {
+            /** @enum {string} */
+            key: "notes" | "rules" | "plans" | "playbooks" | "watches" | "preferences" | "close_reasons";
+            title: string;
+            items: components["schemas"]["MemoryItem"][];
+        };
+        MemoryItem: {
+            id: string;
+            text: string;
+            /** @description Where it comes from, in words: "Added by you", "You asked in chat", "Saved from a chat", "Settings", "Your plan", "Playbooks", "Watches", "When you closed" */
+            source: string;
+            at: string | null;
+            editable: boolean;
+            removable: boolean;
+        };
+        MemoryNoteInput: {
+            /** @example I only trade majors. */
+            text: string;
         };
         CloseCheckin: {
             position_id: string;
@@ -5096,7 +5508,7 @@ export interface components {
         OverviewItem: {
             id: string;
             /** @enum {string} */
-            kind: "position_risk" | "plan" | "exposure" | "funding" | "pattern";
+            kind: "position_risk" | "plan" | "watch" | "exposure" | "funding" | "pattern";
             /** @enum {string} */
             tone: "calm" | "notice" | "warn";
             /** @example Position risk */

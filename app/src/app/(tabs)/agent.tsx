@@ -44,6 +44,20 @@
  * chat as usual. A chat reply can carry the same card (a `confirm_watch`
  * action).
  *
+ * Calculators: with a position open, some suggestion chips ask a
+ * calculator ("What if I close half?", "Compare leverage", "Stress test";
+ * api/calc.ts), taking the place of questions they answer, so there are never
+ * more chips than before. A chip's table (POST /agent/calc, worked out in
+ * code) arrives as the agent's answer, a small table (chat/CalcCard); a
+ * missing route or a failure asks the chat the same question. A chat reply
+ * that used a calculator carries the same table as a card.
+ *
+ * Plans: a position card with a plan offers "Challenge my plan" once per
+ * position (chatThread.challengeHosts): it asks the agent what the plan does
+ * not say, about that position. A reply can carry "Turn this into a plan"
+ * (a write_plan action with a draft): it opens the plan sheet here filled in
+ * with the draft; nothing is saved until the trader saves it there.
+ *
  * The header's "…" menu holds "Clear conversation" (chat only: alerts, plans
  * and saved notes stay). A "jump to latest" button appears when the reader
  * has scrolled up.
@@ -55,9 +69,10 @@ import { KeyboardChatScrollView, KeyboardStickyView } from "react-native-keyboar
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../api/client";
-import { useChat, type ThreadMessage } from "../../api/chat";
-import { planMarket, type ChatAction } from "../../api/chatContent";
-import { alertStates, clockTime, hasFigures, planHosts, starterKeys, type AlertState } from "../../api/chatThread";
+import { calcChips, runCalc, withCalcChips, type CalcChip } from "../../api/calc";
+import { prepareQuestion, useChat, type ThreadMessage } from "../../api/chat";
+import { planMarket, type CalcResult, type ChatAction, type PlanDraft } from "../../api/chatContent";
+import { alertStates, challengeHosts, clockTime, hasFigures, planHosts, starterKeys, type AlertState } from "../../api/chatThread";
 import type { Overview, OverviewAction } from "../../api/overview";
 import { draftWatch, looksLikeWatch, type WatchDraft } from "../../api/watches";
 import type { AgentMessage } from "../../api/types";
@@ -66,15 +81,17 @@ import { OverviewCards, useNotable, useOverview } from "../../components/AgentBr
 import type { Notable } from "../../api/notable";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
+import { CalcCard } from "../../components/chat/CalcCard";
 import { Composer } from "../../components/chat/Composer";
 import { useTabBarSpace } from "../../components/TabBar";
 import { WatchConfirm } from "../../components/WatchConfirm";
 import { ReplyActions, ReplyCards, type ActionHandlers } from "../../components/chat/ReplyExtras";
 import { ConfirmDialog, useToast } from "../../components/overlays";
 import { EmptyState } from "../../components/Positions";
+import { ThesisSheet, type PlanTarget } from "../../components/ThesisSheet";
 import { LinkButton, T } from "../../components/primitives";
 import { Loading } from "../../components/status";
-import { Arrive, PressableScale } from "../../lib/motion";
+import { Arrive, haptic, PressableScale } from "../../lib/motion";
 import { draftOrderParams } from "../../lib/orderPrefill";
 import { useAccount } from "../../session/AccountProvider";
 import { useAgentFeed } from "../../session/AgentFeedProvider";
@@ -84,7 +101,9 @@ import { color as C, elevation, radius, space } from "../../theme/tokens";
 
 type Item =
   | { kind: "alert"; key: string; at: number; m: AgentMessage; state: AlertState }
-  | { kind: "chat"; key: string; at: number; m: ThreadMessage; plans: string }
+  | { kind: "chat"; key: string; at: number; m: ThreadMessage; plans: string; challenges: string; drafts: string }
+  | { kind: "calcAsk"; key: string; at: number; m: ThreadMessage }
+  | { kind: "calcResult"; key: string; at: number; c: CalcResult }
   | { kind: "greeting"; key: string }
   | { kind: "overview"; key: string; at: number; o: Overview; notable: Notable | null }
   | { kind: "typing"; key: string }
@@ -106,6 +125,8 @@ const MARKET_STARTERS = (market: string, held: boolean) => [
   s("chat.starter4", { market }),
   s("chat.mStarterFunding", { market }),
 ];
+/** At most this many chips after a reply (the agent gives up to three). */
+const MAX_CHIPS_AFTER = 3;
 /** Ready questions already sent, by ask key: each is sent once, even if this screen mounts again. */
 const sentAsks = new Set<string>();
 const time = (iso: string) => {
@@ -117,6 +138,7 @@ const time = (iso: string) => {
 type RowActions = {
   detail: (m: AgentMessage) => void;
   writePlan: (positionId: string, market: string) => void;
+  challenge: (positionId: string, market: string) => void;
   dismiss: (id: string) => void;
   retry: (id: string) => void;
   openMarket: (market: string) => void;
@@ -131,7 +153,9 @@ const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActi
   if (a.item === b.item) return true;
   if (a.item.key !== b.item.key || a.item.kind !== b.item.kind) return false;
   if (a.item.kind === "alert" && b.item.kind === "alert") return a.item.m === b.item.m && a.item.state === b.item.state;
-  if (a.item.kind === "chat" && b.item.kind === "chat") return a.item.m === b.item.m && a.item.plans === b.item.plans;
+  if (a.item.kind === "chat" && b.item.kind === "chat") return a.item.m === b.item.m && a.item.plans === b.item.plans && a.item.challenges === b.item.challenges && a.item.drafts === b.item.drafts;
+  if (a.item.kind === "calcAsk" && b.item.kind === "calcAsk") return a.item.m === b.item.m;
+  if (a.item.kind === "calcResult" && b.item.kind === "calcResult") return a.item.c === b.item.c;
   if (a.item.kind === "loadError" && b.item.kind === "loadError") return a.item.retry === b.item.retry;
   if (a.item.kind === "overview" && b.item.kind === "overview") return a.item.o === b.item.o && a.item.notable === b.item.notable;
   if (a.item.kind === "watchAsk" && b.item.kind === "watchAsk") return a.item.m === b.item.m;
@@ -146,9 +170,15 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
       return <AlertBubble m={item.m} state={item.state} onPress={() => on.detail(item.m)} onOpen={on.openMarket} onDismiss={() => on.dismiss(item.m.id)} />;
     case "chat": {
       if (item.m.role === "user") return <UserBubble m={item.m} onRetry={item.m.state === "failed" ? () => on.retry(item.m.id) : undefined} />;
-      const planFor = item.plans ? item.plans.split("|") : [];
-      // the words are a snapshot: an answer with figures says when it was written (a facts card carries its own time)
-      const stamp = hasFigures(item.m.text) && !item.m.cards.some((c) => c.type === "facts") ? clockTime(item.m.created_at) : "";
+      // a reply with a drafted plan for a position offers that, not a blank "Write a plan" too
+      const drafted = new Set(item.m.actions.flatMap((a) => (a.type === "write_plan" && a.draft ? [a.position_id] : [])));
+      const planFor = item.plans ? item.plans.split("|").filter((id) => !drafted.has(id)) : [];
+      const challengeFor = item.challenges ? item.challenges.split("|") : [];
+      // a drafted plan shows while its position is open (known from the row's own data, so the memoised row redraws)
+      const base = on.handlersFor(item.m);
+      const handlers: ActionHandlers = { can: (a) => (a.type === "write_plan" && a.draft ? item.drafts.split("|").includes(a.position_id) : base.can(a)), run: base.run };
+      // the words are a snapshot: an answer with figures says when it was written (a facts or calculator card carries its own time)
+      const stamp = hasFigures(item.m.text) && !item.m.cards.some((c) => c.type === "facts" || c.type === "calc") ? clockTime(item.m.created_at) : "";
       // a watch the agent understood from the conversation: confirmed on its own card, never a pill
       const toConfirm = item.m.actions.find((a) => a.type === "confirm_watch");
       return (
@@ -159,8 +189,16 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
           footer={
             item.m.cards.length > 0 || item.m.actions.length > 0 ? (
               <>
-                <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={on.openMarket} planFor={planFor} onWritePlan={on.writePlan} />
-                <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={on.handlersFor(item.m)} planFor={planFor} cards={item.m.cards} />
+                <ReplyCards
+                  cards={item.m.cards}
+                  fresh={item.m.fresh}
+                  onOpenMarket={on.openMarket}
+                  planFor={planFor}
+                  onWritePlan={on.writePlan}
+                  challengeFor={challengeFor}
+                  onChallenge={on.challenge}
+                />
+                <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={handlers} planFor={planFor} cards={item.m.cards} />
                 {toConfirm?.type === "confirm_watch" && <WatchConfirm id={`c:${item.m.id}`} draft={toConfirm.watch} />}
               </>
             ) : undefined
@@ -168,6 +206,19 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
         />
       );
     }
+    case "calcAsk":
+      return <UserBubble m={item.m} />;
+    case "calcResult":
+      return (
+        <AgentBubble
+          text=""
+          footer={
+            <Arrive small>
+              <CalcCard c={item.c} />
+            </Arrive>
+          }
+        />
+      );
     case "greeting":
       return <AgentBubble text={s("chat.greeting")} />;
     case "overview":
@@ -233,6 +284,11 @@ export default function AgentTab() {
   const [watchMode, setWatchMode] = useState(false);
   const [focusSignal, setFocusSignal] = useState(0);
   const [drafting, setDrafting] = useState(false);
+  // calculator chips asked here: the question, then (once worked out) its table; kept for this screen's life
+  const [calcTurns, setCalcTurns] = useState<{ id: string; at: number; m: ThreadMessage; c: CalcResult | null }[]>([]);
+  const [calcBusy, setCalcBusy] = useState(false);
+  // "Turn this into a plan": the plan sheet, filled in with the draft
+  const [planSheet, setPlanSheet] = useState<{ target: PlanTarget; mode: "new" | "edit"; draft: PlanDraft } | null>(null);
   useFocusEffect(useCallback(() => setVisitAt(Date.now()), []));
 
   // A plain list that follows the newest message while the reader is at the end
@@ -313,7 +369,7 @@ export default function AgentTab() {
   );
   const endWatchMode = useCallback(() => setWatchMode(false), []);
   const askQ = typeof params.q === "string" && params.q.trim() ? params.q.trim() : null;
-  const canAsk = chat.phase === "ready" && !chat.limited && !chat.typing && !drafting;
+  const canAsk = chat.phase === "ready" && !chat.limited && !chat.typing && !drafting && !calcBusy;
   useEffect(() => {
     if (!askKey || !askQ || !canAsk || sentAsks.has(askKey)) return;
     sentAsks.add(askKey);
@@ -330,13 +386,27 @@ export default function AgentTab() {
     const { shown, state } = alertStates((feed.data?.messages ?? []).filter((m) => !m.dismissed_at && !gone.has(m.id)), openKnown);
     const alerts = shown.map<Item>((m) => ({ kind: "alert", key: `a:${m.id}`, at: time(m.created_at), m, state: state.get(m.id) ?? "current" }));
     const hosts = planHosts(chatMsgs, openKnown);
-    const said = chatMsgs.map<Item>((m) => ({ kind: "chat", key: `c:${m.id}`, at: time(m.created_at), m, plans: (hosts.get(m.id) ?? []).join("|") }));
+    const challenged = challengeHosts(chatMsgs, openKnown);
+    const said = chatMsgs.map<Item>((m) => ({
+      kind: "chat",
+      key: `c:${m.id}`,
+      at: time(m.created_at),
+      m,
+      plans: (hosts.get(m.id) ?? []).join("|"),
+      challenges: (challenged.get(m.id) ?? []).join("|"),
+      // drafted plans whose position is open: the row redraws when that becomes known
+      drafts: m.actions.flatMap((a) => (a.type === "write_plan" && a.draft && openKnown?.some((p) => p.id === a.position_id) ? [a.position_id] : [])).join("|"),
+    }));
     const watched = watchTurns.flatMap<Item>((w) => [
       { kind: "watchAsk", key: `wa:${w.id}`, at: w.at, m: w.m },
       ...(w.draft ? [{ kind: "watchDraft" as const, key: `wd:${w.id}`, at: w.at + 1, id: w.id, draft: w.draft }] : []),
       ...(w.note ? [{ kind: "watchNote" as const, key: `wn:${w.id}`, at: w.at + 1, note: w.note }] : []),
     ]);
-    const all: Item[] = [...alerts, ...said, ...watched].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
+    const calced = calcTurns.flatMap<Item>((k) => [
+      { kind: "calcAsk", key: `ka:${k.id}`, at: k.at, m: k.m },
+      ...(k.c ? [{ kind: "calcResult" as const, key: `kr:${k.id}`, at: k.at + 1, c: k.c }] : []),
+    ]);
+    const all: Item[] = [...alerts, ...said, ...watched, ...calced].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
     // the overview has something to show: a finding, positions to be quiet about, a list of what is watched, notable markets
     const o = overview.data;
     const n = notable.data;
@@ -346,11 +416,11 @@ export default function AgentTab() {
       all.sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
     } else if (chat.phase === "ready" && !hasChat) all.push({ kind: "greeting", key: "greeting" });
     if (chat.phase === "unavailable" && feed.data && alerts.length === 0) all.push({ kind: "quiet", key: "quiet" });
-    if (chat.typing || drafting) all.push({ kind: "typing", key: "typing" });
+    if (chat.typing || drafting || calcBusy) all.push({ kind: "typing", key: "typing" });
     if (chat.phase === "error") all.push({ kind: "loadError", key: "loadError", retry: chat.reload });
     else if (chat.phase === "unavailable" && !feed.data && feed.error) all.push({ kind: "loadError", key: "loadError", retry: feed.refresh });
     return all;
-  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown, overview.data, notable.data, visitAt, watchTurns, drafting]);
+  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown, overview.data, notable.data, visitAt, watchTurns, drafting, calcTurns, calcBusy]);
 
   const dismiss = (id: string) => {
     setGone((g) => new Set(g).add(id));
@@ -367,11 +437,16 @@ export default function AgentTab() {
 
   // the buttons under a reply; a plan needs to know its market (from the reply's own cards or the open positions)
   const handlersFor = (m: ThreadMessage): ActionHandlers => ({
-    can: (a: ChatAction) => a.type !== "confirm_watch" && (a.type !== "write_plan" || planMarket(a, m.cards, open) !== null),
+    can: (a: ChatAction) =>
+      a.type !== "confirm_watch" && (a.type !== "write_plan" || (a.draft ? open.some((p) => p.id === a.position_id) : planMarket(a, m.cards, open) !== null)),
     run: (a: ChatAction) => {
       if (a.type === "open_market") openMarket(a.symbol);
       else if (a.type === "draft_order") router.push({ pathname: "/order/[symbol]", params: draftOrderParams(a) as { symbol: string } });
-      else if (a.type === "write_plan") {
+      else if (a.type === "write_plan" && a.draft) {
+        // the plan sheet, filled in; saved only from the sheet
+        const p = open.find((x) => x.id === a.position_id);
+        if (p) setPlanSheet({ target: { id: p.id, market: p.market, side: p.side, entry_price: p.entry_price }, mode: p.has_thesis ? "edit" : "new", draft: a.draft });
+      } else if (a.type === "write_plan") {
         const market = planMarket(a, m.cards, open);
         if (market) router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: a.position_id } });
       }
@@ -381,6 +456,15 @@ export default function AgentTab() {
   // rows call through a ref, so their callbacks stay the same object and memo holds
   const latest = useRef<RowActions | null>(null);
   const writePlan = (positionId: string, market: string) => router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: positionId } });
+  // "Challenge my plan": asked about that position (the request carries it)
+  const challenge = (positionId: string, market: string) => {
+    if (!canAsk) return;
+    const q = s("chat.challengeQ", { market });
+    prepareQuestion(q, market, { position_id: positionId });
+    atEnd.current = true;
+    setWatchMode(false);
+    send(q, market);
+  };
   // an item's question is asked here; a market opens
   const overviewAction = (a: OverviewAction) => {
     if (a.type === "open_market") openMarket(a.symbol);
@@ -391,7 +475,7 @@ export default function AgentTab() {
     setWatchMode(true);
     setFocusSignal((n) => n + 1);
   };
-  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan, overviewAction, watchFor };
+  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan, challenge, overviewAction, watchFor };
   useLayoutEffect(() => {
     latest.current = actionsNow;
   });
@@ -399,10 +483,15 @@ export default function AgentTab() {
     () => ({
       detail: (m) => latest.current?.detail(m),
       writePlan: (id, market) => latest.current?.writePlan(id, market),
+      challenge: (id, market) => latest.current?.challenge(id, market),
       dismiss: (id) => latest.current?.dismiss(id),
       retry: (id) => latest.current?.retry(id),
       openMarket: (market) => latest.current?.openMarket(market),
-      handlersFor: (m) => latest.current?.handlersFor(m) ?? { can: () => false, run: () => {} },
+      // read when used: on the thread's first render the screen's handlers are not set yet, and a memoised row would keep a "no"
+      handlersFor: (m) => ({
+        can: (a) => (latest.current ? latest.current.handlersFor(m).can(a) : a.type !== "confirm_watch"),
+        run: (a) => latest.current?.handlersFor(m).run(a),
+      }),
       overviewAction: (a) => latest.current?.overviewAction(a),
       watchFor: () => latest.current?.watchFor(),
     }),
@@ -420,16 +509,55 @@ export default function AgentTab() {
           : null;
   // a fresh ask from a market: that market's starters; then the agent's own follow-ups; an empty thread: the starters
   const heldAbout = !!about && open.some((p) => p.market === about);
-  const chips = useMemo(
-    () =>
-      chat.phase !== "ready" || chat.typing || chat.limited || drafting
-        ? []
-        : about && askUsed !== askKey && !askQ
-          ? MARKET_STARTERS(about, heldAbout)
-          : hasChat
-            ? chat.suggestions
-            : STARTERS(open[0] ?? null),
-    [chat.phase, chat.typing, chat.limited, drafting, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, open],
+  // the calculators, for the position the screen is about (else the newest one)
+  const calcFor = (about ? open.find((p) => p.market === about) : null) ?? open[0] ?? null;
+  const calcs = useMemo(() => calcChips(calcFor, open.length, (k) => s(k)), [calcFor, open.length]);
+  const [ranCalc, setRanCalc] = useState<Set<string>>(new Set());
+  const chips = useMemo(() => {
+    if (chat.phase !== "ready" || chat.typing || chat.limited || drafting || calcBusy) return [];
+    // a calculator takes the place of a question it answers, never adds a chip; one asked already gives its place back
+    const fresh = calcs.filter((c) => !ranCalc.has(c.question));
+    if (about && askUsed !== askKey && !askQ) {
+      const m = MARKET_STARTERS(about, heldAbout);
+      return heldAbout ? withCalcChips(m, fresh, [s("chat.starter4", { market: about }), s("chat.mStarterFunding", { market: about })], m.length) : m;
+    }
+    // after a reply: the agent's questions first; a calculator not asked yet fills an empty place
+    if (hasChat) return chat.suggestions.length > 0 ? withCalcChips(chat.suggestions, fresh, [], MAX_CHIPS_AFTER) : [];
+    const first = STARTERS(open[0] ?? null);
+    return withCalcChips(first, fresh, [s("chat.sMove1"), s("chat.sFundingCost")], first.length);
+  }, [chat.phase, chat.typing, chat.limited, drafting, calcBusy, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, open, calcs, ranCalc]);
+
+  // a calculator chip: its table straight from the calculator; no route or a failure asks the chat instead
+  const askCalc = (c: CalcChip) => {
+    const id = `k-${Date.now()}`;
+    const m: ThreadMessage = { id, role: "user", text: c.question, created_at: new Date().toISOString(), generator: null, position_id: c.position_id, cards: [], actions: [] };
+    atEnd.current = true;
+    setWatchMode(false);
+    if (about) setAskUsed(askKey);
+    setRanCalc((r) => new Set(r).add(c.question));
+    setCalcTurns((ts) => [...ts, { id, at: Date.now(), m, c: null }]);
+    setCalcBusy(true);
+    runCalc(c.request)
+      .then((res) => setCalcTurns((ts) => ts.map((x) => (x.id === id ? { ...x, c: res } : x))))
+      .catch(() => {
+        setCalcTurns((ts) => ts.filter((x) => x.id !== id));
+        prepareQuestion(c.question, c.market, { position_id: c.position_id });
+        send(c.question, c.market);
+      })
+      .finally(() => setCalcBusy(false));
+  };
+  const latestAskCalc = useRef<((c: CalcChip) => void) | null>(null);
+  useLayoutEffect(() => {
+    latestAskCalc.current = askCalc;
+  });
+  // stable while the chips are the same, so the memoised composer does not re-render
+  const pickChip = useCallback(
+    (q: string) => {
+      const c = calcs.find((x) => x.question === q);
+      if (c) latestAskCalc.current?.(c);
+      else sendChat(q);
+    },
+    [calcs, sendChat],
   );
 
   return (
@@ -533,11 +661,11 @@ export default function AgentTab() {
           <Composer
             onSend={sendNow}
             disabled={chat.phase !== "ready" || chat.limited}
-            busy={chat.typing || drafting}
+            busy={chat.typing || drafting || calcBusy}
             note={note}
             placeholder={watchMode ? s("watch.placeholder") : about ? s("chat.placeholderAbout", { market: about }) : s("chat.placeholder")}
             chips={chips}
-            onChip={sendChat}
+            onChip={pickChip}
             bottomInset={barSpace}
             focusSignal={focusSignal}
             onBlurEmpty={endWatchMode}
@@ -573,6 +701,20 @@ export default function AgentTab() {
         </View>
       )}
 
+      {planSheet && (
+        <ThesisSheet
+          target={planSheet.target}
+          mode={planSheet.mode}
+          draft={planSheet.draft}
+          onClose={() => setPlanSheet(null)}
+          onSaved={() => {
+            account.refresh();
+            haptic.success();
+            toast({ text: s("thesis.savedToast"), icon: "check", tone: "plain" });
+          }}
+        />
+      )}
+
       <AlertDetailSheet
         m={detail}
         onClose={() => setDetail(null)}
@@ -599,6 +741,8 @@ export default function AgentTab() {
             .then(() => {
               setConfirmClear(false);
               setWatchTurns([]);
+              setCalcTurns([]);
+              setRanCalc(new Set());
             })
             .catch(() => setClearError(s("chat.clearFailed")))
             .finally(() => setClearing(false));

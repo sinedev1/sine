@@ -319,6 +319,26 @@ export class MarketService {
     return out;
   }
 
+  /**
+   * Median funding over sine's own recorded 30-day history, in the rate CoinGecko reports (percent
+   * per venue interval, not normalized). null under MIN_FUNDING_SAMPLES readings.
+   */
+  async fundingMedian(symbol: string): Promise<{ median_pct: number; samples: number; coverage_days: number } | null> {
+    const since = new Date(this.now() - FUNDING_LOOKBACK_DAYS * DAY_MS).toISOString();
+    const { rows } = await this.db.query<{ funding_rate: unknown; taken_at: unknown }>(
+      `select funding_rate, taken_at from market_snapshots where asset = $1 and taken_at >= $2 and funding_rate is not null order by taken_at`,
+      [symbol, since],
+    );
+    if (rows.length < MIN_FUNDING_SAMPLES) return null;
+    const xs = rows.map((r) => Number(r.funding_rate)).filter(Number.isFinite).sort((a, b) => a - b);
+    if (!xs.length) return null;
+    const mid = Math.floor(xs.length / 2);
+    const med = xs.length % 2 ? xs[mid]! : (xs[mid - 1]! + xs[mid]!) / 2;
+    const first = new Date(toIso(rows[0]!.taken_at)!).getTime();
+    const last = new Date(toIso(rows[rows.length - 1]!.taken_at)!).getTime();
+    return { median_pct: med, samples: xs.length, coverage_days: (last - first) / DAY_MS };
+  }
+
   /** Percentile of the current funding rate within sine's own recorded 30-day history. */
   async fundingPercentile(symbol: string, currentPct: number | null): Promise<FundingPercentile> {
     const since = new Date(this.now() - FUNDING_LOOKBACK_DAYS * DAY_MS).toISOString();

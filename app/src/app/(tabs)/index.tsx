@@ -26,8 +26,7 @@ import { Lockup } from "../../brand/Logo";
 import { TokenIcon } from "../../brand/TokenIcon";
 import { HiddenValue, ListRow, Segmented, TabPage } from "../../components/controls";
 import { OpenPositionsCard, OpenPositionsHeader } from "../../components/Positions";
-import { TipTag } from "../../components/overlays";
-import { Badge, Chevron, LinkButton, LiveBadge, Pill, T } from "../../components/primitives";
+import { Badge, Chevron, LinkButton, LiveBadge, Pill, QuietTag, T } from "../../components/primitives";
 import { HeroField } from "../../components/surface";
 import { ErrorState, StaleNote } from "../../components/status";
 import { Arrive, CrossFade, RowsSkeleton, SettleText } from "../../lib/motion";
@@ -193,7 +192,8 @@ function MarketRow({ m, first, sort, open }: { m: MarketSummary; first?: boolean
           <T step="small" tone={C.inkSoft} numberOfLines={1} style={{ flexShrink: 1 }}>
             {funding ? payerText(f) : m.name}
           </T>
-          {practice && <TipTag label={s("market.practiceOnly")} text={s("market.practiceOnlyTip")} />}
+          {/* a plain tag: the row is already a button (no button in a button), and the legend under the list explains it */}
+          {practice && <QuietTag label={s("market.practiceOnly")} />}
         </View>
       }
       right={

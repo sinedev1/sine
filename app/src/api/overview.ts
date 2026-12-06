@@ -18,7 +18,8 @@
 import { API_URL, ApiRequestError } from "./client";
 import type { ApiError } from "./types";
 
-export type OverviewKind = "position_risk" | "plan" | "exposure" | "funding" | "pattern";
+/** "watch": one of the trader's own watches fired */
+export type OverviewKind = "position_risk" | "plan" | "exposure" | "funding" | "pattern" | "watch";
 export type OverviewTone = "calm" | "notice" | "warn";
 export type OverviewAction = { type: "open_market"; symbol: string; label: string } | { type: "ask"; prompt: string; label: string };
 
@@ -41,7 +42,7 @@ export type Overview = {
   watching: WatchItem[];
 };
 
-const KINDS: OverviewKind[] = ["position_risk", "plan", "exposure", "funding", "pattern"];
+const KINDS: OverviewKind[] = ["position_risk", "plan", "exposure", "funding", "pattern", "watch"];
 const TONES: OverviewTone[] = ["calm", "notice", "warn"];
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);

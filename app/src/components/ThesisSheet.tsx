@@ -57,10 +57,14 @@ function prePlanConds(wrong: WrongIf | null, target: PlanTarget): Cond[] {
   return [];
 }
 
+/** A drafted plan as the chat carries it (api/chatContent PlanDraft). */
+export type PlanDraftInput = { text: string; wrong_if: { type: string; params: Record<string, unknown> }[]; hold_hours: number | null };
+
 export const ThesisSheet = memo(function ThesisSheet({
   target,
   mode,
   prefill,
+  draft,
   onClose,
   onSaved,
 }: {
@@ -68,6 +72,12 @@ export const ThesisSheet = memo(function ThesisSheet({
   mode: "new" | "edit";
   /** new plans only: what was typed on the order screen */
   prefill?: PrePlan | null;
+  /**
+   * A plan drafted in the chat from the trader's words: the sheet opens with it
+   * filled in (words, lines, how long), nothing saved until "Save the plan".
+   * Replaces a saved plan's words and lines; a saved target price is kept.
+   */
+  draft?: PlanDraftInput | null;
   onClose: () => void;
   onSaved?: (t: Thesis) => void;
 }) {
@@ -85,12 +95,23 @@ export const ThesisSheet = memo(function ThesisSheet({
 
   const targetId = target?.id ?? null;
   // read once when the sheet opens (the caller keeps it until the sheet closes)
-  const [carried] = useState(() => (mode === "new" && prefill && target ? { why: prefill.why.trim(), conds: prePlanConds(prefill.wrong, target) } : null));
+  const [carried] = useState(() =>
+    draft && target
+      ? {
+          why: draft.text.trim(),
+          conds: draft.wrong_if.map((w) => ({ key: key(), type: w.type as InvalidationType, params: w.params, on: true, mine: w.type === "price_level" })),
+          days: draft.hold_hours ? Math.max(1, Math.round(draft.hold_hours / 24)) : null,
+          drafted: true,
+        }
+      : mode === "new" && prefill && target
+        ? { why: prefill.why.trim(), conds: prePlanConds(prefill.wrong, target), days: null, drafted: false }
+        : null,
+  );
   // load the saved plan when editing
   useEffect(() => {
     setStep("why");
     setReasoning(carried?.why ?? "");
-    setDays(null);
+    setDays(carried?.days ?? null);
     setTargetPrice(null);
     setConds(carried?.conds ?? []);
     setSuggested(false);
@@ -102,6 +123,9 @@ export const ThesisSheet = memo(function ThesisSheet({
       .thesis(targetId)
       .then(({ thesis }) => {
         if (!thesis) return;
+        setTargetPrice(thesis.target ?? null);
+        // a drafted plan keeps its own words and lines
+        if (carried) return;
         setReasoning(thesis.reasoning);
         setDays(thesis.horizon?.days ? Math.round(thesis.horizon.days) : 0);
         setTargetPrice(thesis.target ?? null);
@@ -157,7 +181,7 @@ export const ThesisSheet = memo(function ThesisSheet({
     setError(null);
     setStep("wrong");
     // suggest once from the words; a choice carried from the order screen does not stop it
-    if (conds.length === 0 || (carried && !suggested)) void suggest();
+    if (conds.length === 0 || (carried && !carried.drafted && !suggested)) void suggest();
   };
 
   const save = async () => {

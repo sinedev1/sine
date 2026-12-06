@@ -443,7 +443,8 @@ export default function SettingsScreen() {
           label={kind === "practice" ? s("acct.practice") : s("acct.phantom")}
           line={
             <T step="small" tone={C.inkSoft} figures>
-              {`${wallet?.address.slice(0, 4)}…${wallet?.address.slice(-4)} · ${kind === "practice" ? s("acct.practiceLine") : s("acct.phantomLine")}`}
+              {/* the row's title already names the wallet: the line is its address and, for practice, what that means */}
+              {`${wallet?.address.slice(0, 4)}…${wallet?.address.slice(-4)}${kind === "practice" ? ` · ${s("acct.practiceLine")}` : ""}`}
             </T>
           }
           below={

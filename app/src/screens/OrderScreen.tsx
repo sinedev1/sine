@@ -297,7 +297,7 @@ export function OrderScreen({
     line =
       pos?.liquidation_price != null ? (
         <T testID="quote-line" step="small" tone={C.ink} figures style={{ textAlign: "center" }}>
-          {s("order.summary", { size: sizeText(symbol, pos.size), asset: symbol, price: priceText(symbol, pos.liquidation_price) })}
+          {s("order.summaryFilled", { size: sizeText(symbol, pos.size), asset: symbol, price: priceText(symbol, pos.liquidation_price) })}
         </T>
       ) : null;
   } else if (phase === "review" && preview) {
@@ -349,7 +349,6 @@ export function OrderScreen({
           flow={openFlow}
           symbol={symbol}
           side={side}
-          amplitude={amplitude}
           tight={L.bottomH < 420}
           bottomH={L.bottomH}
           preview={preview}
@@ -641,7 +640,6 @@ function ReviewPanel({
   flow,
   symbol,
   side,
-  amplitude,
   tight,
   bottomH,
   preview,
@@ -655,7 +653,6 @@ function ReviewPanel({
   flow: OpenFlow;
   symbol: string;
   side: Side;
-  amplitude: number;
   tight: boolean;
   bottomH: number;
   preview: OrderPreview | null;
@@ -701,7 +698,6 @@ function ReviewPanel({
         <View style={{ padding: tight ? space[3] : space[4], paddingVertical: tight ? space[1] : space[2], borderRadius: radius.lg, backgroundColor: C.shell }}>
           <Figure first tight={tight} label={s("ticket.size")} value={q ? `${sizeText(symbol, q.size)} ${symbol}` : dash} />
           <Figure tight={tight} label={s("flow.value")} value={q ? money(q.notional_usd) : dash} />
-          <Figure tight={tight} label={s("ticket.amplitude")} value={`${q?.leverage ?? amplitude}×`} />
           <Figure tight={tight} label={s("flow.entry")} value={q ? priceText(symbol, q.est_fill_price) : dash} />
           <Figure tight={tight} label={s("flow.liquidation")} value={q ? priceText(symbol, q.liquidation_price) : dash} />
           <Figure tight={tight} label={s("ticket.fee")} value={q ? money(q.fee_usd) : dash} />
@@ -765,7 +761,8 @@ function Understand({ preview, bottomH, tight, hidePnl }: { preview: OrderPrevie
           {s("preview.title")}
         </T>
         {/* alone, the exposure is the position value just above; with other positions open, the account's total after this order */}
-        {preview.account && preview.account.exposure_before_usd > 0 ? (
+        {/* the account line below already gives the exposure after this order: the total shows only without it */}
+        {preview.account && preview.account.exposure_before_usd > 0 && !line ? (
           <T step="small" tone={C.inkSoft} figures numberOfLines={1}>
             {s("preview.exposure", { amount: money(preview.account.exposure_after_usd) })}
           </T>
@@ -908,7 +905,8 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
   const pickPlaybook = (p: Playbook) => plan && void run(`pb:${p.id}`, () => tagPosition(plan.id, p.id));
 
   const title = s("toast.opened", { side: side === "crest" ? "long" : "short", market: waveName(symbol) });
-  const line = pos ? s("flow.doneLine", { size: sizeText(symbol, pos.size), asset: symbol, price: priceText(symbol, pos.entry_price) }) : null;
+  // the size and liquidation are the line under the amount; the mark adds only the entry
+  const line = pos ? s("flow.doneEntry", { price: priceText(symbol, pos.entry_price) }) : null;
   const liquidation = pos?.liquidation_price ?? null;
   const facts = plan ? { ...plan, leverage: pos?.leverage ?? null, liquidation } : null;
 

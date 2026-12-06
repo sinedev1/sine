@@ -96,7 +96,8 @@ export const NotableSchema = z
           })
           .openapi('NotableMarket'),
       )
-      .max(6),
+      .max(4)
+      .openapi({ description: 'At most 4, held markets first; at most 2 with the tag Volatility about markets you do not hold' }),
     note: z.string().openapi({ example: 'Selected for relevance, not predicted returns.' }),
   })
   .openapi('NotableMarkets');

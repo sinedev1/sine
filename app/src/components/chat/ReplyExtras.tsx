@@ -25,6 +25,7 @@ import { useAccount } from "../../session/AccountProvider";
 import { useHidden } from "../../session/SessionProvider";
 import { SideTag, toSide } from "../Positions";
 import { ring, T } from "../primitives";
+import { CalcCard } from "./CalcCard";
 
 type St = { pressed?: boolean; hovered?: boolean; focused?: boolean };
 
@@ -166,9 +167,10 @@ export function CardButton({ label, icon, hint, onPress, testID }: { label: stri
  * positions the app polls, not from when the reply was written (the reply's
  * words and facts card are the snapshot). A position no longer open says so
  * and keeps the figures it had, muted. Never P&L.
- * `plan`: this card hosts the thread's one "Write a plan" for the position.
+ * `plan`: this card hosts the thread's one "Write a plan" for the position;
+ * `challenge`: its one "Challenge my plan" (the position has a plan).
  */
-function PositionCardView({ c, onOpen, onPlan }: { c: PositionCard; onOpen: (symbol: string) => void; onPlan?: () => void }) {
+function PositionCardView({ c, onOpen, onPlan, onChallenge }: { c: PositionCard; onOpen: (symbol: string) => void; onPlan?: () => void; onChallenge?: () => void }) {
   const { open, portfolio } = useAccount();
   const live = open.find((p) => p.id === c.position_id) ?? null;
   const known = !!portfolio.data;
@@ -180,6 +182,7 @@ function PositionCardView({ c, onOpen, onPlan }: { c: PositionCard; onOpen: (sym
   const sideWord = c.side === "long" ? s("pos.onCrest") : s("pos.inTrough");
   const lev = Number.isInteger(leverage) ? leverage : Math.round(leverage * 10) / 10;
   const showPlan = !!onPlan && !!live && !live.has_thesis;
+  const showChallenge = !!onChallenge && !!live && live.has_thesis;
   return (
     <View testID={`chat-card-position-${c.position_id}`} style={{ borderRadius: radius.lg, backgroundColor: C.shell, ...elevation.raised }}>
       <PressableScale
@@ -218,8 +221,10 @@ function PositionCardView({ c, onOpen, onPlan }: { c: PositionCard; onOpen: (sym
       </PressableScale>
       {!closed && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingHorizontal: space[3], paddingBottom: space[3], paddingTop: 2 }}>
-          <CardButton testID="chat-card-view" label={s("chat.viewPosition")} hint={s("chat.viewPositionHint")} onPress={() => onOpen(c.market)} />
+          {/* the card itself opens the position: with "Challenge my plan" beside it the two would not fit on one line */}
+          {!showChallenge && <CardButton testID="chat-card-view" label={s("chat.viewPosition")} hint={s("chat.viewPositionHint")} onPress={() => onOpen(c.market)} />}
           {showPlan && <CardButton testID="chat-action-write_plan" icon="plan" label={s("chat.writePlan")} hint={s("chat.actionPlanHint")} onPress={onPlan!} />}
+          {showChallenge && <CardButton testID="chat-card-challenge" icon="plan" label={s("chat.challenge")} hint={s("chat.challengeHint")} onPress={onChallenge!} />}
         </View>
       )}
     </View>
@@ -309,6 +314,8 @@ export function ReplyCards({
   onOpenMarket,
   planFor = [],
   onWritePlan,
+  challengeFor = [],
+  onChallenge,
 }: {
   cards: ChatCard[];
   fresh?: boolean;
@@ -316,18 +323,28 @@ export function ReplyCards({
   /** positions this reply shows the thread's one "Write a plan" for */
   planFor?: string[];
   onWritePlan?: (positionId: string, market: string) => void;
+  /** positions this reply shows the thread's one "Challenge my plan" for */
+  challengeFor?: string[];
+  onChallenge?: (positionId: string, market: string) => void;
 }) {
   if (cards.length === 0) return null;
   return (
     <View style={{ gap: space[2] }} accessibilityLabel={s("chat.cards")}>
       {cards.map((c, i) => (
-        <Appear key={`${c.type}:${c.type === "market" ? c.symbol : c.type === "facts" ? `${c.kind}:${c.position_id}` : c.position_id}:${i}`} fresh={fresh} index={i}>
+        <Appear key={`${c.type}:${c.type === "market" ? c.symbol : c.type === "facts" || c.type === "calc" ? `${c.kind}:${"position_id" in c ? c.position_id : ""}` : c.position_id}:${i}`} fresh={fresh} index={i}>
           {c.type === "market" ? (
             <MarketCardView c={c} onOpen={onOpenMarket} />
           ) : c.type === "facts" ? (
             <FactsCardView c={c} />
+          ) : c.type === "calc" ? (
+            <CalcCard c={c} />
           ) : (
-            <PositionCardView c={c} onOpen={onOpenMarket} onPlan={onWritePlan && planFor.includes(c.position_id) ? () => onWritePlan(c.position_id, c.market) : undefined} />
+            <PositionCardView
+              c={c}
+              onOpen={onOpenMarket}
+              onPlan={onWritePlan && planFor.includes(c.position_id) ? () => onWritePlan(c.position_id, c.market) : undefined}
+              onChallenge={onChallenge && challengeFor.includes(c.position_id) ? () => onChallenge(c.position_id, c.market) : undefined}
+            />
           )}
         </Appear>
       ))}
@@ -348,7 +365,7 @@ const actionLook = (a: ChatAction): { icon: IconName; tone: string; hint: string
     case "draft_order":
       return { icon: a.side === "long" ? "long" : "short", tone: a.side === "long" ? C.crest : C.trough, hint: s("chat.actionOrderHint") };
     case "write_plan":
-      return { icon: "plan", tone: C.hero, hint: s("chat.actionPlanHint") };
+      return { icon: "plan", tone: C.hero, hint: a.draft ? s("chat.planDraftHint") : s("chat.actionPlanHint") };
     case "confirm_watch":
       return { icon: "eye", tone: C.hero, hint: "" };
   }
@@ -360,7 +377,9 @@ const PILL_LIFT = { ...elevation.raised, shadowOpacity: 0.09, shadowRadius: 8, s
 /**
  * The pill buttons under a reply. "Write a plan" shows here only when this
  * reply hosts the thread's one plan button for that position and has no
- * position card for it (then the card carries it).
+ * position card for it (then the card carries it). A plan drafted from the
+ * conversation ("Turn this into a plan") shows on its reply while the
+ * position is open: it opens the plan sheet filled in.
  */
 export function ReplyActions({
   actions,
@@ -379,7 +398,10 @@ export function ReplyActions({
 }) {
   const onCard = (id: string) => cards.some((c) => c.type === "position" && c.position_id === id);
   // a watch to confirm is its own card (WatchConfirm), never a pill
-  const shown = actions.filter((a) => a.type !== "confirm_watch" && handlers.can(a) && (a.type !== "write_plan" || (planFor.includes(a.position_id) && !onCard(a.position_id))));
+  // a drafted plan ("Turn this into a plan") always shows while its position is open; a plain one once per position
+  const shown = actions.filter(
+    (a) => a.type !== "confirm_watch" && handlers.can(a) && (a.type !== "write_plan" || !!a.draft || (planFor.includes(a.position_id) && !onCard(a.position_id))),
+  );
   if (shown.length === 0) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

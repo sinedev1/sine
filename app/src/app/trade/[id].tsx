@@ -89,7 +89,8 @@ export default function TradeScreen() {
       </Arrive>
       {replay && (
         <Arrive index={2}>
-          <TradeReplay replay={replay} hidePnl={hidden} />
+          {/* funding is already a row of the result card */}
+          <TradeReplay replay={d.funding_usd !== null ? { ...replay, facts: replay.facts.filter((f) => f.label.trim().toLowerCase() !== s("debrief.funding").toLowerCase()) } : replay} hidePnl={hidden} />
         </Arrive>
       )}
       {d.events.length > 0 && (
@@ -174,6 +175,9 @@ function ResultCard({ d, hidden }: { d: Debrief; hidden: boolean }) {
   );
 }
 
+/** Process facts about the plan's line or horizon (the same facts as the "What happened" sentence). */
+const RESTATES_PLAN = /\byour (line|horizon)\b|\bwas reached\b/i;
+
 /**
  * The plan and what happened against it, the process facts, the reason at
  * close; nothing when none of them is there. A closed trade with no reason
@@ -181,7 +185,9 @@ function ResultCard({ d, hidden }: { d: Debrief; hidden: boolean }) {
  */
 function PlanCard({ d, positionId }: { d: Debrief; positionId: string | null }) {
   const reason = d.reason ?? (positionId ? givenReason(positionId) : null);
-  if (!d.plan && d.process.length === 0 && !reason && !positionId) return null;
+  // "What happened" already says how the close stood against the line and the horizon: those facts would repeat it
+  const facts = d.plan && d.what_happened ? d.process.filter((f) => !RESTATES_PLAN.test(f.label)) : d.process;
+  if (!d.plan && facts.length === 0 && !reason && !positionId) return null;
   return (
     <Card testID="trade-plan" style={{ marginTop: space[4] }}>
       {d.plan && (
@@ -212,7 +218,7 @@ function PlanCard({ d, positionId }: { d: Debrief; positionId: string | null }) 
           </T>
         </View>
       )}
-      {d.process.map((f, i) => (
+      {facts.map((f, i) => (
         <View
           key={`${f.label}-${i}`}
           testID="trade-fact"
@@ -227,14 +233,14 @@ function PlanCard({ d, positionId }: { d: Debrief; positionId: string | null }) 
         </View>
       ))}
       {reason ? (
-        <View style={{ paddingVertical: space[3], gap: space[1], borderTopWidth: d.plan || d.process.length > 0 ? 1 : 0, borderTopColor: C.sand }}>
+        <View style={{ paddingVertical: space[3], gap: space[1], borderTopWidth: d.plan || facts.length > 0 ? 1 : 0, borderTopColor: C.sand }}>
           <T step="small" weight="medium" accessibilityRole="header">
             {s("debrief.reason")}
           </T>
           <T step="small">{reason}</T>
         </View>
       ) : positionId ? (
-        <AskReason positionId={positionId} first={!d.plan && d.process.length === 0} />
+        <AskReason positionId={positionId} first={!d.plan && facts.length === 0} />
       ) : null}
     </Card>
   );

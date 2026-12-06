@@ -12,7 +12,9 @@ const MINUS = '−';
 const perHour = (x: number) => `${x < 0 ? MINUS : ''}${Math.abs(x).toFixed(4)}% an hour`;
 
 export const NOTABLE_NOTE = 'Selected for relevance, not predicted returns.';
-export const NOTABLE_MAX = 6;
+export const NOTABLE_MAX = 4;
+/** Volatility items about markets the trader does not hold, at most. */
+export const NOTABLE_MAX_VOLATILITY = 2;
 export const NOTABLE_RULES = {
   /** Funding at or above this percentile of its own 30-day history (or at or below 100 minus it). */
   fundingPercentile: 95,
@@ -98,7 +100,8 @@ function forMarket(m: NotableMarket, held: boolean): Scored[] {
 }
 
 /**
- * At most NOTABLE_MAX items, one per market (its strongest rule), the trader's markets first.
+ * At most NOTABLE_MAX items, one per market (its strongest rule), the trader's markets first, and
+ * at most NOTABLE_MAX_VOLATILITY "Volatility" items about markets they do not hold.
  * liqWarnPct: the trader's own warning level; a held position inside it is a "Your position" item.
  */
 export function notableMarkets(markets: NotableMarket[], positions: NotablePosition[], liqWarnPct: number | null): NotableItem[] {
@@ -123,8 +126,10 @@ export function notableMarkets(markets: NotableMarket[], positions: NotablePosit
       });
     }
   }
+  let volatility = 0;
   return [...best.values()]
     .sort((a, b) => Number(b.held) - Number(a.held) || b.score - a.score || a.symbol.localeCompare(b.symbol))
+    .filter((x) => x.held || x.tag !== 'Volatility' || ++volatility <= NOTABLE_MAX_VOLATILITY)
     .slice(0, NOTABLE_MAX)
     .map(({ score: _s, ...x }) => x);
 }

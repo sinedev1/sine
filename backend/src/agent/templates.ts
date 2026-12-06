@@ -16,7 +16,8 @@ export function fmtPrice(x: number | null | undefined): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return 'n/a';
   // under a dollar: four significant digits, so a coin at 0.00001234 does not read as 0.0000
   const dp = x >= 1000 ? 0 : x >= 10 ? 2 : x >= 1 || x <= 0 ? 4 : Math.min(10, Math.ceil(-Math.log10(x)) + 3);
-  return x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  // Trailing zeros past the cents are dropped: $1.00, not $1.0000; $1.2345 keeps its digits.
+  return x.toLocaleString('en-US', { minimumFractionDigits: Math.min(dp, 2), maximumFractionDigits: dp });
 }
 export function fmtDuration(ms: number): string {
   const h = ms / 3600_000;

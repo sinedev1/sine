@@ -71,7 +71,9 @@ function Funding({ d, summary, position, positionHidden }: { d: MarketDetail | n
   const signed = (v: number) => (v < 0 ? "-" : "") + rateText(v);
   const lines: string[] = [];
 
-  if (onVenue) {
+  // the trader's own position's cost (below) replaces the $100 example
+  const ownEstimate = !!position && onVenue && !positionHidden && n(position.notional_usd) !== null;
+  if (onVenue && !ownEstimate) {
     // the cost of a day: only when the venue says how often it pays
     const perDay = (Math.abs(vRate) / 100) * 100 * (24 / hours);
     if (perDay > 0) lines.push(s(vRate > 0 ? "market.fundingPerDayLongs" : "market.fundingPerDayShorts", { amount: smallMoney(perDay) }));

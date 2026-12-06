@@ -469,7 +469,7 @@ export {
 
 // ---------------------------------------------------------------- overview
 
-export type ItemKind = 'position_risk' | 'plan' | 'exposure' | 'funding' | 'pattern';
+export type ItemKind = 'position_risk' | 'plan' | 'watch' | 'exposure' | 'funding' | 'pattern';
 export type Tone = 'calm' | 'notice' | 'warn';
 export type ItemAction = { type: 'open_market'; symbol: string; label: string } | { type: 'ask'; prompt: string; label: string } | null;
 
@@ -535,7 +535,7 @@ export const OVERVIEW_THRESHOLDS = {
 } as const;
 
 const TONE_RANK: Record<Tone, number> = { warn: 0, notice: 1, calm: 2 };
-const KIND_RANK: Record<ItemKind, number> = { position_risk: 0, plan: 1, funding: 2, exposure: 3, pattern: 4 };
+const KIND_RANK: Record<ItemKind, number> = { position_risk: 0, plan: 1, watch: 2, funding: 3, exposure: 4, pattern: 5 };
 
 const posName = (p: { market: string; side: Side }) => `${p.market} ${sideWord(p.side)}`;
 
@@ -632,6 +632,26 @@ export function patternItem(p: Pattern | null): OverviewItem | null {
   return { id: `pattern:${p.id}`, kind: 'pattern', tone: 'calm', title: 'From your history', body: p.text, action: null };
 }
 
+/** A watch the trader set that fired and still holds (the message it wrote, recent and not dismissed). */
+export interface FiredWatch {
+  id: string;
+  summary: string;
+  market: string | null;
+  /** The feed message the watch wrote when it fired. */
+  body: string;
+}
+
+export function watchItem(w: FiredWatch): OverviewItem {
+  return {
+    id: `watch:${w.id}`,
+    kind: 'watch',
+    tone: 'notice',
+    title: 'Something you asked to watch',
+    body: w.body,
+    action: w.market ? { type: 'open_market', symbol: w.market, label: `Open ${w.market}` } : null,
+  };
+}
+
 export function rankItems(items: Array<OverviewItem | null>): OverviewItem[] {
   return items
     .filter((x): x is OverviewItem => x !== null)
@@ -695,6 +715,8 @@ export function buildOverview(a: {
   pattern: Pattern | null;
   /** hide_pnl = all: no dollar figures in item text. */
   hideMoney: boolean;
+  /** The trader's watches that fired and still hold. */
+  fired?: FiredWatch[];
 }): Overview {
   const watching = watchingList(a);
   if (!a.agentEnabled) return { quiet: true, headline: QUIET_HEADLINE, items: [], watching };
@@ -702,6 +724,7 @@ export function buildOverview(a: {
     ...a.positions.map((p) => riskItem(p, a.triggers.liq_distance)),
     ...a.positions.map(planItem),
     ...a.positions.map((p) => fundingItem(p, a.triggers.funding_extreme, a.hideMoney)),
+    ...(a.fired ?? []).map(watchItem),
     exposureItem(a.positions, a.hideMoney),
     patternItem(a.pattern),
   ]);

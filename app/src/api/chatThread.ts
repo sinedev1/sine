@@ -12,6 +12,9 @@
  * - "Write a plan" shows at most once per position in the thread: on the
  *   newest reply that offers it, and only while that position is open
  *   without a plan.
+ * - "Challenge my plan" shows at most once per position in the thread: on
+ *   the position card of the newest reply that has one, while that position
+ *   is open with a plan.
  * - The first questions offered follow the state of the trader's position.
  */
 
@@ -94,7 +97,7 @@ export type ReplyLike = {
   id: string;
   role: "user" | "assistant";
   cards: { type: string; position_id?: string | null }[];
-  actions: { type: string; position_id?: string }[];
+  actions: { type: string; position_id?: string; draft?: unknown }[];
 };
 
 /**
@@ -107,14 +110,33 @@ export function planHosts(messages: ReplyLike[], open: OpenLike[] | null): Map<s
   for (const m of messages) {
     if (m.role !== "assistant") continue;
     const ids = new Set<string>();
-    for (const a of m.actions) if (a.type === "write_plan" && a.position_id) ids.add(a.position_id);
+    // a drafted plan ("Turn this into a plan") is its own button, not the thread's "Write a plan"
+    const offers = (a: ReplyLike["actions"][number]) => a.type === "write_plan" && !!a.position_id && !a.draft;
+    for (const a of m.actions) if (offers(a)) ids.add(a.position_id!);
     for (const c of m.cards) if (c.type === "position" && c.position_id) ids.add(c.position_id);
     for (const id of ids) {
       const p = open?.find((x) => x.id === id);
-      const offered = m.actions.some((a) => a.type === "write_plan" && a.position_id === id);
+      const offered = m.actions.some((a) => offers(a) && a.position_id === id);
       // open without a plan; while positions are unknown, only where the agent itself offered it
       if (open ? p && !p.has_thesis : offered) host.set(id, m.id);
     }
+  }
+  const out = new Map<string, string[]>();
+  for (const [pid, mid] of host) out.set(mid, [...(out.get(mid) ?? []), pid]);
+  return out;
+}
+
+/**
+ * For each reply, the positions its position card shows "Challenge my plan"
+ * for: each open position with a plan once, on the newest reply with a card
+ * for it. Nothing while the positions are not known.
+ */
+export function challengeHosts(messages: ReplyLike[], open: OpenLike[] | null): Map<string, string[]> {
+  const host = new Map<string, string>();
+  if (!open) return new Map();
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    for (const c of m.cards) if (c.type === "position" && c.position_id && open.some((p) => p.id === c.position_id && p.has_thesis)) host.set(c.position_id, m.id);
   }
   const out = new Map<string, string[]>();
   for (const [pid, mid] of host) out.set(mid, [...(out.get(mid) ?? []), pid]);

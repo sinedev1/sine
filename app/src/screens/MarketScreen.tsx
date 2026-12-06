@@ -691,7 +691,8 @@ function PositionDetails({
   add("size", s("pos.size"), `${sizeText(symbol, Math.abs(position.size))} ${symbol}`);
   add("value", s("pos.value"), usd(position.notional_usd));
   add("margin", s("ticket.margin"), usd(position.collateral_usd));
-  add("liq", s("app.liquidationFirst"), position.liquidation_price !== null ? priceText(symbol, position.liquidation_price) : s("pos.notReported"));
+  // a known liquidation price is already in the summary at the top ("48.7% from liquidation at $31.53")
+  if (position.liquidation_price === null) add("liq", s("app.liquidationFirst"), s("pos.notReported"));
   const rom = position.unrealized_pnl_pct;
   add("rom", s("pos.returnOnMargin"), hidden || position.hidden ? hiddenLabel : rom !== null ? signedPct(rom) : null, !hidden && rom !== null ? (rom >= 0 ? C.crest : C.trough) : undefined);
 

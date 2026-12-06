@@ -9,6 +9,8 @@ import { LlmThesisDrafter } from './agent/llm-drafter.js';
 import { AgentMessenger } from './agent/messages.js';
 import { ChatService } from './agent/chat.js';
 import { InsightService } from './agent/insight-service.js';
+import { CalcService } from './agent/calc-service.js';
+import { MemoryService } from './agent/memory.js';
 import { HistoryService } from './agent/history-service.js';
 import { WatchService } from './agent/watch-service.js';
 import { TradeRecordService } from './record/service.js';
@@ -72,6 +74,10 @@ export interface Services {
   history: HistoryService;
   /** The trader's watches: drafting (the one model call of wave 3), storing, evaluating on the engine's tick. */
   watches: WatchService;
+  /** Calculators (compare leverage, partial close, funding cost, stress), in code. */
+  calc: CalcService;
+  /** What sine remembers: the trader's notes and, read-only, the records the agent reads. */
+  memory: MemoryService;
   /** Price overlay for POST /demo/scenario (passes through when inactive). */
   demoFeed: DemoOverlayFeed;
   now: () => Date;
@@ -198,7 +204,18 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
   if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, smart ${llm.stats().models.smart}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
   // The venue's position history gives exact live results; read-only, public, nothing signed.
   const record = new TradeRecordService({ db, now, venue: phoenixClient, live: config.perpAdapter === 'phoenix', logger: log });
-  const toolDeps = { db, feed, market, pulse, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix', record };
+  const toolDeps = {
+    db,
+    feed,
+    market,
+    pulse,
+    paper,
+    now,
+    venue: phoenix,
+    venueAlways: config.perpAdapter === 'phoenix',
+    record,
+    quoteOrder: (req: Parameters<PerpAdapter['quoteOrder']>[0]) => execution.quoteOrder(req),
+  };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
@@ -234,6 +251,8 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     record,
     history,
     watches,
+    calc: new CalcService(toolDeps),
+    memory: new MemoryService({ db, now }),
     demoFeed,
     now,
     close: async () => {

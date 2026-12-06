@@ -24,7 +24,12 @@ import { ASSETS, findAsset } from '../market/assets.js';
 import { asksToWatch } from './watches.js';
 import type { DraftResult } from './watch-service.js';
 import { MAX_ACTIONS } from './chat-reply.js';
-import { asksToSetUpTrade, buildCards, cleanSuggestions, jsonList, REPLY_TOOL, validateActions, type ChatAction, type ChatCard, type FactsContext } from './chat-reply.js';
+import { asksToSetUpTrade, buildCards, calcCards, cleanSuggestions, jsonList, MAX_CARDS, REPLY_TOOL, validateActions, type ChatAction, type ChatCard, type FactsContext } from './chat-reply.js';
+import { calcFromText } from './calc-intent.js';
+import { asksToChallenge, challengePlan, challengeText, draftFromWords, planWords, type ChallengeInput, type WritePlanDraft } from './challenge.js';
+import { MemoryService, rememberRequest } from './memory.js';
+import { loadThesis, RuleBasedThesisDrafter } from './thesis.js';
+import { OrderRejectedError } from '../perps/types.js';
 import { positionFactsCard, type FactsPosition } from './chat-facts.js';
 import { checkAdvice, mentionsPnlAmount } from './guard.js';
 import { chartRangeTemplate, type ChartRange } from './insights.js';
@@ -54,7 +59,8 @@ How you work:
 - Watches: when the facts include watch_draft with understood true, the trader asked to be told about something and sine drafted a watch they confirm on a card under your answer. In one or two sentences say what will be watched (its summary, in plain words) and that it starts once they confirm; never say it is already set up, and put no action buttons for it (the card is added for you). With understood false, say in one sentence what sine can watch (can_watch).
 - How they trade: get_fingerprint gives figures and patterns from their closed trades over a period, each with its sample; quote them as given, and when enough is false say there are not enough trades yet. get_notable_markets lists markets where something measurably unusual is happening (funding at the edge of its range, open interest moving against a flat price, an unusually large day); present them as facts, never as picks.
 - Connect answers to their own plan (quote a few of their words in double quotes) and to their saved notes.
-- Saved notes: when the trader states a durable goal, rule or preference about how they trade (for example "I never go above 3x", "I'm building a long-term BTC position", "keep it short"), save one short note with write_user_memory. Never save secrets, keys, seed phrases or personal details. Use their notes to personalise answers.
+- Saved notes: get_user_memory gives the trader's notes (their own words, things they asked sine to remember, and notes you saved) and the rules they set for themselves. When the trader states a durable goal, rule or preference about how they trade (for example "I never go above 3x", "I'm building a long-term BTC position", "keep it short"), save one short note with write_user_memory. Never save secrets, keys, seed phrases or personal details. Use their notes and rules to personalise answers; they can see and remove every note under "What sine remembers".
+- Calculators: for comparing leverages, closing part of a position, funding cost over a period, or a stress test of one position or all of them, call calculate; never do that arithmetic yourself. When the facts already include a calculate result, use it rather than calling again. The server shows each calculate result as a table card under your answer, so write one or two sentences on what the table means together, naming at most the one or two figures that matter most for the question; never walk through the table row by row.
 
 Information only, never advice:
 - Do not tell the trader to buy, sell, close, hold, add, reduce or wait. Never write "should", "consider", "recommend" or "suggest" about their trading. Make no prediction about where price goes next and no promise about returns.
@@ -171,11 +177,14 @@ export class ChatService {
   private readonly cap: number;
   private readonly timeoutMs: number;
 
+  private readonly memory: MemoryService;
+
   constructor(
     private readonly deps: ToolDeps & { db: Db },
     private readonly llm: Llm,
     private readonly opts: ChatOptions,
   ) {
+    this.memory = new MemoryService({ db: deps.db, now: opts.now });
     this.log = opts.logger ?? (() => {});
     this.cap = opts.llmRepliesPerUserPerDay ?? 60;
     this.timeoutMs = opts.timeoutMs ?? CHAT_LLM.timeoutMs;
@@ -216,12 +225,17 @@ export class ChatService {
     return out;
   }
 
-  async send(userId: string, input: { message: string; market?: string; position_id?: string; chart?: ChartSelection }): Promise<ChatReply> {
+  async send(userId: string, input: { message: string; market?: string; position_id?: string; chart?: ChartSelection; challenge?: boolean; plan_text?: string }): Promise<ChatReply> {
     const db = this.deps.db.asUser(userId);
     const text = input.message.trim();
 
+    // Answered in code, without the model: "remember that ..." and "challenge my plan".
+    const remember = rememberRequest(text);
+    const challenge = remember === null && (Boolean(input.challenge) || asksToChallenge(text));
+    const inCode = remember !== null || challenge;
+
     // The cap is checked before anything is stored: a refused question leaves no trace.
-    const useLlm = this.llm.mode !== 'off';
+    const useLlm = this.llm.mode !== 'off' && !inCode;
     if (useLlm && (await this.llmRepliesToday(db, userId)) >= this.cap) throw new ChatLimitError();
 
     const settings = await loadSettings(db, userId);
@@ -267,9 +281,15 @@ export class ChatService {
     }
     // Asked to be told about something: a watch drafted by the rule-based parser (no extra model
     // call), offered as a confirm card. It is saved only when the app posts POST /watches.
-    const watchDraft = asksToWatch(text) && this.deps.watches ? await this.deps.watches.draft(userId, text, { model: false }).catch(() => null) : null;
-    await session.run('get_recent_alerts', { limit: 3 });
-    await session.run('get_user_memory', {});
+    const watchDraft = !inCode && asksToWatch(text) && this.deps.watches ? await this.deps.watches.draft(userId, text, { model: false }).catch(() => null) : null;
+    // A calculator question: the table is computed in code first, so the model only explains it.
+    const calcReq = inCode || watchDraft || chart ? null : calcFromText(text, { focus, positions, market: given ?? null });
+    const calcOut = calcReq ? ((await session.run('calculate', calcReq as unknown as Record<string, unknown>)) as Record<string, unknown>) : null;
+    const calcSummary = calcOut && !('error' in calcOut) && typeof calcOut.summary === 'string' ? calcOut.summary : null;
+    if (!inCode) {
+      await session.run('get_recent_alerts', { limit: 3 });
+      await session.run('get_user_memory', {});
+    }
 
     // The previous turns, read before the new message is stored.
     const turns = (await this.history(userId, HISTORY_TURNS)).map((m) => ({ role: m.role, text: m.text.slice(0, 800), cards: m.cards }));
@@ -280,11 +300,30 @@ export class ChatService {
       [userId, text, positionId, given ?? null, now],
     );
 
-    const template = chart
-      ? chartRangeTemplate(chart.market, chart.interval, chart)
-      : watchDraft
-        ? watchTemplate(watchDraft)
-        : chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl });
+    // Remember and challenge: the whole answer is built here.
+    let inCodeActions: ChatAction[] = [];
+    let inCodeEvidence: Record<string, unknown> | null = null;
+    let inCodeText: string | null = null;
+    if (remember !== null) {
+      const r = await this.remember(userId, remember);
+      inCodeText = r.text;
+      inCodeEvidence = { remember: r.evidence };
+    } else if (challenge) {
+      const r = await this.challenge(userId, { text, plan_text: input.plan_text, positions, focus, hideMoney: settings.hide_pnl === 'all', rules: settings.rules });
+      inCodeText = r.text;
+      inCodeActions = r.actions;
+      inCodeEvidence = { challenge: r.evidence };
+    }
+
+    const template =
+      inCodeText ??
+      (chart
+        ? chartRangeTemplate(chart.market, chart.interval, chart)
+        : watchDraft
+          ? watchTemplate(watchDraft)
+          : calcSummary
+            ? calcSummary
+            : chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl }));
     const factsCtx: FactsContext = {
       hide: { pnl: hidePnl, all: settings.hide_pnl === 'all' },
       asOf: now,
@@ -298,7 +337,7 @@ export class ChatService {
     let actions: ChatAction[] = [];
     let modelSuggestions: string[] = [];
     let llmResult: LlmResult | null = null;
-    let fallbackReason: string | null = useLlm ? null : 'llm_off';
+    let fallbackReason: string | null = useLlm ? null : inCode ? (remember !== null ? 'remember' : 'challenge') : 'llm_off';
     if (useLlm) {
       await db.query(`insert into agent_chat_usage (user_id, created_at) values ($1, $2)`, [userId, now]);
       llmResult = await this.llm.complete({
@@ -350,15 +389,24 @@ export class ChatService {
         }
       }
     }
+    // Calculator tables from this turn (the one run up front and any the model ran), first.
+    const calc = calcCards(session.calls);
     // A template answer about a position still gets its figures as a card (built from the same data).
-    if (generator === 'template' && asksAboutPosition(text)) {
+    if (generator === 'template' && !inCode && !calc.length && asksAboutPosition(text)) {
       const p = focus ?? positions[0];
       if (p) cards = [positionFactsCard(p as unknown as FactsPosition, factsCtx.hide, now), ...(await buildCards(this.deps, { show_positions: [p.position_id] }, positions))];
     }
+    if (calc.length) {
+      // A facts card that repeats a table is dropped: funding beside a funding table, a scenario beside a stress test.
+      const kinds = new Set(calc.map((c) => (c.type === 'calc' ? c.kind : '')));
+      const repeats = (c: ChatCard) => c.type === 'facts' && ((c.kind === 'funding' && kinds.has('funding_cost')) || (c.kind === 'scenario' && kinds.has('stress')));
+      cards = [...calc, ...cards.filter((c) => !repeats(c))].slice(0, MAX_CARDS);
+    }
+    if (inCode) actions = inCodeActions;
     if (watchDraft?.watch) actions = [{ type: 'confirm_watch' as const, label: 'Watch this', watch: watchDraft.watch }, ...actions.filter((a) => a.type !== 'confirm_watch')].slice(0, MAX_ACTIONS);
     const lead = focus ?? positions[0] ?? null;
     const fundingAgainst = lead ? await fundingAgainstSide(lead, factsCtx.funding) : false;
-    const suggestions = modelSuggestions.length ? modelSuggestions : chatSuggestions(text, positions, focus, [...markets], { fundingAgainst });
+    const suggestions = modelSuggestions.length ? modelSuggestions : inCode ? [] : chatSuggestions(text, positions, focus, [...markets], { fundingAgainst });
 
     // Live positions go out under the id the app knows them by (phoenix:0:SOL), like the rest of the API.
     const ext = await externalIds(db, [...cards, ...actions].map((x) => ('position_id' in x ? (x.position_id ?? '') : '')));
@@ -377,6 +425,8 @@ export class ChatService {
       reply_tool: llmResult?.final_input ?? null,
       asked_to_set_up_trade: asksToSetUpTrade(text),
       watch_draft: watchDraft,
+      calc_request: calcReq,
+      ...(inCodeEvidence ?? {}),
       suggestions_from: modelSuggestions.length ? 'model' : 'pool',
       llm: llmResult
         ? { model: llmResult.model, source: llmResult.source, usage: llmResult.usage, latency_ms: llmResult.latency_ms, rejected_text: generator === 'llm' ? undefined : llmResult.text }
@@ -391,12 +441,104 @@ export class ChatService {
     this.log(`agent: ${generator} chat reply${fallbackReason ? ` (template: ${fallbackReason})` : ''}`);
     return { user: chatDto(urows[0]!), reply: chatDto(rrows[0]!), suggestions };
   }
+
+  /** "Remember that ...": kept as a note the trader can see and remove. */
+  private async remember(userId: string, words: string): Promise<{ text: string; evidence: Record<string, unknown> }> {
+    try {
+      const item = await this.memory.add(userId, words, 'remember');
+      return { text: rememberedText(item.text), evidence: { saved: true, id: item.id } };
+    } catch (err) {
+      const code = err instanceof OrderRejectedError ? err.code : 'error';
+      return { text: code === 'not_kept' || code === 'too_many_notes' ? (err as Error).message : 'I could not save that just now.', evidence: { saved: false, code } };
+    }
+  }
+
+  /**
+   * Challenge my plan: the checks in challenge.ts over the position's plan (or the plan in the
+   * trader's words), as questions. A plan drafted from their words comes back as a write_plan
+   * action to prefill the plan sheet; nothing is saved here.
+   */
+  private async challenge(
+    userId: string,
+    a: { text: string; plan_text?: string; positions: ListedPosition[]; focus: ListedPosition | null; hideMoney: boolean; rules: ChallengeInput['rules'] },
+  ): Promise<{ text: string; actions: ChatAction[]; evidence: Record<string, unknown> }> {
+    const db = this.deps.db.asUser(userId);
+    const words = (a.plan_text?.trim() || planWords(a.text)).slice(0, 2000);
+    const named = mentionedMarkets(a.text);
+    const byMarket = a.positions.filter((p) => named.includes(p.market));
+    const p = a.focus ?? (byMarket.length === 1 ? byMarket[0]! : a.positions.length === 1 ? a.positions[0]! : null);
+    if (!p) {
+      return {
+        text: a.positions.length
+          ? 'Which plan should I look at? Ask from the position you mean, or name its market.'
+          : 'You have no open position with a plan to look at. Write the plan in your message after "challenge my plan" and I will check it once the position is open.',
+        actions: [],
+        evidence: { position_id: null, open_positions: a.positions.length },
+      };
+    }
+    const now = this.opts.now();
+    const thesis = await loadThesis(db, p.position_id).catch(() => null);
+    const side = p.side === 'short' ? 'short' : 'long';
+    const mark = p.mark_price ?? null;
+    let draft: WritePlanDraft | null = null;
+    let target: number | null = null;
+    if (words.length >= 8) {
+      const d = await new RuleBasedThesisDrafter().draft({ text: words, market: p.market, side, entryPrice: p.entry_price ?? mark ?? 0, markPrice: mark, liqPrice: p.liquidation_price ?? null, dailyStdevPct: null });
+      draft = draftFromWords(d);
+      target = d.target;
+    }
+    let plan: ChallengeInput['plan'] = null;
+    let from: 'words' | 'plan' | 'none' = 'none';
+    if (draft) {
+      plan = { wrong_if: draft.wrong_if, hold_hours: draft.hold_hours, hours_left: draft.hold_hours, target };
+      from = 'words';
+    } else if (thesis) {
+      const opened = p.opened_at ? new Date(p.opened_at).getTime() : null;
+      const ends = thesis.horizon_ends_at ? new Date(thesis.horizon_ends_at).getTime() : null;
+      plan = {
+        wrong_if: thesis.invalidations.filter((i) => i.status !== 'cleared').map((i) => ({ type: i.type, params: i.params })),
+        hold_hours: ends !== null && opened !== null ? (ends - opened) / 3600_000 : null,
+        hours_left: ends !== null ? Math.max(0, (ends - now.getTime()) / 3600_000) : null,
+        target: thesis.target,
+      };
+      from = 'plan';
+    }
+    const point = await this.deps.feed.point(p.market).catch(() => null);
+    const input: ChallengeInput = {
+      market: p.market,
+      side,
+      leverage: p.leverage ?? null,
+      margin_usd: p.collateral_usd ?? null,
+      notional_usd: mark !== null && p.size !== null ? Math.abs(p.size * mark) : null,
+      entry: p.entry_price ?? null,
+      mark,
+      liq_price: p.liquidation_price ?? null,
+      plan,
+      rules: a.rules,
+      funding_rate_pct_per_hour: point?.fundingRatePctPerHour ?? null,
+      hideMoney: a.hideMoney,
+    };
+    const questions = challengePlan(input);
+    const actions: ChatAction[] = draft
+      ? [{ type: 'write_plan', label: 'Turn this into a plan', position_id: p.position_id, draft }]
+      : !thesis
+        ? [{ type: 'write_plan', label: `Write a plan for ${p.market}`, position_id: p.position_id }]
+        : [];
+    return { text: challengeText(questions, CHAT_MAX_CHARS), actions, evidence: { position_id: p.position_id, plan_from: from, checks: questions.map((q) => q.id), input } };
+  }
+}
+
+/** The reply to "remember that ...". */
+export function rememberedText(note: string): string {
+  return `Noted. I'll keep this in mind: "${note.replace(/[.!]+$/, '')}". You can change or remove it under What sine remembers.`;
 }
 
 // ---------------------------------------------------------------- prompt
 
 function cardNames(cards: ChatCard[]): string {
-  return cards.map((c) => (c.type === 'market' ? c.symbol : c.type === 'facts' ? `${c.kind} figures for ${c.market}` : `${c.market} ${c.side} ${c.position_id}`)).join(', ');
+  return cards
+    .map((c) => (c.type === 'market' ? c.symbol : c.type === 'facts' ? `${c.kind} figures for ${c.market}` : c.type === 'calc' ? `table: ${c.title}` : `${c.market} ${c.side} ${c.position_id}`))
+    .join(', ');
 }
 
 function chatPrompt(a: {
