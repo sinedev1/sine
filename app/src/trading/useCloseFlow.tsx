@@ -8,8 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import { api } from "../api/client";
 import { useToast } from "../components/overlays";
-import { CloseDialog, PendingDialog, type CloseFlow } from "../components/TradeDialogs";
-import { money } from "../lib/format";
+import { CloseDialog, type CloseFlow } from "../components/TradeDialogs";
 import { haptic } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
@@ -44,14 +43,14 @@ export function useCloseFlow() {
     if (session.settings?.agent_enabled !== false && session.settings?.checkins_enabled !== false) {
       api
         .closeCheckin(id, session.revealed)
-        .then((c) => mine === seq.current && c.show && setFlow((f) => (f && !f.stage ? { ...f, checkin: c } : f)))
+        .then((c) => mine === seq.current && c.show && setFlow((f) => (f ? { ...f, checkin: c } : f)))
         .catch(() => {});
     }
   };
 
   const confirm = async () => {
     const f = flow;
-    if (!f?.build || f.pending) return;
+    if (!f?.build || f.pending || f.done) return;
     const mine = seq.current;
     try {
       const r = await execute(f.build, session.wallet, {
@@ -59,15 +58,10 @@ export function useCloseFlow() {
         send: isLive(f.build.transaction) ? liveSend : undefined,
       });
       if (mine !== seq.current) return;
-      setFlow(null);
+      // confirmed by the backend: the same sheet shows the result (and keeps the check-in), no toast
+      setFlow((x) => (x ? { ...x, stage: null, error: null, done: { pnl: r.realized_pnl_usd } } : x));
       account.refresh();
       haptic.success();
-      const pnl = r.realized_pnl_usd;
-      toast({
-        text: pnl === null || hidden.pnl ? s("toast.closedPlain") : s("toast.closed", { pnl: pnl >= 0 ? s("pos.pnlUp", { amount: money(pnl) }) : s("pos.pnlDown", { amount: money(-pnl) }) }),
-        icon: "check",
-        tone: "plain",
-      });
     } catch (e) {
       if (mine !== seq.current) return;
       if (codeOf(e) === "expired") {
@@ -99,9 +93,7 @@ export function useCloseFlow() {
     router.navigate("/");
   };
 
-  const dialog = flow?.pending ? (
-    <PendingDialog pending={flow.pending} onCheck={checkPositions} />
-  ) : flow ? (
+  const dialog = flow ? (
     <CloseDialog
       flow={flow}
       hidePnl={hidden.pnl}
@@ -109,6 +101,7 @@ export function useCloseFlow() {
       onDismissCheckin={() => setFlow((f) => (f ? { ...f, checkinDismissed: true } : f))}
       onCancel={() => (++seq.current, setFlow(null))}
       onConfirm={confirm}
+      onCheck={checkPositions}
     />
   ) : null;
 
