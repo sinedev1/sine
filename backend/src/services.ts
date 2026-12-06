@@ -9,6 +9,8 @@ import { LlmThesisDrafter } from './agent/llm-drafter.js';
 import { AgentMessenger } from './agent/messages.js';
 import { ChatService } from './agent/chat.js';
 import { InsightService } from './agent/insight-service.js';
+import { HistoryService } from './agent/history-service.js';
+import { WatchService } from './agent/watch-service.js';
 import { TradeRecordService } from './record/service.js';
 import { DemoOverlayFeed } from './sim/demo.js';
 import { AuthService } from './auth/service.js';
@@ -66,6 +68,10 @@ export interface Services {
   insights: InsightService;
   /** The trade record (results of closed trades, live and practice), playbooks and debriefs (no model). */
   record: TradeRecordService;
+  /** Fingerprint, replay, notable markets and the daily brief (no model). */
+  history: HistoryService;
+  /** The trader's watches: drafting (the one model call of wave 3), storing, evaluating on the engine's tick. */
+  watches: WatchService;
   /** Price overlay for POST /demo/scenario (passes through when inactive). */
   demoFeed: DemoOverlayFeed;
   now: () => Date;
@@ -197,7 +203,11 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
   const digests = new DigestService({ db, paper, feed, llm, now, logger: log, record });
-  const chat = new ChatService(toolDeps, llm, { now, logger: log, llmRepliesPerUserPerDay: opts.chatDailyCap ?? config.agentChatDailyCap });
+  const insights = new InsightService(toolDeps);
+  const watches = new WatchService({ db, feed, llm, insights, now, logger: log });
+  engine.addPass('watches', () => watches.tick());
+  const history = new HistoryService({ db, feed, market, paper, now, insights, record, venueAlways: config.perpAdapter === 'phoenix' });
+  const chat = new ChatService({ ...toolDeps, watches }, llm, { now, logger: log, llmRepliesPerUserPerDay: opts.chatDailyCap ?? config.agentChatDailyCap });
 
   return {
     config,
@@ -220,8 +230,10 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     checkins,
     digests,
     chat,
-    insights: new InsightService(toolDeps),
+    insights,
     record,
+    history,
+    watches,
     demoFeed,
     now,
     close: async () => {

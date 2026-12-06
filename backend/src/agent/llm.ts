@@ -19,7 +19,7 @@ import path from 'node:path';
 export type LlmMode = 'off' | 'live' | 'fixture';
 export type LlmTier = 'fast' | 'smart' | 'strong';
 export type LlmEffort = 'low' | 'medium' | 'high';
-export type LlmPurpose = 'alert' | 'checkin' | 'thesis_draft' | 'digest' | 'chat';
+export type LlmPurpose = 'alert' | 'checkin' | 'thesis_draft' | 'digest' | 'chat' | 'watch_draft';
 
 export interface LlmRequest {
   purpose: LlmPurpose;
@@ -294,7 +294,8 @@ export class AnthropicLlm extends BaseLlm {
         if (response.stop_reason === 'max_tokens') outcome = 'max_tokens';
         break;
       }
-      if (!text) {
+      // A final tool without a text field (a structured answer) still counts as an answer.
+      if (!text && !finalInput) {
         if (outcome === 'ok') outcome = 'error';
         return null;
       }

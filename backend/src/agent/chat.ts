@@ -21,6 +21,9 @@
 import type { Db } from '../db/index.js';
 import { iso } from '../db/index.js';
 import { ASSETS, findAsset } from '../market/assets.js';
+import { asksToWatch } from './watches.js';
+import type { DraftResult } from './watch-service.js';
+import { MAX_ACTIONS } from './chat-reply.js';
 import { asksToSetUpTrade, buildCards, cleanSuggestions, jsonList, REPLY_TOOL, validateActions, type ChatAction, type ChatCard, type FactsContext } from './chat-reply.js';
 import { positionFactsCard, type FactsPosition } from './chat-facts.js';
 import { checkAdvice, mentionsPnlAmount } from './guard.js';
@@ -48,6 +51,8 @@ How you work:
 - Explain concepts (funding, leverage, liquidation, long, short, open interest, volatility) at the trader's level, with their own numbers when that helps.
 - Raise something they did not ask about only when it is new or has changed materially since it was last mentioned in this conversation: a line they set newly reached or nearly reached, funding newly running against their side, liquidation distance clearly smaller than when it was last mentioned. One short sentence after the answer, at most. A position without a plan is mentioned at most once in a conversation; once it has been said (by you, or by a write_plan button on an earlier reply), do not say it again. Offer the write_plan button at most once per position in a conversation.
 - Chart selections: when the facts include a get_chart_range result, the trader picked those candles on the chart and "this candle" or "this move" means them. Answer in three parts, in this order, each in plain words: what the data shows (figures from the result: open and close, change, high and low, how the range and volume compare with the candles before it); one possible reading, introduced as a possibility ("One possible reading is ..."), never stated as the cause; and what is unknown (the candles show what price did, not why: news, liquidations and orders on other venues are not in them). No prediction about what comes next. Use get_overview and get_position_changes when the trader asks what matters now, what changed or how their plan stands, and quote their figures as given.
+- Watches: when the facts include watch_draft with understood true, the trader asked to be told about something and sine drafted a watch they confirm on a card under your answer. In one or two sentences say what will be watched (its summary, in plain words) and that it starts once they confirm; never say it is already set up, and put no action buttons for it (the card is added for you). With understood false, say in one sentence what sine can watch (can_watch).
+- How they trade: get_fingerprint gives figures and patterns from their closed trades over a period, each with its sample; quote them as given, and when enough is false say there are not enough trades yet. get_notable_markets lists markets where something measurably unusual is happening (funding at the edge of its range, open interest moving against a flat price, an unusually large day); present them as facts, never as picks.
 - Connect answers to their own plan (quote a few of their words in double quotes) and to their saved notes.
 - Saved notes: when the trader states a durable goal, rule or preference about how they trade (for example "I never go above 3x", "I'm building a long-term BTC position", "keep it short"), save one short note with write_user_memory. Never save secrets, keys, seed phrases or personal details. Use their notes to personalise answers.
 
@@ -260,6 +265,9 @@ export class ChatService {
       const c = (await session.run('get_chart_range', { market: given, interval: input.chart.interval, from: input.chart.from, to: input.chart.to })) as Record<string, unknown>;
       if (!('error' in c)) chart = c as unknown as ChartRange & { market: string; interval: string };
     }
+    // Asked to be told about something: a watch drafted by the rule-based parser (no extra model
+    // call), offered as a confirm card. It is saved only when the app posts POST /watches.
+    const watchDraft = asksToWatch(text) && this.deps.watches ? await this.deps.watches.draft(userId, text, { model: false }).catch(() => null) : null;
     await session.run('get_recent_alerts', { limit: 3 });
     await session.run('get_user_memory', {});
 
@@ -272,7 +280,11 @@ export class ChatService {
       [userId, text, positionId, given ?? null, now],
     );
 
-    const template = chart ? chartRangeTemplate(chart.market, chart.interval, chart) : chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl });
+    const template = chart
+      ? chartRangeTemplate(chart.market, chart.interval, chart)
+      : watchDraft
+        ? watchTemplate(watchDraft)
+        : chatTemplate({ question: text, positions, focus, prices, markets: marketRows, hidePnl });
     const factsCtx: FactsContext = {
       hide: { pnl: hidePnl, all: settings.hide_pnl === 'all' },
       asOf: now,
@@ -296,7 +308,7 @@ export class ChatService {
         maxToolRounds: CHAT_LLM.maxToolRounds,
         cache: true,
         system: hidePnl ? `${CHAT_SYSTEM}${HIDDEN_RULE}` : CHAT_SYSTEM,
-        user: chatPrompt({ question: text, turns, session, focus, market: given ?? null, hidePnl, now, chart: chart ? input.chart! : null }),
+        user: chatPrompt({ question: text, turns, session, focus, market: given ?? null, hidePnl, now, chart: chart ? input.chart! : null, watchDraft }),
         tools: [...CHAT_TOOL_DEFS, REPLY_TOOL],
         finalTool: REPLY_TOOL.name,
         runTool: (name, input) => session.run(name, input),
@@ -343,6 +355,7 @@ export class ChatService {
       const p = focus ?? positions[0];
       if (p) cards = [positionFactsCard(p as unknown as FactsPosition, factsCtx.hide, now), ...(await buildCards(this.deps, { show_positions: [p.position_id] }, positions))];
     }
+    if (watchDraft?.watch) actions = [{ type: 'confirm_watch' as const, label: 'Watch this', watch: watchDraft.watch }, ...actions.filter((a) => a.type !== 'confirm_watch')].slice(0, MAX_ACTIONS);
     const lead = focus ?? positions[0] ?? null;
     const fundingAgainst = lead ? await fundingAgainstSide(lead, factsCtx.funding) : false;
     const suggestions = modelSuggestions.length ? modelSuggestions : chatSuggestions(text, positions, focus, [...markets], { fundingAgainst });
@@ -363,6 +376,7 @@ export class ChatService {
       focus: { position_id: positionId, markets: [...markets], chart: input.chart ?? null },
       reply_tool: llmResult?.final_input ?? null,
       asked_to_set_up_trade: asksToSetUpTrade(text),
+      watch_draft: watchDraft,
       suggestions_from: modelSuggestions.length ? 'model' : 'pool',
       llm: llmResult
         ? { model: llmResult.model, source: llmResult.source, usage: llmResult.usage, latency_ms: llmResult.latency_ms, rejected_text: generator === 'llm' ? undefined : llmResult.text }
@@ -394,6 +408,7 @@ function chatPrompt(a: {
   hidePnl: boolean;
   now: string;
   chart?: ChartSelection | null;
+  watchDraft?: DraftResult | null;
 }): string {
   const facts = {
     now: a.now,
@@ -401,6 +416,13 @@ function chatPrompt(a: {
     position_in_focus: a.focus?.position_id ?? null,
     market_in_view: a.market,
     ...(a.chart ? { chart_selection: { ...a.chart, note: 'The trader selected this range on the chart; the get_chart_range result below has its candles.' } } : {}),
+    ...(a.watchDraft
+      ? {
+          watch_draft: a.watchDraft.watch
+            ? { understood: true, summary: a.watchDraft.watch.summary, note: 'A confirm card with this watch is shown under your answer. It is not saved until the trader confirms.' }
+            : { understood: false, can_watch: a.watchDraft.note },
+        }
+      : {}),
     tool_results_already_fetched: a.session.calls.map((c) => ({ tool: c.tool, input: c.input, output: c.output })),
   };
   const lines = ['Facts (JSON; saved notes about the trader are in the get_user_memory result):', JSON.stringify(facts), ''];
@@ -484,20 +506,8 @@ const CONCEPTS: Array<{ re: RegExp; text: string }> = [
   },
 ];
 
-/** Tickers that are also everyday words: matched only in capitals (LINK, not "link"). */
-const WORD_TICKERS = new Set(['LINK', 'RAY', 'HYPE', 'SUI', 'WIF', 'TRUMP']);
-/** Names that are everyday words: matched only as written (Avalanche, not "avalanche"). */
-const WORD_NAMES = new Set(['Avalanche', 'Bonk', 'Jupiter', 'Sui']);
-
-export function mentionedMarkets(text: string): string[] {
-  const out: string[] = [];
-  for (const a of ASSETS) {
-    const sym = new RegExp(`\\b${a.symbol}\\b`, WORD_TICKERS.has(a.symbol) ? '' : 'i');
-    const name = new RegExp(`\\b(${a.name}${a.symbol === 'ETH' ? '|ether' : ''})\\b`, WORD_NAMES.has(a.name) ? '' : 'i');
-    if (sym.test(text) || name.test(text)) out.push(a.symbol);
-  }
-  return out;
-}
+export { mentionedMarkets } from '../market/mentions.js';
+import { mentionedMarkets } from '../market/mentions.js';
 
 function positionLine(p: ListedPosition): string {
   const move = p.price_move_since_entry_pct;
@@ -541,6 +551,16 @@ function marketsLine(question: string, rows: TemplateMarketRow[]): string | null
 }
 
 /** A short deterministic reply from stored data, used when the model is off, slow or rejected. */
+/** "Your SOL long" to "your SOL long"; a ticker ("SOL funding") stays as written. */
+export const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+
+/** The template answer when the trader asked to be told about something. */
+export function watchTemplate(d: DraftResult): string {
+  if (!d.watch) return d.note ?? 'I could not turn that into something sine can watch.';
+  const s = d.watch.summary;
+  return `I can watch for this: ${lowerFirst(s)}. It starts once you confirm below.`;
+}
+
 export function chatTemplate(a: {
   question: string;
   positions: ListedPosition[];

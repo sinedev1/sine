@@ -37,7 +37,7 @@
  * can never be sent twice. Success is shown only for a confirmed response.
  */
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, ScrollView, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, ScrollView, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,8 +52,8 @@ import { AmplitudeSlider } from "../components/AmplitudeSlider";
 import { goBack, HiddenValue, ScreenHeader, Segmented } from "../components/controls";
 import { NumberPad, press, type PadKey } from "../components/NumberPad";
 import { PlaybookEditor } from "../components/PlaybookEditor";
-import { Sheet, useToast } from "../components/overlays";
-import { Button, LinkButton, QuietTag, ring, T } from "../components/primitives";
+import { useToast } from "../components/overlays";
+import { Button, IconButton, LinkButton, QuietTag, ring, T } from "../components/primitives";
 import { ErrorState, Loading } from "../components/status";
 import { ThesisSheet, type PlanTarget } from "../components/ThesisSheet";
 import { DoneMark, Figure, NotRegisteredLink, PendingPanel, stageLabel, Swap, WorkingButton, type OpenFlow } from "../components/TradeDialogs";
@@ -595,11 +595,29 @@ const LeverageSheet = memo(function LeverageSheet({
   onChange: (v: number) => void;
   onClose: () => void;
 }) {
+  const bottomInset = useSafeAreaInsets().bottom;
+  if (!visible) return null;
   return (
-    <Sheet visible={visible} title={s("app.amplitudeFirst")} onClose={onClose} testID="amplitude-sheet" footer={<Button big tone="hero" label={s("btn.done")} onPress={onClose} />}>
-      <T step="title" tone={side === "crest" ? C.crest : C.trough} figures style={{ marginBottom: space[3] }}>
-        {x}×
-      </T>
+    // drawn inside the order screen itself, not as a second modal: the order is already a modal
+    // screen, and a modal opened on top of one does not reliably appear on a phone
+    <View testID="amplitude-sheet" accessibilityViewIsModal style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, justifyContent: "flex-end", zIndex: 20, elevation: 20 }}>
+      <Pressable accessible={false} onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.scrim }} />
+      <View style={{ backgroundColor: C.paper, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: space[5], paddingTop: space[4], paddingBottom: space[5] + bottomInset }}>
+        <View style={{ flexDirection: "row", alignItems: "center", marginBottom: space[3] }}>
+          <T step="subtitle" accessibilityRole="header" style={{ flex: 1 }}>
+            {s("app.amplitudeFirst")}
+          </T>
+          <IconButton icon="close" label={s("extra.dismiss")} onPress={onClose} />
+        </View>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space[3] }}>
+        <T step="title" tone={side === "crest" ? C.crest : C.trough} figures>
+          {x}×
+        </T>
+        <View style={{ flexDirection: "row", gap: space[2] }}>
+          <IconButton icon="minus" label={s("flow.leverageLess")} size={44} hoverFill={C.sand} haptic="selection" onPress={() => onChange(Math.max(1, x - 1))} />
+          <IconButton icon="plus" label={s("flow.leverageMore")} size={44} hoverFill={C.sand} haptic="selection" onPress={() => onChange(Math.min(maxLeverage, x + 1))} />
+        </View>
+      </View>
       <View style={{ padding: space[3], borderRadius: radius.lg, backgroundColor: C.sand }}>{visible && <AmplitudeSlider value={x} side={side} onChange={onChange} />}</View>
       <T step="body" tone={C.inkSoft} style={{ marginTop: space[3] }}>
         {s("ticket.amplitudeHint", { x })}
@@ -609,7 +627,11 @@ const LeverageSheet = memo(function LeverageSheet({
           {s("order.maxLeverage", { x: maxLeverage })}
         </T>
       )}
-    </Sheet>
+        <View style={{ marginTop: space[4] }}>
+          <Button big tone="hero" label={s("btn.done")} onPress={onClose} />
+        </View>
+      </View>
+    </View>
   );
 });
 

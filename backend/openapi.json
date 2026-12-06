@@ -206,6 +206,586 @@
         ],
         "description": "Only with header x-admin-token matching ADMIN_TOKEN on the server"
       },
+      "Fingerprint": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "period_days": {
+            "type": "number"
+          },
+          "trades": {
+            "type": "number",
+            "description": "Closed trades in the period, both accounts"
+          },
+          "enough": {
+            "type": "boolean",
+            "description": "At least 8 closed trades with a known result; false: stats and patterns are [] (\"Not enough trades yet\")"
+          },
+          "stats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FingerprintStat"
+            }
+          },
+          "patterns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FingerprintPattern"
+            },
+            "maxItems": 4
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Money rows withheld by hide_pnl (?reveal=true shows them)"
+          }
+        },
+        "required": [
+          "as_of",
+          "period_days",
+          "trades",
+          "enough",
+          "stats",
+          "patterns",
+          "hidden"
+        ]
+      },
+      "FingerprintStat": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "avg_hold",
+              "median_leverage",
+              "top_market",
+              "plan_share",
+              "avg_win",
+              "avg_loss",
+              "fees_total",
+              "funding_total"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "Formatted"
+          },
+          "pnl": {
+            "type": "boolean",
+            "description": "A money row; left out while P&L is hidden"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value"
+        ]
+      },
+      "FingerprintPattern": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "example": "You held losing trades 2.1× longer than winning ones."
+          },
+          "sample": {
+            "type": "string",
+            "example": "31 trades, 90 days"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "sample"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "PositionReplay": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "market": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "4h",
+              "1d"
+            ]
+          },
+          "candles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "t": {
+                  "type": "string"
+                },
+                "o": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                },
+                "l": {
+                  "type": "number"
+                },
+                "c": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "t",
+                "o",
+                "h",
+                "l",
+                "c"
+              ]
+            },
+            "description": "A little before the open to a little after the close (or now). [] when the candle source is unavailable"
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "opened",
+                    "added",
+                    "reduced",
+                    "alert",
+                    "plan_changed",
+                    "closed"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "price",
+                "kind",
+                "title"
+              ]
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "example": "Entry"
+                },
+                "price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "label",
+                "price"
+              ]
+            },
+            "description": "Entry, your plan lines and target, liquidation when known"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "pnl": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            },
+            "description": "Best and worst point while open (price and what it meant in dollars; a percent from entry while P&L is hidden), funding paid, how each part of the plan read at the close"
+          }
+        },
+        "required": [
+          "as_of",
+          "market",
+          "side",
+          "interval",
+          "candles",
+          "markers",
+          "lines",
+          "facts"
+        ]
+      },
+      "NotableMarkets": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotableMarket"
+            },
+            "maxItems": 6
+          },
+          "note": {
+            "type": "string",
+            "example": "Selected for relevance, not predicted returns."
+          }
+        },
+        "required": [
+          "as_of",
+          "items",
+          "note"
+        ]
+      },
+      "NotableMarket": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string",
+            "enum": [
+              "Funding",
+              "Market structure",
+              "Volatility",
+              "Your position"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "held": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symbol",
+          "tag",
+          "title",
+          "body",
+          "held"
+        ]
+      },
+      "DailyBrief": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "nullable": true,
+            "description": "When the app was last opened (POST /agent/brief/seen); null on the first open"
+          },
+          "show": {
+            "type": "boolean",
+            "description": "false: opened within the last 4 hours, first open, or nothing to say"
+          },
+          "greeting": {
+            "type": "string",
+            "example": "Good morning."
+          },
+          "account": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "value_usd": {
+                "type": "number",
+                "nullable": true
+              },
+              "change_usd": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "required": [
+              "value_usd",
+              "change_usd"
+            ],
+            "description": "Practice account value; null on the live server or while all money is hidden"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefSection"
+            },
+            "description": "Only sections with something true. Quiet: one positions section \"Nothing significant has changed.\" (with show false)"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "as_of",
+          "since",
+          "show",
+          "greeting",
+          "account",
+          "sections",
+          "hidden"
+        ]
+      },
+      "BriefSection": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "positions",
+              "market",
+              "costs",
+              "plan",
+              "watch"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "body"
+        ]
+      },
+      "WatchDraftResult": {
+        "type": "object",
+        "properties": {
+          "understood": {
+            "type": "boolean"
+          },
+          "watch": {
+            "$ref": "#/components/schemas/WatchDraft"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "understood",
+          "watch",
+          "note"
+        ]
+      },
+      "WatchDraft": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "example": "SOL funding above the top 10% of its last 30 days"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/WatchRule"
+          }
+        },
+        "required": [
+          "text",
+          "summary",
+          "rule"
+        ]
+      },
+      "WatchRule": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "funding",
+              "liq_distance",
+              "price",
+              "open_interest_change",
+              "holding_cost",
+              "plan_condition"
+            ]
+          },
+          "market": {
+            "type": "string",
+            "nullable": true
+          },
+          "position_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "above",
+              "below"
+            ]
+          },
+          "value": {
+            "type": "number"
+          },
+          "window": {
+            "type": "string",
+            "nullable": true,
+            "description": "30d (funding percentile), 1h or 24h (open interest change), else null"
+          },
+          "unit": {
+            "type": "string",
+            "description": "funding: percentile or %/h; liq_distance and open_interest_change: %; price: usd; holding_cost: usd/day; plan_condition: lines"
+          }
+        },
+        "required": [
+          "metric",
+          "market",
+          "position_id",
+          "op",
+          "value",
+          "window",
+          "unit"
+        ]
+      },
+      "WatchDraftRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "Watch": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WatchDraft"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "last_fired_at": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "id",
+              "paused",
+              "created_at",
+              "last_fired_at"
+            ]
+          }
+        ]
+      },
+      "WatchCreateRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "rule": {
+            "$ref": "#/components/schemas/WatchRule"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "rule"
+        ]
+      },
+      "WatchUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ]
+      },
       "MarketList": {
         "type": "object",
         "properties": {
@@ -492,29 +1072,6 @@
           "attribution_url",
           "mode",
           "generated_at"
-        ]
-      },
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "code",
-              "message"
-            ]
-          }
-        },
-        "required": [
-          "error"
         ]
       },
       "MarketDetail": {
@@ -4796,6 +5353,9 @@
           },
           {
             "$ref": "#/components/schemas/ChatWritePlanAction"
+          },
+          {
+            "$ref": "#/components/schemas/ChatConfirmWatchAction"
           }
         ],
         "discriminator": {
@@ -4803,7 +5363,8 @@
           "mapping": {
             "open_market": "#/components/schemas/ChatOpenMarketAction",
             "draft_order": "#/components/schemas/ChatDraftOrderAction",
-            "write_plan": "#/components/schemas/ChatWritePlanAction"
+            "write_plan": "#/components/schemas/ChatWritePlanAction",
+            "confirm_watch": "#/components/schemas/ChatConfirmWatchAction"
           }
         }
       },
@@ -4896,6 +5457,30 @@
           "position_id"
         ],
         "description": "For one of your open positions that has no plan"
+      },
+      "ChatConfirmWatchAction": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "confirm_watch"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 28
+          },
+          "watch": {
+            "$ref": "#/components/schemas/WatchDraft"
+          }
+        },
+        "required": [
+          "type",
+          "label",
+          "watch"
+        ],
+        "description": "You asked to be told about something: what sine understood, as a card to confirm. Saved only when the app posts it to POST /watches (text, rule, summary)"
       },
       "ChatReply": {
         "type": "object",
@@ -5088,6 +5673,9 @@
             },
             "description": "period, portfolio (single result for the period), activity, positions with thesis status, attention, plan_score (kept to plan over 30 days)"
           },
+          "reflection": {
+            "$ref": "#/components/schemas/RecapReflection"
+          },
           "created_at": {
             "type": "string"
           }
@@ -5102,8 +5690,79 @@
           "model",
           "hidden",
           "data",
+          "reflection",
           "created_at"
         ]
+      },
+      "RecapReflection": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "trades": {
+            "type": "number",
+            "description": "Trades closed in the period, both accounts"
+          },
+          "plans": {
+            "type": "number",
+            "description": "How many of them had a plan"
+          },
+          "net_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Sum of known results (net, or the estimate); null when none is known or money is hidden"
+          },
+          "costs_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Fees plus funding of trades with an exact result; null when none or money is hidden"
+          },
+          "curve": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "example": "2026-12-01"
+                },
+                "cumulative_usd": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "day",
+                "cumulative_usd"
+              ]
+            },
+            "description": "One point per UTC day of the period; [] while money is hidden"
+          },
+          "consistent": {
+            "type": "string",
+            "nullable": true,
+            "example": "All 6 closed trades with a known leverage stayed within your 10× limit."
+          },
+          "review": {
+            "type": "string",
+            "nullable": true,
+            "example": "Your largest loss was the SOL long closed on Tuesday, which had no plan."
+          },
+          "question": {
+            "type": "string",
+            "nullable": true,
+            "example": "What led you to close the SOL long when you did?"
+          }
+        },
+        "required": [
+          "trades",
+          "plans",
+          "net_usd",
+          "costs_usd",
+          "curve",
+          "consistent",
+          "review",
+          "question"
+        ],
+        "description": "Template sentences over counted facts; null when no trade closed in the period (or on recaps written before it existed)"
       },
       "DemoAccess": {
         "type": "object",
@@ -6147,6 +6806,527 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/fingerprint": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "How you trade: a few figures and patterns from your closed trades",
+        "description": "Plain code over the trade record (practice and live). Under 8 closed trades with a known result: enough false, no figures. Every pattern carries its sample and period. No model call.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 7,
+              "maximum": 365,
+              "example": 90
+            },
+            "required": false,
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fingerprint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fingerprint"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/replay": {
+      "get": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "A position over the market's candles, with its events, lines and a few facts",
+        "description": "Open or closed, practice or live. No model call.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "An open position by the id the app knows (uuid, or phoenix:0:SOL), or a closed one by row uuid"
+            },
+            "required": true,
+            "description": "An open position by the id the app knows (uuid, or phoenix:0:SOL), or a closed one by row uuid",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PositionReplay"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/markets/notable": {
+      "get": {
+        "tags": [
+          "Markets"
+        ],
+        "summary": "Markets where something measurably unusual is happening",
+        "description": "Rules in code: funding at the edge of its own 30-day range (95th percentile or 5th), open interest up or down 10% in 24 hours while price moved under 1.5%, a 24-hour move of 2.5 typical daily moves or more, and your own position inside your liquidation alert level. One item per market, your markets first, at most 6. An empty list is a valid answer. Never a prediction.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notable markets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotableMarkets"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/brief": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "What changed since you last opened the app",
+        "description": "Compares now with the figures stored by POST /agent/brief/seen. Reading does not move that baseline. No model call.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "nullable": true,
+              "minimum": -840,
+              "maximum": 840,
+              "description": "Minutes east of UTC (UTC+1 is 60), for the greeting"
+            },
+            "required": false,
+            "description": "Minutes east of UTC (UTC+1 is 60), for the greeting",
+            "name": "tz_offset_min",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyBrief"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent/brief/seen": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Store this open as the baseline for the next brief",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watches/draft": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "What sine understood from your words: a watch to confirm (never saved here)",
+        "description": "The one place a model may be called: text to a structured rule through a strict tool. The rule-based parser is the fallback and wins when both understood but disagree; every rule is validated (listed markets, your open positions, values in range) and the summary is built from the rule. understood false: note says what can be watched.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchDraftResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watches": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Save a watch you confirmed",
+        "description": "The rule is validated again and the summary rebuilt from it. At most 20 watches.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_rule or watch_limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Your watches, oldest first",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Watches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "watches": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Watch"
+                      }
+                    }
+                  },
+                  "required": [
+                    "watches"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watches/{id}": {
+      "put": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Pause or resume a watch",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watch"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Watch not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Remove a watch",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Watch not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -8025,7 +9205,7 @@
           "Agent"
         ],
         "summary": "Ask the agent a question; returns the stored question, the reply and up to three follow-ups",
-        "description": "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
+        "description": "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) write_plan (for your open position without a plan) and confirm_watch (when you asked to be told about something: a drafted watch, saved only by POST /watches; always first). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
         "security": [
           {
             "bearerAuth": []

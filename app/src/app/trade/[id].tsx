@@ -18,18 +18,21 @@
  * reduce or the close in the story. A debrief that is not there (the endpoint
  * not deployed, or no record) reads as one calm line.
  */
+import { useState } from "react";
 import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Icon } from "../../brand/Icon";
 import { prepareQuestion } from "../../api/chat";
 import type { Debrief } from "../../api/debrief";
-import { useDebrief } from "../../components/DebriefStory";
+import { CLOSE_REASONS, givenReason, saveCloseReason, useReplay } from "../../api/replay";
+import { useDebrief, useRevealParam } from "../../components/DebriefStory";
 import { HiddenValue, ListLabel, Page } from "../../components/controls";
 import { EmptyState, Pnl } from "../../components/Positions";
 import { PositionStory } from "../../components/PositionStory";
-import { LinkButton, QuietTag, T } from "../../components/primitives";
+import { LinkButton, Pill, QuietTag, T } from "../../components/primitives";
 import { ErrorState, Loading } from "../../components/status";
 import { Card } from "../../components/surface";
+import { TradeReplay } from "../../components/TradeReplay";
 import { signedMoney } from "../../lib/homeView";
 import { Arrive } from "../../lib/motion";
 import { useHidden } from "../../session/SessionProvider";
@@ -43,6 +46,7 @@ export default function TradeScreen() {
   const positionId = typeof id === "string" && id ? id : null;
   const debrief = useDebrief(positionId);
   const hiddenPnl = useHidden().pnl;
+  const replay = useReplay(positionId, useRevealParam());
   const d = debrief.data;
 
   if (!d) {
@@ -81,10 +85,15 @@ export default function TradeScreen() {
         <ResultCard d={d} hidden={hidden} />
       </Arrive>
       <Arrive index={1}>
-        <PlanCard d={d} />
+        <PlanCard d={d} positionId={closedAt ? positionId : null} />
       </Arrive>
-      {d.events.length > 0 && (
+      {replay && (
         <Arrive index={2}>
+          <TradeReplay replay={replay} hidePnl={hidden} />
+        </Arrive>
+      )}
+      {d.events.length > 0 && (
+        <Arrive index={replay ? 3 : 2}>
           <ListLabel label={s("debrief.story")} />
           <Card testID="trade-story">
             <View style={{ paddingVertical: space[3] }}>
@@ -93,7 +102,7 @@ export default function TradeScreen() {
           </Card>
         </Arrive>
       )}
-      <Arrive index={3}>
+      <Arrive index={replay ? 4 : 3}>
         <View style={{ marginTop: space[5], flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Icon name="agent" size={16} color={C.hero} />
           <LinkButton label={s("debrief.ask")} onPress={ask} />
@@ -165,9 +174,14 @@ function ResultCard({ d, hidden }: { d: Debrief; hidden: boolean }) {
   );
 }
 
-/** The plan and what happened against it, the process facts, the reason at close; nothing when none of them is there. */
-function PlanCard({ d }: { d: Debrief }) {
-  if (!d.plan && d.process.length === 0 && !d.reason) return null;
+/**
+ * The plan and what happened against it, the process facts, the reason at
+ * close; nothing when none of them is there. A closed trade with no reason
+ * (positionId given) asks for one with one tap.
+ */
+function PlanCard({ d, positionId }: { d: Debrief; positionId: string | null }) {
+  const reason = d.reason ?? (positionId ? givenReason(positionId) : null);
+  if (!d.plan && d.process.length === 0 && !reason && !positionId) return null;
   return (
     <Card testID="trade-plan" style={{ marginTop: space[4] }}>
       {d.plan && (
@@ -212,14 +226,53 @@ function PlanCard({ d }: { d: Debrief }) {
           </T>
         </View>
       ))}
-      {d.reason && (
+      {reason ? (
         <View style={{ paddingVertical: space[3], gap: space[1], borderTopWidth: d.plan || d.process.length > 0 ? 1 : 0, borderTopColor: C.sand }}>
           <T step="small" weight="medium" accessibilityRole="header">
             {s("debrief.reason")}
           </T>
-          <T step="small">{d.reason}</T>
+          <T step="small">{reason}</T>
+        </View>
+      ) : positionId ? (
+        <AskReason positionId={positionId} first={!d.plan && d.process.length === 0} />
+      ) : null}
+    </Card>
+  );
+}
+
+/** "What led you to close?" with one-tap reasons; the chosen one then reads as the reason. */
+function AskReason({ positionId, first }: { positionId: string; first: boolean }) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const choose = (reason: string) => {
+    if (saving) return;
+    setSaving(true);
+    setFailed(false);
+    saveCloseReason(positionId, reason)
+      .then(() => setChosen(reason))
+      .catch(() => setFailed(true))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <View testID="trade-reason" style={{ paddingVertical: space[3], gap: space[2], borderTopWidth: first ? 0 : 1, borderTopColor: C.sand }}>
+      <T step="small" weight="medium" accessibilityRole="header">
+        {chosen ? s("debrief.reason") : s("reason.ask")}
+      </T>
+      {chosen ? (
+        <T step="small">{chosen}</T>
+      ) : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+          {CLOSE_REASONS.map((k) => (
+            <Pill key={k} variant="small" label={s(k)} onPress={() => choose(s(k))} />
+          ))}
         </View>
       )}
-    </Card>
+      {failed && (
+        <T step="small" tone={C.trough}>
+          {s("reason.failed")}
+        </T>
+      )}
+    </View>
   );
 }

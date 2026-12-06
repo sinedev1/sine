@@ -12,7 +12,7 @@
  * sideways from a 16pt margin and fade out at the trailing edge, and step
  * aside while the trader is typing. Typing re-renders only this component.
  */
-import { memo, useId, useRef, useState, type ComponentRef } from "react";
+import { memo, useEffect, useId, useRef, useState, type ComponentRef } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type TextInputKeyPressEvent, type ViewStyle } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Icon } from "../../brand/Icon";
@@ -105,6 +105,8 @@ export const Composer = memo(function Composer({
   onChip,
   placeholder,
   bottomInset = 0,
+  focusSignal = 0,
+  onBlurEmpty,
 }: {
   onSend: (text: string) => void;
   /** no typing at all (not available, limit reached, signed out) */
@@ -119,12 +121,22 @@ export const Composer = memo(function Composer({
   placeholder?: string;
   /** space under the field for what floats over the dock's bottom (the tab bar) */
   bottomInset?: number;
+  /** each new value puts the cursor in the field ("Watch for something") */
+  focusSignal?: number;
+  /** the field lost focus with nothing typed */
+  onBlurEmpty?: () => void;
 }) {
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   // web: a textarea does not grow by itself; size it from its content (one to four lines)
   const [webH, setWebH] = useState(LINE);
+  useEffect(() => {
+    if (focusSignal === 0) return;
+    // after the tap that asked for it has finished, so the pressed button does not take the focus back
+    const id = setTimeout(() => input.current?.focus(), 60);
+    return () => clearTimeout(id);
+  }, [focusSignal]);
   const typing = value.trim().length > 0;
   const canSend = !disabled && !busy && typing;
   const send = () => {
@@ -177,7 +189,10 @@ export const Composer = memo(function Composer({
             value={value}
             onChangeText={setValue}
             onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            onBlur={() => {
+              setFocused(false);
+              if (!value.trim()) onBlurEmpty?.();
+            }}
             editable={!disabled}
             placeholder={placeholder ?? s("chat.placeholder")}
             placeholderTextColor={C.inkSoft}

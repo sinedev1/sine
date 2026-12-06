@@ -15,6 +15,8 @@ import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
 import { InsightService } from './insight-service.js';
 import { accountTool, chartRangeTool, debriefTool, listMarketsTool, marketDetailTool, playbookResultsTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
+import type { WatchService } from './watch-service.js';
+import { HistoryService } from './history-service.js';
 import type { TradeRecordService } from '../record/service.js';
 import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { describeInvalidation } from './templates.js';
@@ -178,6 +180,18 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { position_id: { type: 'string' } }, required: ['position_id'], additionalProperties: false },
   },
   {
+    name: 'get_fingerprint',
+    description:
+      'How the trader trades, from their closed trades (practice and live) over a period: average hold, median leverage, most traded market, share with a plan, average win and loss, fees and funding, and up to four patterns, each with its sample. enough false: fewer than 8 closed trades with a known result, no figures. Quote as given.',
+    input_schema: { type: 'object', properties: { days: { type: 'number', description: 'Period in days, 7 to 365; default 90' } }, additionalProperties: false },
+  },
+  {
+    name: 'get_notable_markets',
+    description:
+      "Markets where something measurably unusual is happening now, by rules in code: funding at the edge of its own 30-day range, open interest moving 10% in a day while price is flat, a day's move of 2.5 typical moves or more, and the trader's own position inside their liquidation alert level. At most 6, their markets first; [] is a valid answer. Facts, never picks.",
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'get_chart_range',
     description:
       'Candles of one market between two times (ISO 8601): open, close, high, low, change, high-to-low range, volume, and how the range and volume compare with the 20 candles before it. interval: 1m, 5m, 15m, 1h, 4h or 1d.',
@@ -209,6 +223,8 @@ export interface ToolDeps {
   venueAlways?: boolean;
   /** The trade record (closed trades of both accounts, playbooks, debriefs). */
   record?: TradeRecordService;
+  /** The trader's watches (chat drafts one when asked to be told about something). */
+  watches?: WatchService;
 }
 
 export interface ToolCallRecord {
@@ -248,6 +264,11 @@ export class ToolSession {
 
   private insights() {
     return new InsightService(this.deps);
+  }
+
+  private historyService(): HistoryService | null {
+    if (!this.deps.record) return null;
+    return new HistoryService({ ...this.deps, record: this.deps.record, insights: this.insights() });
   }
 
   private hide() {
@@ -402,6 +423,18 @@ export class ToolSession {
       }
       case 'get_chart_range':
         return chartRangeTool(this.deps, input);
+      case 'get_fingerprint': {
+        const h = this.historyService();
+        if (!h) return { error: 'the trade record is not available' };
+        const days = typeof input.days === 'number' ? input.days : undefined;
+        const { hidden: _h, ...fp } = await h.fingerprint(this.userId, { days });
+        return fp;
+      }
+      case 'get_notable_markets': {
+        const h = this.historyService();
+        if (!h) return { error: 'not available' };
+        return h.notable(this.userId);
+      }
       default:
         return { error: `unknown tool ${name}` };
     }

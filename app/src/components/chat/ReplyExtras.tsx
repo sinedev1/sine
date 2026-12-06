@@ -349,6 +349,8 @@ const actionLook = (a: ChatAction): { icon: IconName; tone: string; hint: string
       return { icon: a.side === "long" ? "long" : "short", tone: a.side === "long" ? C.crest : C.trough, hint: s("chat.actionOrderHint") };
     case "write_plan":
       return { icon: "plan", tone: C.hero, hint: s("chat.actionPlanHint") };
+    case "confirm_watch":
+      return { icon: "eye", tone: C.hero, hint: "" };
   }
 };
 
@@ -376,7 +378,8 @@ export function ReplyActions({
   cards?: ChatCard[];
 }) {
   const onCard = (id: string) => cards.some((c) => c.type === "position" && c.position_id === id);
-  const shown = actions.filter((a) => handlers.can(a) && (a.type !== "write_plan" || (planFor.includes(a.position_id) && !onCard(a.position_id))));
+  // a watch to confirm is its own card (WatchConfirm), never a pill
+  const shown = actions.filter((a) => a.type !== "confirm_watch" && handlers.can(a) && (a.type !== "write_plan" || (planFor.includes(a.position_id) && !onCard(a.position_id))));
   if (shown.length === 0) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

@@ -23,7 +23,7 @@ import { checkAdvice } from './guard.js';
 import type { Llm, LlmResult } from './llm.js';
 import { messageDto, type FeedMessage } from './messages.js';
 import { loadSettings, type Settings } from './settings.js';
-import { describeInvalidation, fmtAbsPct, fmtDuration, fmtPct, fmtPrice, quoted, quoteThesis } from './templates.js';
+import { alertPhrases, describeInvalidation, fmtAbsPct, fmtDuration, fmtPct, fmtPrice, quoted, quoteThesis } from './templates.js';
 import { invalidationHit } from './triggers.js';
 import { loadThesis, type Thesis } from './thesis.js';
 import { venueRows } from './venue.js';
@@ -148,7 +148,8 @@ export class CheckinService {
           `select kind, fired_at from triggers where user_id = $1 and position_id = $2 and kind not in ('normal_move', 'close_in_drawdown') order by fired_at`,
           [userId, pos.id],
         );
-      if (rows.length) changes.push(`Since entry the agent flagged: ${[...new Set(rows.map((r) => r.kind.replace(/_/g, ' ')))].join(', ')}.`);
+      const told = alertPhrases(rows.map((r) => r.kind));
+      if (told) changes.push(`Since entry sine told you about: ${told}.`);
       else changes.push('No alerts have fired for this position since entry.');
     }
     if (point.fundingRatePctPerHour !== null) {

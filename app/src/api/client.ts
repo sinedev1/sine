@@ -147,6 +147,19 @@ export const api = {
   archivePlaybook: (id: string) => request<unknown>("DELETE", `/playbooks/${seg(id)}`),
   playbookResults: (reveal = false) => get<unknown>(`/playbooks/results${reveal ? "?reveal=1" : ""}`),
   tagPlaybook: (positionId: string, playbookId: string | null) => post<unknown>(`/positions/${seg(positionId)}/playbook`, { playbook_id: playbookId }),
+  // history (not in schema.d.ts yet: read by api/fingerprint.ts and api/replay.ts)
+  fingerprint: (days = 90, reveal = false) => get<unknown>(`/agent/fingerprint?days=${days}${reveal ? "&reveal=1" : ""}`),
+  replay: (id: string, reveal = false) => get<unknown>(`/positions/${seg(id)}/replay${reveal ? "?reveal=1" : ""}`),
+  closeReason: (id: string, reason: string | null) => post<unknown>(`/positions/${seg(id)}/close-reason`, { reason }),
+  // watches, the daily brief, notable markets (not in schema.d.ts yet: read by api/watches.ts, api/brief.ts, api/notable.ts)
+  watches: () => get<unknown>("/watches"),
+  watchDraft: (text: string) => post<unknown>("/watches/draft", { text }),
+  createWatch: (b: { text: string; rule: unknown; summary: string }) => post<unknown>("/watches", b),
+  updateWatch: (id: string, b: { paused: boolean }) => put<unknown>(`/watches/${seg(id)}`, b),
+  deleteWatch: (id: string) => request<unknown>("DELETE", `/watches/${seg(id)}`),
+  agentBrief: (tzOffsetMin: number) => get<unknown>(`/agent/brief?tz_offset_min=${Math.round(tzOffsetMin)}`),
+  agentBriefSeen: () => post<unknown>("/agent/brief/seen"),
+  notable: () => get<unknown>("/markets/notable"),
 
   // auth
   nonce: (wallet: string) => post<Ok<"/auth/nonce", "post">>("/auth/nonce", { wallet }),

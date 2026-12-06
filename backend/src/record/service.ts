@@ -698,7 +698,7 @@ function overlapMatch(row: RowForMatch, history: VenueRecord[], taken: Set<strin
   );
 }
 
-function planFacts(t: Thesis | null): PlanFacts | null {
+export function planFacts(t: Thesis | null): PlanFacts | null {
   if (!t) return null;
   return {
     lines: t.invalidations

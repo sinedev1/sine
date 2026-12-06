@@ -3,6 +3,7 @@
  * the dev-only demo scenario. None of these touch a trade: the check-in is a separate call from
  * close/build and the close never waits for it.
  */
+import { WatchDraftSchema } from './history-routes.js';
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { ChatService } from '../agent/chat.js';
 import type { CheckinService } from '../agent/checkin.js';
@@ -131,6 +132,9 @@ export const ChatActionSchema = z
         description: 'Only when the trader asked in that message to set up a trade. Opens a pre-filled order screen; the trader reviews and confirms. Nothing is placed.',
       }),
     z.object({ type: z.literal('write_plan'), label: z.string().max(28), position_id: z.string() }).openapi('ChatWritePlanAction', { description: 'For one of your open positions that has no plan' }),
+    z
+      .object({ type: z.literal('confirm_watch'), label: z.string().max(28), watch: WatchDraftSchema })
+      .openapi('ChatConfirmWatchAction', { description: 'You asked to be told about something: what sine understood, as a card to confirm. Saved only when the app posts it to POST /watches (text, rule, summary)' }),
   ])
   .openapi('ChatAction');
 
@@ -202,6 +206,19 @@ const DigestSchema = z
     model: z.string().nullable(),
     hidden: z.boolean().openapi({ description: 'Money figures are null because hide_pnl = all (pass ?reveal=true to show)' }),
     data: z.record(z.string(), z.any()).openapi({ description: 'period, portfolio (single result for the period), activity, positions with thesis status, attention, plan_score (kept to plan over 30 days)' }),
+    reflection: z
+      .object({
+        trades: z.number().openapi({ description: 'Trades closed in the period, both accounts' }),
+        plans: z.number().openapi({ description: 'How many of them had a plan' }),
+        net_usd: z.number().nullable().openapi({ description: 'Sum of known results (net, or the estimate); null when none is known or money is hidden' }),
+        costs_usd: z.number().nullable().openapi({ description: 'Fees plus funding of trades with an exact result; null when none or money is hidden' }),
+        curve: z.array(z.object({ day: z.string().openapi({ example: '2026-12-01' }), cumulative_usd: z.number() })).openapi({ description: 'One point per UTC day of the period; [] while money is hidden' }),
+        consistent: z.string().nullable().openapi({ example: 'All 6 closed trades with a known leverage stayed within your 10× limit.' }),
+        review: z.string().nullable().openapi({ example: 'Your largest loss was the SOL long closed on Tuesday, which had no plan.' }),
+        question: z.string().nullable().openapi({ example: 'What led you to close the SOL long when you did?' }),
+      })
+      .nullable()
+      .openapi('RecapReflection', { description: 'Template sentences over counted facts; null when no trade closed in the period (or on recaps written before it existed)' }),
     created_at: z.string(),
   })
   .openapi('Digest');
@@ -296,7 +313,7 @@ export function registerAgentRoutes(app: OpenAPIHono<any>, deps: AgentRouteDeps)
       tags: ['Agent'],
       summary: 'Ask the agent a question; returns the stored question, the reply and up to three follow-ups',
       description:
-        "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) and write_plan (for your open position without a plan). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
+        "The agent answers loosely worded questions and follow-ups about markets, your positions, your plans and your account, using read-only tools (all markets, one market in depth, recent price path, account and plan score, closed trades, scenario math) and your saved notes. The reply text is plain, up to about 700 characters in up to three paragraphs. `cards` show live numbers for the markets and positions the reply is about, plus facts cards (a position's figures, a scenario, funding cost) as a snapshot at `as_of` (built by the server, never by the model). `actions` are up to two buttons: open_market, draft_order (only when you asked in that message to set up a trade; it pre-fills an order screen you review) write_plan (for your open position without a plan) and confirm_watch (when you asked to be told about something: a drafted watch, saved only by POST /watches; always first). `suggestions` are follow-ups written for this conversation (a fixed set when the model is off). Information only, never advice or predictions. Falls back to a short template reply (no actions; a position's facts card when the question is about it) when the model is off, slow, over budget or its text fails the advice guard. 429 chat_limit once the daily cap on model replies is reached (nothing is stored then).",
       security,
       request: { body: { content: { 'application/json': { schema: ChatRequestSchema } }, required: true } },
       responses: {

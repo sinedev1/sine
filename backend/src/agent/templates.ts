@@ -164,4 +164,23 @@ export const ALERT_TITLES: Record<string, string> = {
   overtrading: 'Trading pace',
   liquidated: 'Liquidated',
   close_checkin: 'Before you close',
+  watch: 'Something you asked to watch',
 };
+
+/** What an alert told the trader, as plain words for a sentence ("being near liquidation"). */
+export const ALERT_PHRASES: Record<string, string> = {
+  invalidation_hit: 'a line in your plan being reached',
+  liq_distance: 'being near liquidation',
+  funding_extreme: 'unusually high funding',
+  oi_shift: 'open interest moving fast',
+  horizon_reached: 'the time you set being up',
+  abnormal_move: 'a bigger move than usual',
+  overtrading: 'your trading pace',
+  liquidated: 'a liquidation',
+  watch: 'something you asked to watch',
+};
+
+/** "being near liquidation, unusually high funding": distinct kinds in order, unknown kinds left out. */
+export function alertPhrases(kinds: string[]): string {
+  return [...new Set(kinds.map((k) => ALERT_PHRASES[k]).filter((x): x is string => Boolean(x)))].join(', ');
+}

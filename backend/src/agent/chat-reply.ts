@@ -7,6 +7,7 @@
  */
 import type Anthropic from '@anthropic-ai/sdk';
 import { findAsset } from '../market/assets.js';
+import type { WatchDraft } from './watches.js';
 import { checkAdvice } from './guard.js';
 import { marketQuote, type ChatToolDeps } from './chat-tools.js';
 import { fundingFactsCard, positionFactsCard, scenarioFactsCard, type FactsCard, type FactsHide, type FactsPosition } from './chat-facts.js';
@@ -29,7 +30,9 @@ export type ChatCard =
 export type ChatAction =
   | { type: 'open_market'; label: string; symbol: string }
   | { type: 'draft_order'; label: string; symbol: string; side: 'long' | 'short'; leverage: number | null; margin_usd: number | null }
-  | { type: 'write_plan'; label: string; position_id: string };
+  | { type: 'write_plan'; label: string; position_id: string }
+  /** The trader asked to be told about something: a drafted watch to confirm. Saved only by POST /watches. */
+  | { type: 'confirm_watch'; label: string; watch: WatchDraft };
 
 /** Cards in all; at most MAX_FACTS of them facts cards. */
 export const MAX_CARDS = 4;

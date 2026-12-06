@@ -16,6 +16,7 @@ import { factMoney, factPct, factPrice } from './chat-facts.js';
 import type { TradingRules, TriggerSettings } from './settings.js';
 import type { Thesis } from './thesis.js';
 import { invalidationHit, type PositionView } from './triggers.js';
+import { numWord, type Pattern } from './patterns.js';
 
 const MINUS = '−';
 const fin = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -452,100 +453,19 @@ export function previewOrder(a: PreviewInput): PreviewResult {
 
 // ---------------------------------------------------------------- patterns from history
 
-/** Too few trades say nothing: patterns need at least this many in the period. */
-export const PATTERN_MIN_TRADES = 8;
-export const PATTERN_DAYS = 30;
-/** "Within 15 minutes of closing a loss." */
-export const REOPEN_WINDOW_MIN = 15;
-/** An open position at this multiple of the trader's median leverage, or more, is mentioned. */
-export const LEVERAGE_MULTIPLE = 2;
-
-export interface HistoryTrade {
-  id: string;
-  market: string;
-  side: Side;
-  /** null when not known (live trades imported from the venue's history: cross margin). */
-  leverage: number | null;
-  opened_at: string;
-  closed_at: string | null;
-  /** From the trade record (practice and live): net when known, else sine's estimate. null when unknown or still open. */
-  realized_pnl_usd: number | null;
-  had_plan: boolean;
-}
-
-export interface Pattern {
-  id: string;
-  text: string;
-  count: number;
-  of: number;
-}
-
-const median = (xs: number[]) => {
-  const s = [...xs].sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
-};
-
-const numWord = (n: number) => (n >= 1 && n <= 9 ? ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 1]! : String(n));
-
-/** Positions opened within REOPEN_WINDOW_MIN after a position closed at a loss, in the period. */
-export function reopenAfterLoss(trades: HistoryTrade[], now: Date, days = PATTERN_DAYS): Pattern | null {
-  const since = now.getTime() - days * 86400_000;
-  const opened = trades.filter((t) => new Date(t.opened_at).getTime() >= since);
-  if (opened.length < PATTERN_MIN_TRADES) return null;
-  const losses = trades.filter((t) => t.closed_at && fin(t.realized_pnl_usd) && t.realized_pnl_usd < 0).map((t) => new Date(t.closed_at!).getTime());
-  if (!losses.length) return null;
-  const quick = opened.filter((t) => {
-    const o = new Date(t.opened_at).getTime();
-    return losses.some((c) => o >= c && o - c <= REOPEN_WINDOW_MIN * 60_000);
-  });
-  if (quick.length < 3) return null;
-  return {
-    id: 'reopen_after_loss',
-    count: quick.length,
-    of: opened.length,
-    text: `In the last ${days} days you opened ${numWord(quick.length)} of ${opened.length} positions within ${REOPEN_WINDOW_MIN} minutes of closing one at a loss.`,
-  };
-}
-
-/** An open position at LEVERAGE_MULTIPLE times the trader's own median leverage or more. */
-export function leverageAboveMedian(trades: HistoryTrade[], open: Array<{ id: string; market: string; side: Side; leverage: number }>, now: Date, days = PATTERN_DAYS): Pattern | null {
-  const since = now.getTime() - days * 86400_000;
-  for (const p of [...open].sort((a, b) => b.leverage - a.leverage)) {
-    const past = trades.filter((t) => t.id !== p.id && fin(t.leverage) && t.leverage > 0 && new Date(t.opened_at).getTime() >= since);
-    if (past.length < PATTERN_MIN_TRADES) return null;
-    const med = median(past.map((t) => t.leverage!));
-    if (med > 0 && p.leverage >= med * LEVERAGE_MULTIPLE && p.leverage - med >= 2) {
-      return {
-        id: 'leverage_above_median',
-        count: 1,
-        of: past.length,
-        text: `Your ${p.market} ${sideWord(p.side)} is at ${fmtLev(p.leverage)}. Over your last ${past.length} positions in ${days} days, your median was ${fmtLev(r(med, 1))}.`,
-      };
-    }
-  }
-  return null;
-}
-
-/** Share of closed trades in the period that had a plan, when it is under half. */
-export function planShare(trades: HistoryTrade[], now: Date, days = PATTERN_DAYS): Pattern | null {
-  const since = now.getTime() - days * 86400_000;
-  const closed = trades.filter((t) => t.closed_at && new Date(t.closed_at).getTime() >= since);
-  if (closed.length < PATTERN_MIN_TRADES) return null;
-  const withPlan = closed.filter((t) => t.had_plan).length;
-  if (withPlan * 2 >= closed.length) return null;
-  return {
-    id: 'plan_share',
-    count: withPlan,
-    of: closed.length,
-    text: `${cap(numWord(withPlan))} of your ${closed.length} closed trades in the last ${days} days had a plan.`.replace(/^Zero/, 'None'),
-  };
-}
-
-/** The first pattern that applies, most specific first. At most one is shown. */
-export function firstPattern(trades: HistoryTrade[], open: Array<{ id: string; market: string; side: Side; leverage: number }>, now: Date): Pattern | null {
-  return reopenAfterLoss(trades, now) ?? leverageAboveMedian(trades, open, now) ?? planShare(trades, now);
-}
+// The pattern maths lives in patterns.ts, shared with the trading fingerprint.
+export {
+  firstPattern,
+  leverageAboveMedian,
+  LEVERAGE_MULTIPLE,
+  PATTERN_DAYS,
+  PATTERN_MIN_TRADES,
+  planShare,
+  reopenAfterLoss,
+  REOPEN_WINDOW_MIN,
+  type HistoryTrade,
+  type Pattern,
+} from './patterns.js';
 
 // ---------------------------------------------------------------- overview
 

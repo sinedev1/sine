@@ -62,15 +62,17 @@ export function AmplitudeSlider({
   const phase = useTravel(!reduced);
   const [focused, setFocused] = useState(false);
   const box = useRef<ComponentRef<typeof View>>(null);
-  const origin = useRef({ x: 0, w: 1 });
+  // the drawing's own width (onLayout) and where the finger first landed inside it: no window
+  // measuring, which is unreliable inside a modal sheet on a phone
+  const width = useRef(1);
+  const startX = useRef(0);
   const valueRef = useRef(value);
   valueRef.current = value;
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
 
-  const fromPageX = (pageX: number) => {
-    const { x, w } = origin.current;
-    const vbX = ((pageX - x) / w) * VB.w;
+  const fromLocalX = (localX: number) => {
+    const vbX = (localX / width.current) * VB.w;
     const frac = (vbX - PAD) / (VB.w - 2 * PAD);
     const v = clampValue(MIN_AMPLITUDE + frac * (MAX_AMPLITUDE - MIN_AMPLITUDE));
     if (v !== valueRef.current) changeRef.current(v);
@@ -79,16 +81,16 @@ export function AmplitudeSlider({
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
       onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (e: GestureResponderEvent) => {
-        const pageX = e.nativeEvent.pageX;
-        box.current?.measureInWindow((x: number, _y: number, w: number) => {
-          origin.current = { x, w: w || 1 };
-          fromPageX(pageX);
-        });
+        startX.current = e.nativeEvent.locationX;
+        fromLocalX(startX.current);
       },
-      onPanResponderMove: (_e, g) => fromPageX(g.moveX),
+      onPanResponderMove: (_e, g) => fromLocalX(startX.current + g.dx),
     }),
   ).current;
 
@@ -127,6 +129,9 @@ export function AmplitudeSlider({
   return (
     <View
       ref={box}
+      onLayout={(e) => {
+        width.current = e.nativeEvent.layout.width || 1;
+      }}
       {...pan.panHandlers}
       accessible
       accessibilityRole="adjustable"

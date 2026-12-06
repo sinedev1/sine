@@ -14,6 +14,9 @@ import { registerUserRoutes } from './user-routes.js';
 import { registerAgentRoutes, type AgentRouteDeps } from './agent-routes.js';
 import { registerInsightRoutes } from './insight-routes.js';
 import { registerRecordRoutes } from './record-routes.js';
+import { registerHistoryRoutes } from './history-routes.js';
+import type { HistoryService } from '../agent/history-service.js';
+import type { WatchService } from '../agent/watch-service.js';
 import type { InsightService } from '../agent/insight-service.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
@@ -31,6 +34,8 @@ export interface AppDeps extends AgentRouteDeps {
   market: MarketService;
   pulse: PulseService;
   insights: InsightService;
+  history: HistoryService;
+  watches: WatchService;
   startedAt?: number;
 }
 
@@ -319,6 +324,9 @@ export function createApp(deps: AppDeps) {
   // and paper P&L agree on screen. Only the response changes; stored snapshots and stats never see it.
   const overlay = (symbol: string) => deps.demoFeed.overlayFor(symbol);
   const scaled = (x: number | null, m: number) => (x === null ? null : x * m);
+
+  // Before /markets/{symbol}: /markets/notable is its own route, not a symbol.
+  registerHistoryRoutes(app, deps);
 
   app.openapi(listMarketsRoute, async (c) => {
     const list = await deps.market.listMarkets();

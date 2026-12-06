@@ -25,12 +25,14 @@ const TABLES = [
   'position_views',
   'playbooks',
   'position_events',
+  'watches',
+  'app_opens',
 ];
 
 describe('migrations', () => {
   it('create every table in the data model and are idempotent', async () => {
     const db = await openDb({ pgliteDir: 'memory' });
-    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql', '0003_auth_paper_triggers.sql', '0004_agent_messages_digests.sql', '0005_agent_chat.sql', '0006_venue_positions.sql', '0007_agent_chat_cards.sql', '0008_position_views_rules.sql', '0009_trade_record.sql']);
+    expect(await migrate(db)).toEqual(['0001_core_schema.sql', '0002_row_level_security.sql', '0003_auth_paper_triggers.sql', '0004_agent_messages_digests.sql', '0005_agent_chat.sql', '0006_venue_positions.sql', '0007_agent_chat_cards.sql', '0008_position_views_rules.sql', '0009_trade_record.sql', '0010_watches_brief.sql']);
     expect(await migrate(db)).toEqual([]);
     const { rows } = await db.query<{ table_name: string }>(
       `select table_name from information_schema.tables where table_schema = 'public'`,

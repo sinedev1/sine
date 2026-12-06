@@ -33,6 +33,20 @@ import type { PositionView } from './triggers.js';
 import { isUuid, type VenueReader } from './live.js';
 import { isVenueId, syncVenueRows, venueRows } from './venue.js';
 import type { TradeRecordService } from '../record/service.js';
+import { loadWatches } from './watch-service.js';
+import type { Watch } from './watches.js';
+
+/** A trader's own watch as a "watching" row: listed first, id watch:<id>. */
+export function watchEntry(w: Watch) {
+  const q = w.text.length > 80 ? `${w.text.slice(0, 79).trimEnd()}…` : w.text;
+  return {
+    id: `watch:${w.id}`,
+    title: w.summary,
+    detail: w.paused ? 'Paused' : `You asked: "${q}"`,
+    market: w.rule.market,
+    position_id: w.rule.position_id,
+  };
+}
 
 /** The engine's view of a position (kept here so this module does not import the engine). */
 function toView(p: Position): PositionView {
@@ -308,7 +322,8 @@ export class InsightService {
       pattern,
       hideMoney: settings.hide_pnl !== 'show',
     });
-    return { as_of: now.toISOString(), ...o };
+    const own = settings.agent_enabled ? await loadWatches(db, userId).catch(() => [] as Watch[]) : [];
+    return { as_of: now.toISOString(), ...o, watching: [...own.map(watchEntry), ...o.watching] };
   }
 
   /** The settings the preview reads (exposed so the route stays thin). */

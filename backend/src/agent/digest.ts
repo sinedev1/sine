@@ -20,6 +20,7 @@ import { loadThesis } from './thesis.js';
 import { planScore, type PlanScore } from './portfolio.js';
 import { factMoney } from './chat-facts.js';
 import { TradeRecordService } from '../record/service.js';
+import { buildReflection, type Reflection } from './reflection.js';
 
 export const DIGEST_SYSTEM = `You are sine's market agent writing a short recap for a perp trader. The trader makes every decision; you only inform.
 
@@ -50,6 +51,8 @@ export interface DigestData {
   plan_score?: PlanScore;
   /** Closed trades of the period from the trade record, practice and live (absent on older recaps). */
   results?: { closed: number; net_usd: number | null; estimated: number; unknown: number };
+  /** The reflection over the trades closed in the period (absent on older recaps; null when nothing true can be said). */
+  reflection?: Reflection | null;
 }
 
 export interface DigestDto {
@@ -62,6 +65,8 @@ export interface DigestDto {
   model: string | null;
   hidden: boolean;
   data: DigestData;
+  /** Counts, result, costs, a cumulative curve and three template sentences; null when nothing true can be said. */
+  reflection: Reflection | null;
   created_at: string;
 }
 
@@ -172,6 +177,22 @@ export class DigestService {
       attention,
       plan_score: await planScore(db, userId, end),
       results,
+      reflection: buildReflection({
+        trades: closedIn.map((t) => ({
+          market: t.market,
+          side: t.side,
+          closed_at: t.closed_at,
+          leverage: t.max_leverage ?? t.leverage,
+          margin_usd: t.margin_usd,
+          realized_pnl_usd: t.realized_pnl_usd,
+          fees_usd: t.fees_usd,
+          funding_usd: t.funding_usd,
+          had_plan: t.had_plan,
+        })),
+        rules: settings.rules,
+        start,
+        end,
+      }),
     };
   }
 
@@ -270,6 +291,7 @@ export function digestDto(r: Record<string, unknown>, settings: Settings, reveal
     model: (r.model as string | null) ?? null,
     hidden,
     data: masked,
+    reflection: !data.reflection ? null : hidden ? { ...data.reflection, net_usd: null, costs_usd: null, curve: [] } : data.reflection,
     created_at: iso(r.created_at)!,
   };
 }

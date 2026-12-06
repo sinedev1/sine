@@ -11,7 +11,6 @@
  * out, and a missing number is null (shown as nothing, never as 0).
  * Pure functions, no React: covered by test/chat-content.test.mjs.
  */
-
 export type Side = "long" | "short";
 
 export type MarketCard = {
@@ -67,7 +66,10 @@ export type OpenMarketAction = { type: "open_market"; label: string; symbol: str
 export type DraftOrderAction = { type: "draft_order"; label: string; symbol: string; side: Side; leverage: number | null; margin_usd: number | null };
 export type WritePlanAction = { type: "write_plan"; label: string; position_id: string };
 
-export type ChatAction = OpenMarketAction | DraftOrderAction | WritePlanAction;
+/** The agent understood a request to watch something: the trader confirms before it is saved (api/watches.ts). */
+export type ConfirmWatchAction = { type: "confirm_watch"; label: string; watch: WatchDraft };
+
+export type ChatAction = OpenMarketAction | DraftOrderAction | WritePlanAction | ConfirmWatchAction;
 
 export const MAX_CARDS = 4;
 const MAX_ROWS = 10;
@@ -157,10 +159,61 @@ export function parseFactRow(raw: unknown): FactRow | null {
   return { label: l, value: v, sub: str(o.sub), tone: o.tone === "gain" || o.tone === "loss" || o.tone === "risk" ? o.tone : null, pnl: o.pnl === true };
 }
 
+/* ------------------------------------------------------------------ watches (api/watches.ts) */
+
+export type WatchMetric = "funding" | "liq_distance" | "price" | "open_interest_change" | "holding_cost" | "plan_condition";
+
+export type WatchRule = {
+  metric: WatchMetric;
+  market: string | null;
+  position_id: string | null;
+  op: "above" | "below";
+  value: number;
+  window: string | null;
+  unit: string;
+};
+
+/** What the trader typed and what sine understood, not saved yet. */
+export type WatchDraft = { text: string; summary: string; rule: WatchRule };
+
+const METRICS: WatchMetric[] = ["funding", "liq_distance", "price", "open_interest_change", "holding_cost", "plan_condition"];
+
+export function toRule(raw: unknown): WatchRule | null {
+  const o = obj(raw);
+  if (!o) return null;
+  if (!METRICS.includes(o.metric as WatchMetric)) return null;
+  if (o.op !== "above" && o.op !== "below") return null;
+  if (typeof o.value !== "number" || !Number.isFinite(o.value)) return null;
+  return {
+    metric: o.metric as WatchMetric,
+    market: str(o.market),
+    position_id: str(o.position_id),
+    op: o.op,
+    value: o.value,
+    window: str(o.window),
+    unit: typeof o.unit === "string" ? o.unit : "",
+  };
+}
+
+/** A draft watch, or null without the words, a summary and a valid rule. */
+export function toDraft(raw: unknown): WatchDraft | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const text = str(o.text);
+  const summary = str(o.summary);
+  const rule = toRule(o.rule);
+  return text && summary && rule ? { text, summary, rule } : null;
+}
+
 /** One action, or null when it is malformed or of a type this app does not know. */
 export function parseAction(raw: unknown): ChatAction | null {
   const o = obj(raw);
   if (!o) return null;
+  // a watch to confirm: the draft under `watch` (or flat on the action); the card has its own words, so no label is needed
+  if (o.type === "confirm_watch") {
+    const watch = toDraft(o.watch ?? o);
+    return watch ? { type: "confirm_watch", label: label(o.label) ?? watch.summary, watch } : null;
+  }
   const l = label(o.label);
   if (!l) return null;
   if (o.type === "open_market") {

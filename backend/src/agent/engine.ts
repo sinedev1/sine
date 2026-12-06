@@ -75,6 +75,8 @@ export class TriggerEngine {
   private unsubscribe: (() => void) | null = null;
   private readonly venue: EngineOptions['venue'];
   private readonly venueSpacingMs: number;
+  /** Extra passes run at the end of every tick (the trader's watches). */
+  private readonly passes: Array<{ name: string; run: () => Promise<unknown> }> = [];
 
   constructor(
     private readonly db: Db,
@@ -98,6 +100,11 @@ export class TriggerEngine {
   stop() {
     this.unsubscribe?.();
     this.unsubscribe = null;
+  }
+
+  /** Run fn at the end of every tick; its failure is logged and never stops the tick. */
+  addPass(name: string, run: () => Promise<unknown>) {
+    this.passes.push({ name, run });
   }
 
   onFired(cb: (t: FiredTrigger) => void) {
@@ -302,6 +309,13 @@ export class TriggerEngine {
       }
     }
     fired.push(...(await this.tickVenue()));
+    for (const p of this.passes) {
+      try {
+        await p.run();
+      } catch (err) {
+        this.log(`agent: ${p.name} pass failed: ${(err as Error).message}`);
+      }
+    }
     return fired;
   }
 

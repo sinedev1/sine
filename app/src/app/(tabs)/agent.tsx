@@ -34,6 +34,16 @@
  * to say, no positions and nothing watched, the greeting shows instead. An
  * item's "ask" sends that question here; a missing route shows nothing.
  *
+ * Watches: "Watch for something" in "What I'm watching" puts the cursor in
+ * the field with the hint "Tell me if…"; what is sent next, or any message
+ * that opens like "tell me if", "let me know when", "watch for", goes to
+ * POST /watches/draft first. Understood: the trader's words and a card "Here
+ * is what I understood" with "Confirm" / "Not now" (saved only on
+ * "Confirm"). Not understood: the backend's note as the agent's answer, and
+ * nothing is saved; a missing route or a failure sends the message to the
+ * chat as usual. A chat reply can carry the same card (a `confirm_watch`
+ * action).
+ *
  * The header's "…" menu holds "Clear conversation" (chat only: alerts, plans
  * and saved notes stay). A "jump to latest" button appears when the reader
  * has scrolled up.
@@ -49,13 +59,16 @@ import { useChat, type ThreadMessage } from "../../api/chat";
 import { planMarket, type ChatAction } from "../../api/chatContent";
 import { alertStates, clockTime, hasFigures, planHosts, starterKeys, type AlertState } from "../../api/chatThread";
 import type { Overview, OverviewAction } from "../../api/overview";
+import { draftWatch, looksLikeWatch, type WatchDraft } from "../../api/watches";
 import type { AgentMessage } from "../../api/types";
 import { Icon } from "../../brand/Icon";
-import { OverviewCards, useOverview } from "../../components/AgentBrief";
+import { OverviewCards, useNotable, useOverview } from "../../components/AgentBrief";
+import type { Notable } from "../../api/notable";
 import { AlertDetailSheet } from "../../components/chat/AlertDetail";
 import { AgentBubble, AlertBubble, TypingBubble, UserBubble } from "../../components/chat/Bubbles";
 import { Composer } from "../../components/chat/Composer";
 import { useTabBarSpace } from "../../components/TabBar";
+import { WatchConfirm } from "../../components/WatchConfirm";
 import { ReplyActions, ReplyCards, type ActionHandlers } from "../../components/chat/ReplyExtras";
 import { ConfirmDialog, useToast } from "../../components/overlays";
 import { EmptyState } from "../../components/Positions";
@@ -73,8 +86,11 @@ type Item =
   | { kind: "alert"; key: string; at: number; m: AgentMessage; state: AlertState }
   | { kind: "chat"; key: string; at: number; m: ThreadMessage; plans: string }
   | { kind: "greeting"; key: string }
-  | { kind: "overview"; key: string; at: number; o: Overview }
+  | { kind: "overview"; key: string; at: number; o: Overview; notable: Notable | null }
   | { kind: "typing"; key: string }
+  | { kind: "watchAsk"; key: string; at: number; m: ThreadMessage }
+  | { kind: "watchDraft"; key: string; at: number; id: string; draft: WatchDraft }
+  | { kind: "watchNote"; key: string; at: number; note: string }
   | { kind: "loadError"; key: string; retry: () => void }
   | { kind: "quiet"; key: string };
 
@@ -106,6 +122,7 @@ type RowActions = {
   openMarket: (market: string) => void;
   handlersFor: (m: ThreadMessage) => ActionHandlers;
   overviewAction: (a: OverviewAction) => void;
+  watchFor: () => void;
 };
 
 /** Same row: same key and the same message object (a poll that returns the same thread keeps every bubble as it is). */
@@ -116,7 +133,10 @@ const sameRow = (a: { item: Item; on: RowActions }, b: { item: Item; on: RowActi
   if (a.item.kind === "alert" && b.item.kind === "alert") return a.item.m === b.item.m && a.item.state === b.item.state;
   if (a.item.kind === "chat" && b.item.kind === "chat") return a.item.m === b.item.m && a.item.plans === b.item.plans;
   if (a.item.kind === "loadError" && b.item.kind === "loadError") return a.item.retry === b.item.retry;
-  if (a.item.kind === "overview" && b.item.kind === "overview") return a.item.o === b.item.o;
+  if (a.item.kind === "overview" && b.item.kind === "overview") return a.item.o === b.item.o && a.item.notable === b.item.notable;
+  if (a.item.kind === "watchAsk" && b.item.kind === "watchAsk") return a.item.m === b.item.m;
+  if (a.item.kind === "watchDraft" && b.item.kind === "watchDraft") return a.item.draft === b.item.draft;
+  if (a.item.kind === "watchNote" && b.item.kind === "watchNote") return a.item.note === b.item.note;
   return true;
 };
 
@@ -129,6 +149,8 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
       const planFor = item.plans ? item.plans.split("|") : [];
       // the words are a snapshot: an answer with figures says when it was written (a facts card carries its own time)
       const stamp = hasFigures(item.m.text) && !item.m.cards.some((c) => c.type === "facts") ? clockTime(item.m.created_at) : "";
+      // a watch the agent understood from the conversation: confirmed on its own card, never a pill
+      const toConfirm = item.m.actions.find((a) => a.type === "confirm_watch");
       return (
         <AgentBubble
           text={item.m.text}
@@ -139,6 +161,7 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
               <>
                 <ReplyCards cards={item.m.cards} fresh={item.m.fresh} onOpenMarket={on.openMarket} planFor={planFor} onWritePlan={on.writePlan} />
                 <ReplyActions actions={item.m.actions} fresh={item.m.fresh} startIndex={item.m.cards.length} handlers={on.handlersFor(item.m)} planFor={planFor} cards={item.m.cards} />
+                {toConfirm?.type === "confirm_watch" && <WatchConfirm id={`c:${item.m.id}`} draft={toConfirm.watch} />}
               </>
             ) : undefined
           }
@@ -148,7 +171,13 @@ const ThreadRow = memo(function ThreadRow({ item, on }: { item: Item; on: RowAct
     case "greeting":
       return <AgentBubble text={s("chat.greeting")} />;
     case "overview":
-      return <AgentBubble text={item.o.headline} footer={<OverviewCards overview={item.o} onAction={on.overviewAction} />} />;
+      return <AgentBubble text={item.o.headline} footer={<OverviewCards overview={item.o} notable={item.notable} onAction={on.overviewAction} onWatchFor={on.watchFor} />} />;
+    case "watchAsk":
+      return <UserBubble m={item.m} />;
+    case "watchDraft":
+      return <AgentBubble text="" footer={<WatchConfirm id={item.id} draft={item.draft} />} />;
+    case "watchNote":
+      return <AgentBubble text={item.note} />;
     case "quiet":
       return <AgentBubble text={s("feed.empty")} />;
     case "typing":
@@ -195,7 +224,15 @@ export default function AgentTab() {
   const [clearError, setClearError] = useState<string | null>(null);
   // the overview sits at the moment of this visit: what is said after it follows below
   const overview = useOverview();
+  // "Worth understanding", under the overview's cards
+  const notable = useNotable();
   const [visitAt, setVisitAt] = useState(() => Date.now());
+  // watches asked for here: the trader's words, then (once understood) the card to confirm; kept for this screen's life
+  const [watchTurns, setWatchTurns] = useState<{ id: string; at: number; m: ThreadMessage; draft: WatchDraft | null; note: string | null }[]>([]);
+  // "Watch for something" was tapped: the next message is a watch to draft, whatever its first words
+  const [watchMode, setWatchMode] = useState(false);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [drafting, setDrafting] = useState(false);
   useFocusEffect(useCallback(() => setVisitAt(Date.now()), []));
 
   // A plain list that follows the newest message while the reader is at the end
@@ -229,24 +266,60 @@ export default function AgentTab() {
   // once a question has gone out about the market the screen was opened for, its starters give way to the agent's suggestions
   const [askUsed, setAskUsed] = useState<string | null>(null);
   const send = chat.send;
-  // stable while the ask is the same, so the memoised composer does not re-render on every poll
-  const sendNow = useCallback(
+  // straight to the chat (chips, an overview item's question)
+  const sendChat = useCallback(
     (q: string) => {
       atEnd.current = true;
+      setWatchMode(false);
       if (about) setAskUsed(askKey);
       send(q, about ?? undefined);
     },
     [about, askKey, send],
   );
+  // a request to be told about something goes to the draft first: understood, the card to confirm; not understood, the
+  // backend's note and nothing saved; no route or a failure: the chat as usual
+  const askDraft = useCallback(
+    (text: string) => {
+      const id = `w-${Date.now()}`;
+      const m: ThreadMessage = { id, role: "user", text, created_at: new Date().toISOString(), generator: null, position_id: null, cards: [], actions: [], state: "sending" };
+      setWatchTurns((ts) => [...ts, { id, at: Date.now(), m, draft: null, note: null }]);
+      setDrafting(true);
+      const settle = (draft: WatchDraft | null, note: string | null) =>
+        setWatchTurns((ts) => ts.map((x) => (x.id === id ? { ...x, m: { ...x.m, state: undefined }, draft, note } : x)));
+      draftWatch(text)
+        .then((a) => (a.understood && a.watch ? settle(a.watch, null) : settle(null, a.note ?? s("watch.notUnderstood"))))
+        .catch(() => {
+          setWatchTurns((ts) => ts.filter((x) => x.id !== id));
+          sendChat(text);
+        })
+        .finally(() => setDrafting(false));
+    },
+    [sendChat],
+  );
+  // stable while the ask is the same, so the memoised composer does not re-render on every poll
+  const sendNow = useCallback(
+    (q: string) => {
+      const text = q.trim();
+      if (!text) return;
+      atEnd.current = true;
+      if (watchMode || looksLikeWatch(text)) {
+        setWatchMode(false);
+        askDraft(text);
+        return;
+      }
+      sendChat(text);
+    },
+    [watchMode, askDraft, sendChat],
+  );
+  const endWatchMode = useCallback(() => setWatchMode(false), []);
   const askQ = typeof params.q === "string" && params.q.trim() ? params.q.trim() : null;
-  const canAsk = chat.phase === "ready" && !chat.limited && !chat.typing;
-  const sendChat = chat.send;
+  const canAsk = chat.phase === "ready" && !chat.limited && !chat.typing && !drafting;
   useEffect(() => {
     if (!askKey || !askQ || !canAsk || sentAsks.has(askKey)) return;
     sentAsks.add(askKey);
     atEnd.current = true;
-    sendChat(askQ, askMarket ?? undefined);
-  }, [askKey, askQ, askMarket, canAsk, sendChat]);
+    send(askQ, askMarket ?? undefined);
+  }, [askKey, askQ, askMarket, canAsk, send]);
 
   // one array per change of the thread, so the merged list below is not rebuilt (and no row re-rendered) on unrelated renders
   const chatMsgs = useMemo(() => (chat.phase === "ready" ? chat.messages : []), [chat.phase, chat.messages]);
@@ -258,20 +331,26 @@ export default function AgentTab() {
     const alerts = shown.map<Item>((m) => ({ kind: "alert", key: `a:${m.id}`, at: time(m.created_at), m, state: state.get(m.id) ?? "current" }));
     const hosts = planHosts(chatMsgs, openKnown);
     const said = chatMsgs.map<Item>((m) => ({ kind: "chat", key: `c:${m.id}`, at: time(m.created_at), m, plans: (hosts.get(m.id) ?? []).join("|") }));
-    const all: Item[] = [...alerts, ...said].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
-    // the overview has something to show: a finding, positions to be quiet about, or a list of what is watched
+    const watched = watchTurns.flatMap<Item>((w) => [
+      { kind: "watchAsk", key: `wa:${w.id}`, at: w.at, m: w.m },
+      ...(w.draft ? [{ kind: "watchDraft" as const, key: `wd:${w.id}`, at: w.at + 1, id: w.id, draft: w.draft }] : []),
+      ...(w.note ? [{ kind: "watchNote" as const, key: `wn:${w.id}`, at: w.at + 1, note: w.note }] : []),
+    ]);
+    const all: Item[] = [...alerts, ...said, ...watched].sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
+    // the overview has something to show: a finding, positions to be quiet about, a list of what is watched, notable markets
     const o = overview.data;
-    const showOverview = !!o && (!o.quiet || o.watching.length > 0 || (openKnown?.length ?? 0) > 0);
+    const n = notable.data;
+    const showOverview = !!o && (!o.quiet || o.watching.length > 0 || (openKnown?.length ?? 0) > 0 || (n?.items.length ?? 0) > 0);
     if (o && showOverview) {
-      all.push({ kind: "overview", key: "overview", at: visitAt, o });
+      all.push({ kind: "overview", key: "overview", at: visitAt, o, notable: n });
       all.sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
     } else if (chat.phase === "ready" && !hasChat) all.push({ kind: "greeting", key: "greeting" });
     if (chat.phase === "unavailable" && feed.data && alerts.length === 0) all.push({ kind: "quiet", key: "quiet" });
-    if (chat.typing) all.push({ kind: "typing", key: "typing" });
+    if (chat.typing || drafting) all.push({ kind: "typing", key: "typing" });
     if (chat.phase === "error") all.push({ kind: "loadError", key: "loadError", retry: chat.reload });
     else if (chat.phase === "unavailable" && !feed.data && feed.error) all.push({ kind: "loadError", key: "loadError", retry: feed.refresh });
     return all;
-  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown, overview.data, visitAt]);
+  }, [feed.data, feed.error, feed.refresh, gone, chatMsgs, chat.phase, chat.typing, chat.reload, hasChat, openKnown, overview.data, notable.data, visitAt, watchTurns, drafting]);
 
   const dismiss = (id: string) => {
     setGone((g) => new Set(g).add(id));
@@ -288,11 +367,11 @@ export default function AgentTab() {
 
   // the buttons under a reply; a plan needs to know its market (from the reply's own cards or the open positions)
   const handlersFor = (m: ThreadMessage): ActionHandlers => ({
-    can: (a: ChatAction) => a.type !== "write_plan" || planMarket(a, m.cards, open) !== null,
+    can: (a: ChatAction) => a.type !== "confirm_watch" && (a.type !== "write_plan" || planMarket(a, m.cards, open) !== null),
     run: (a: ChatAction) => {
       if (a.type === "open_market") openMarket(a.symbol);
       else if (a.type === "draft_order") router.push({ pathname: "/order/[symbol]", params: draftOrderParams(a) as { symbol: string } });
-      else {
+      else if (a.type === "write_plan") {
         const market = planMarket(a, m.cards, open);
         if (market) router.push({ pathname: "/market/[symbol]", params: { symbol: market, plan: a.position_id } });
       }
@@ -305,9 +384,14 @@ export default function AgentTab() {
   // an item's question is asked here; a market opens
   const overviewAction = (a: OverviewAction) => {
     if (a.type === "open_market") openMarket(a.symbol);
-    else if (canAsk) sendNow(a.prompt);
+    else if (canAsk) sendChat(a.prompt);
   };
-  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan, overviewAction };
+  // "Watch for something": the cursor in the field, with the hint "Tell me if…"
+  const watchFor = () => {
+    setWatchMode(true);
+    setFocusSignal((n) => n + 1);
+  };
+  const actionsNow: RowActions = { detail: setDetail, dismiss, retry: chat.retry, openMarket, handlersFor, writePlan, overviewAction, watchFor };
   useLayoutEffect(() => {
     latest.current = actionsNow;
   });
@@ -320,6 +404,7 @@ export default function AgentTab() {
       openMarket: (market) => latest.current?.openMarket(market),
       handlersFor: (m) => latest.current?.handlersFor(m) ?? { can: () => false, run: () => {} },
       overviewAction: (a) => latest.current?.overviewAction(a),
+      watchFor: () => latest.current?.watchFor(),
     }),
     [],
   );
@@ -337,14 +422,14 @@ export default function AgentTab() {
   const heldAbout = !!about && open.some((p) => p.market === about);
   const chips = useMemo(
     () =>
-      chat.phase !== "ready" || chat.typing || chat.limited
+      chat.phase !== "ready" || chat.typing || chat.limited || drafting
         ? []
         : about && askUsed !== askKey && !askQ
           ? MARKET_STARTERS(about, heldAbout)
           : hasChat
             ? chat.suggestions
             : STARTERS(open[0] ?? null),
-    [chat.phase, chat.typing, chat.limited, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, open],
+    [chat.phase, chat.typing, chat.limited, drafting, about, askUsed, askKey, askQ, heldAbout, hasChat, chat.suggestions, open],
   );
 
   return (
@@ -448,12 +533,14 @@ export default function AgentTab() {
           <Composer
             onSend={sendNow}
             disabled={chat.phase !== "ready" || chat.limited}
-            busy={chat.typing}
+            busy={chat.typing || drafting}
             note={note}
-            placeholder={about ? s("chat.placeholderAbout", { market: about }) : s("chat.placeholder")}
+            placeholder={watchMode ? s("watch.placeholder") : about ? s("chat.placeholderAbout", { market: about }) : s("chat.placeholder")}
             chips={chips}
-            onChip={sendNow}
+            onChip={sendChat}
             bottomInset={barSpace}
+            focusSignal={focusSignal}
+            onBlurEmpty={endWatchMode}
           />
           </KeyboardStickyView>
         </Arrive>
@@ -509,7 +596,10 @@ export default function AgentTab() {
           setClearError(null);
           chat
             .clear()
-            .then(() => setConfirmClear(false))
+            .then(() => {
+              setConfirmClear(false);
+              setWatchTurns([]);
+            })
             .catch(() => setClearError(s("chat.clearFailed")))
             .finally(() => setClearing(false));
         }}

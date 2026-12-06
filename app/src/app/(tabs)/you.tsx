@@ -234,6 +234,28 @@ export default function YouTab() {
               </View>
               <Icon name="chevron-right" size={20} color={C.inkSoft} />
             </Pressable>
+            {/* how you trade: patterns from the closed trades, as counted facts */}
+            <Pressable
+              testID="how-you-trade-row"
+              onPress={() => router.push("/how-you-trade")}
+              accessibilityRole="button"
+              accessibilityLabel={s("you.howYouTrade")}
+              style={(st) => [
+                { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[1], marginTop: space[2], opacity: st.pressed ? 0.6 : 1 },
+                ring((st as { focused?: boolean }).focused),
+              ]}
+            >
+              <Icon name="line-chart" size={20} color={C.hero} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T step="body" weight="medium" numberOfLines={1}>
+                  {s("you.howYouTrade")}
+                </T>
+                <T step="small" tone={C.inkSoft} numberOfLines={1}>
+                  {s("you.howYouTradeLine")}
+                </T>
+              </View>
+              <Icon name="chevron-right" size={20} color={C.inkSoft} />
+            </Pressable>
           </Arrive>
 
           {/* trading history */}
