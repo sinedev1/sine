@@ -9,6 +9,7 @@ import { LlmThesisDrafter } from './agent/llm-drafter.js';
 import { AgentMessenger } from './agent/messages.js';
 import { ChatService } from './agent/chat.js';
 import { InsightService } from './agent/insight-service.js';
+import { TradeRecordService } from './record/service.js';
 import { DemoOverlayFeed } from './sim/demo.js';
 import { AuthService } from './auth/service.js';
 import { BACKEND_ROOT, type AppConfig } from './config.js';
@@ -63,6 +64,8 @@ export interface Services {
   chat: ChatService;
   /** Overview, since-you-last-looked, plan status and order preview figures (no model). */
   insights: InsightService;
+  /** The trade record (results of closed trades, live and practice), playbooks and debriefs (no model). */
+  record: TradeRecordService;
   /** Price overlay for POST /demo/scenario (passes through when inactive). */
   demoFeed: DemoOverlayFeed;
   now: () => Date;
@@ -187,11 +190,13 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
       },
     );
   if (llm.mode !== 'off') log(`agent: LLM ${llm.mode} (fast ${llm.stats().models.fast}, smart ${llm.stats().models.smart}, strong ${llm.stats().models.strong}, budget $${config.llm.dailyBudgetUsd} a day, $${config.llm.userDailyBudgetUsd} a user)`);
-  const toolDeps = { db, feed, market, pulse, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix' };
+  // The venue's position history gives exact live results; read-only, public, nothing signed.
+  const record = new TradeRecordService({ db, now, venue: phoenixClient, live: config.perpAdapter === 'phoenix', logger: log });
+  const toolDeps = { db, feed, market, pulse, paper, now, venue: phoenix, venueAlways: config.perpAdapter === 'phoenix', record };
   const messenger = new AgentMessenger(toolDeps, llm, { now, logger: log });
   engine.onFired((t) => messenger.onFired(t));
   const checkins = new CheckinService({ db, feed, market, paper, phoenix, llm, now, logger: log, budgetMs: opts.checkinBudgetMs });
-  const digests = new DigestService({ db, paper, feed, llm, now, logger: log });
+  const digests = new DigestService({ db, paper, feed, llm, now, logger: log, record });
   const chat = new ChatService(toolDeps, llm, { now, logger: log, llmRepliesPerUserPerDay: opts.chatDailyCap ?? config.agentChatDailyCap });
 
   return {
@@ -216,6 +221,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
     digests,
     chat,
     insights: new InsightService(toolDeps),
+    record,
     demoFeed,
     now,
     close: async () => {
@@ -223,6 +229,7 @@ export async function buildServices(config: AppConfig, opts: BuildOptions = {}):
       await engine.drain();
       await messenger.drain();
       await checkins.drain();
+      await record.drain();
       await db.close();
     },
   };

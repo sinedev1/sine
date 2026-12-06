@@ -32,6 +32,7 @@ import { loadThesis, type Thesis } from './thesis.js';
 import type { PositionView } from './triggers.js';
 import { isUuid, type VenueReader } from './live.js';
 import { isVenueId, syncVenueRows, venueRows } from './venue.js';
+import type { TradeRecordService } from '../record/service.js';
 
 /** The engine's view of a position (kept here so this module does not import the engine). */
 function toView(p: Position): PositionView {
@@ -61,6 +62,8 @@ export interface InsightDeps {
   venue?: VenueReader;
   /** True when the server trades on the venue: positions are the wallet's Phoenix positions. */
   venueAlways?: boolean;
+  /** The trade record: realized results of closed trades, practice and live. */
+  record?: TradeRecordService;
 }
 
 /** One open position with the ids the API and the database use for it. */
@@ -207,31 +210,44 @@ export class InsightService {
 
   // ---------------------------------------------------------------- history
 
-  /** Positions opened or closed in the last `days`, oldest first, with whether each had a plan. */
+  /**
+   * Positions opened or closed in the last `days`, oldest first, with whether each had a plan.
+   * Results come from the trade record, practice and live (live: exact once the venue's history is
+   * imported, sine's estimate before that).
+   */
   async history(userId: string, days = 30): Promise<HistoryTrade[]> {
     const since = new Date(this.deps.now().getTime() - days * 86400_000).toISOString();
     const { rows } = await this.deps.db.asUser(userId).query<Record<string, unknown>>(
-      `select p.id, p.market, p.side, p.leverage, p.opened_at, p.closed_at, p.realized_pnl, p.status, p.adapter,
+      `select p.id, p.market, p.side, p.leverage, p.max_leverage, p.opened_at, p.closed_at, p.realized_pnl, p.status, p.adapter,
               exists (select 1 from theses t where t.position_id = p.id) as had_plan
        from positions p where p.user_id = $1 and (p.opened_at >= $2 or p.closed_at >= $2) order by p.opened_at asc`,
       [userId, since],
     );
-    return rows.map((r) => ({
-      id: String(r.id),
-      market: String(r.market),
-      side: r.side as 'long' | 'short',
-      leverage: Number(r.leverage),
-      opened_at: iso(r.opened_at)!,
-      closed_at: r.status === 'open' ? null : iso(r.closed_at),
-      // Live venue rows carry no realized result: left unknown.
-      realized_pnl_usd: r.adapter === 'paper' && r.status !== 'open' ? nn(r.realized_pnl) : null,
-      had_plan: Boolean(r.had_plan),
-    }));
+    const closed = this.deps.record ? await this.deps.record.fields(userId, rows.filter((r) => r.status !== 'open').map((r) => String(r.id))) : new Map();
+    return rows.map((r) => {
+      const lev = nn(r.max_leverage) ?? nn(r.leverage);
+      const rec = closed.get(String(r.id))?.record ?? null;
+      return {
+        id: String(r.id),
+        market: String(r.market),
+        side: r.side as 'long' | 'short',
+        leverage: lev !== null && lev > 0 ? lev : null,
+        opened_at: iso(r.opened_at)!,
+        closed_at: r.status === 'open' ? null : iso(r.closed_at),
+        realized_pnl_usd: rec ? rec.realized_pnl_usd : r.adapter === 'paper' && r.status !== 'open' ? nn(r.realized_pnl) : null,
+        had_plan: Boolean(r.had_plan),
+      };
+    });
   }
 
-  /** Net realized result of the practice account over the last 24 hours; null on the live venue (not reported). */
+  /** Net realized result over the last 24 hours: practice from its fills, live from the trade record (null when nothing there is known). */
   async realized24h(userId: string): Promise<number | null> {
-    if (this.live) return null;
+    if (this.live) {
+      if (!this.deps.record) return null;
+      const trades = await this.deps.record.closed(userId, { days: 1, account: 'live' });
+      const known = trades.filter((t) => t.realized_pnl_usd !== null);
+      return known.length ? known.reduce((s, t) => s + t.realized_pnl_usd!, 0) : trades.length ? null : 0;
+    }
     const db = this.deps.db.asUser(userId);
     const since = new Date(this.deps.now().getTime() - 86400_000).toISOString();
     const closes = await db.query<{ total: unknown }>(

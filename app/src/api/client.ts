@@ -138,6 +138,15 @@ export const api = {
   pulse: (symbol: string) => get<unknown>(`/markets/${seg(symbol)}/pulse`),
   positionChanges: (id: string) => get<unknown>(`/positions/${seg(id)}/changes`),
   positionSeen: (id: string) => post<unknown>(`/positions/${seg(id)}/seen`),
+  /** A trade's debrief and story (not in schema.d.ts yet: read by api/debrief.ts). */
+  debrief: (id: string, reveal = false) => get<unknown>(`/positions/${seg(id)}/debrief${reveal ? "?reveal=1" : ""}`),
+  // playbooks (not in schema.d.ts yet: read by api/playbooks.ts)
+  playbooks: () => get<unknown>("/playbooks"),
+  createPlaybook: (b: unknown) => post<unknown>("/playbooks", b),
+  updatePlaybook: (id: string, b: unknown) => put<unknown>(`/playbooks/${seg(id)}`, b),
+  archivePlaybook: (id: string) => request<unknown>("DELETE", `/playbooks/${seg(id)}`),
+  playbookResults: (reveal = false) => get<unknown>(`/playbooks/results${reveal ? "?reveal=1" : ""}`),
+  tagPlaybook: (positionId: string, playbookId: string | null) => post<unknown>(`/positions/${seg(positionId)}/playbook`, { playbook_id: playbookId }),
 
   // auth
   nonce: (wallet: string) => post<Ok<"/auth/nonce", "post">>("/auth/nonce", { wallet }),

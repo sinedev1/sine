@@ -6,6 +6,7 @@
 import { z } from '@hono/zod-openapi';
 import type { PaperPosition } from '../perps/paper/adapter.js';
 import type { Position, Quote, UnsignedTx } from '../perps/types.js';
+import type { TradeRecord } from '../record/service.js';
 
 const num = z.number();
 const nnum = z.number().nullable();
@@ -146,7 +147,9 @@ export const PositionSchema = z
     maintenance_margin_usd: nnum,
     funding_paid_usd: nnum.openapi({ description: 'Funding paid so far; negative means received' }),
     fees_paid_usd: nnum,
-    realized_pnl_usd: nnum,
+    realized_pnl_usd: nnum.openapi({
+      description: 'Closed: the result after fees and funding (net); when result_quality is estimate, the price result before fees and funding. Open: realized so far.',
+    }),
     risk_tier: z.string().nullable(),
     has_thesis: z.boolean(),
     horizon_class: z.enum(['short', 'medium', 'long']).nullable(),
@@ -154,6 +157,19 @@ export const PositionSchema = z
     closed_at: z.string().nullable(),
     close_price: nnum,
     close_reason: z.enum(['user', 'liquidation']).nullable(),
+    result_quality: z
+      .enum(['exact', 'estimate', 'unknown'])
+      .nullable()
+      .openapi({
+        description:
+          'Closed positions: exact (from fills: practice, or the venue\'s own position history), estimate (worked out by sine from entry, size and the last price it saw; fees and funding unknown) or unknown. null while open.',
+      }),
+    fees_usd: nnum.openapi({ description: 'Closed: fees paid over the whole position. null while open or unless exact' }),
+    funding_usd: nnum.openapi({ description: 'Closed: funding paid over the whole position (negative = received). null while open or unless exact' }),
+    exit_price: nnum.openapi({ description: 'Closed: average exit price (estimate: the price sine used)' }),
+    max_leverage: nnum.openapi({ description: 'Highest leverage seen while open; null when not known (imported live trades)' }),
+    had_plan: z.boolean().openapi({ description: 'A plan was recorded for this position' }),
+    playbook_id: z.string().nullable(),
     hidden: z.boolean().openapi({
       description:
         'true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call.',
@@ -179,6 +195,11 @@ export const ConfirmRequestSchema = z
       .string()
       .optional()
       .openapi({ description: 'Phoenix: the signature the wallet returned after sending. sine reads the transaction from chain. Not used for paper.' }),
+    reason: z
+      .string()
+      .max(140)
+      .optional()
+      .openapi({ description: "Close or reduce: the trader's own one-tap reason for closing, kept for the debrief" }),
   })
   .openapi('ConfirmRequest');
 
@@ -328,7 +349,14 @@ const round = (x: number | null | undefined, dp: number) => (x === null || x ===
 export function positionDto(
   p: Position | PaperPosition,
   adapter: string,
-  extra: { hasThesis?: boolean; horizonClass?: 'short' | 'medium' | 'long' | null } = {},
+  extra: {
+    hasThesis?: boolean;
+    horizonClass?: 'short' | 'medium' | 'long' | null;
+    /** The trade record of a closed position (agent/record): result, fees, funding, quality. */
+    record?: TradeRecord | null;
+    playbookId?: string | null;
+    maxLeverage?: number | null;
+  } = {},
 ): PositionDto {
   const pp = p as Partial<PaperPosition>;
   return {
@@ -352,7 +380,8 @@ export function positionDto(
     maintenance_margin_usd: round(p.maintenanceMarginUsd, 6),
     funding_paid_usd: round(p.fundingPaidUsd, 6),
     fees_paid_usd: round(p.feesPaidUsd, 6),
-    realized_pnl_usd: round(pp.realizedPnlUsd, 6),
+    // Closed: the record's result (net of fees and funding when known); open: what was realized so far.
+    realized_pnl_usd: round(extra.record ? extra.record.realized_pnl_usd : pp.realizedPnlUsd, 6),
     risk_tier: p.riskTier ?? null,
     has_thesis: extra.hasThesis ?? false,
     horizon_class: extra.horizonClass ?? null,
@@ -360,6 +389,13 @@ export function positionDto(
     closed_at: pp.closedAt ?? null,
     close_price: pp.closePrice ?? null,
     close_reason: pp.closeReason ?? null,
+    result_quality: extra.record?.result_quality ?? null,
+    fees_usd: round(extra.record?.fees_usd, 6),
+    funding_usd: round(extra.record?.funding_usd, 6),
+    exit_price: extra.record ? extra.record.exit_price : null,
+    max_leverage: round(extra.maxLeverage ?? extra.record?.max_leverage ?? null, 4),
+    had_plan: extra.hasThesis ?? false,
+    playbook_id: extra.playbookId ?? null,
     hidden: false,
   };
 }

@@ -5,6 +5,7 @@
  * header, and the closed-position row.
  */
 import { View, type ViewStyle } from "react-native";
+import { router } from "expo-router";
 import type { Position } from "../api/types";
 import { Icon } from "../brand/Icon";
 import { TokenIcon } from "../brand/TokenIcon";
@@ -233,18 +234,30 @@ export function MarketSide({ market, side, leverage }: { market: string; side: S
   );
 }
 
-/** A closed position as one row: coin logo, market, how it closed, the result. */
-export function ClosedRow({ p, hidePnl, first }: { p: Position; hidePnl: boolean; first?: boolean }) {
+/**
+ * A closed position as one row: coin logo, market, how it closed, the result,
+ * and a chevron. A tap opens the trade's debrief (`onPress` replaces that).
+ */
+export function ClosedRow({ p, hidePnl, first, onPress }: { p: Position; hidePnl: boolean; first?: boolean; onPress?: () => void }) {
   const liquidated = p.close_reason === "liquidation" || p.status === "liquidated";
   const when = p.closed_at ? new Date(p.closed_at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : null;
+  const sub = [liquidated ? s("extra.closedOnItsOwn") : null, `${p.side === "long" ? s("ticket.sideLong") : s("ticket.sideShort")} ${p.leverage}×`, when].filter(Boolean).join(" · ");
+  const hide = hidePnl || p.hidden;
   return (
     <ListRow
       first={first}
       testID="closed-row"
       lead={<TokenIcon symbol={p.market} size={40} />}
       title={p.market}
-      sub={[liquidated ? s("extra.closedOnItsOwn") : null, `${p.side === "long" ? s("ticket.sideLong") : s("ticket.sideShort")} ${p.leverage}×`, when].filter(Boolean).join(" · ")}
-      right={<Pnl value={p.realized_pnl_usd} hidden={hidePnl || p.hidden} />}
+      sub={sub}
+      onPress={onPress ?? (() => router.push({ pathname: "/trade/[id]", params: { id: p.id } }))}
+      accessibilityLabel={[p.market, sub, !hide && p.realized_pnl_usd !== null ? pnlText(p.realized_pnl_usd) : null].filter(Boolean).join(", ")}
+      right={
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Pnl value={p.realized_pnl_usd} hidden={hide} />
+          <Chevron />
+        </View>
+      }
     />
   );
 }

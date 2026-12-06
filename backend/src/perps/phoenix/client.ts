@@ -14,6 +14,9 @@ import type {
   PhoenixFundingRates,
   PhoenixMarket,
   PhoenixMarketStats,
+  PhoenixPage,
+  PhoenixPositionEvent,
+  PhoenixPositionSummary,
   PhoenixTraderState,
 } from './types.js';
 
@@ -49,6 +52,7 @@ const TTL = {
   stats: 15_000,
   funding: 10 * 60_000,
   trader: 5_000,
+  history: 20_000,
 } as const;
 
 export class PhoenixClient {
@@ -151,6 +155,33 @@ export class PhoenixClient {
       { startTime: Math.floor(sinceMs), limit: 1000 },
       TTL.funding,
     );
+  }
+
+  /**
+   * The wallet's position history (trader PDA index 0, every subaccount): open ones first, newest
+   * opened first, then closed ones, newest closed first. Pages of at most 50; pass nextCursor back.
+   * Public read: no auth, nothing signed.
+   */
+  positionHistory(authority: string, opts: { status?: 'open' | 'closed'; cursor?: string; limit?: number } = {}) {
+    const params: Record<string, string | number> = { traderPdaIndex: 0, limit: opts.limit ?? 50 };
+    if (opts.status) params.status = opts.status;
+    if (opts.cursor) params.cursor = opts.cursor;
+    return this.get<PhoenixPage<PhoenixPositionSummary>>(`/v1/users/${authority}/positions`, params, TTL.history);
+  }
+
+  /** Every change to one venue position (opens, adds, reductions, closes, funding), oldest first. */
+  async positionEvents(authority: string, positionId: string): Promise<PhoenixPositionEvent[]> {
+    const out: PhoenixPositionEvent[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const params: Record<string, string | number> = { traderPdaIndex: 0 };
+      if (cursor) params.cursor = cursor;
+      const r = await this.get<PhoenixPage<PhoenixPositionEvent>>(`/v1/users/${authority}/positions/${encodeURIComponent(positionId)}/events`, params, TTL.history);
+      out.push(...r.data);
+      if (!r.hasMore || !r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    return out;
   }
 
   /** Positions, collateral and margin for a wallet (trader PDA index 0, every subaccount). */

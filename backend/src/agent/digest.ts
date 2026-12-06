@@ -18,6 +18,8 @@ import { loadSettings, type Settings } from './settings.js';
 import { fmtAbsPct, fmtPct, quoteThesis } from './templates.js';
 import { loadThesis } from './thesis.js';
 import { planScore, type PlanScore } from './portfolio.js';
+import { factMoney } from './chat-facts.js';
+import { TradeRecordService } from '../record/service.js';
 
 export const DIGEST_SYSTEM = `You are sine's market agent writing a short recap for a perp trader. The trader makes every decision; you only inform.
 
@@ -46,6 +48,8 @@ export interface DigestData {
   attention: string[];
   /** Kept to plan over the last 30 days (absent on recaps written before it existed). */
   plan_score?: PlanScore;
+  /** Closed trades of the period from the trade record, practice and live (absent on older recaps). */
+  results?: { closed: number; net_usd: number | null; estimated: number; unknown: number };
 }
 
 export interface DigestDto {
@@ -68,6 +72,8 @@ export interface DigestDeps {
   llm: Llm;
   now: () => Date;
   logger?: (m: string) => void;
+  /** The trade record (closed results of both accounts). */
+  record?: TradeRecordService;
 }
 
 export class DigestService {
@@ -97,7 +103,7 @@ export class DigestService {
          count(*) filter (where opened_at >= $2 and opened_at < $3) as opened,
          count(*) filter (where closed_at >= $2 and closed_at < $3 and status = 'closed') as closed,
          count(*) filter (where closed_at >= $2 and closed_at < $3 and status = 'liquidated') as liquidated
-       from positions where user_id = $1 and adapter = 'paper'`,
+       from positions where user_id = $1`,
       [userId, s, e],
     );
     const alerts = await db.query<{ n: unknown }>(`select count(*) as n from agent_messages where user_id = $1 and kind <> 'close_checkin' and created_at >= $2 and created_at < $3`, [userId, s, e]);
@@ -135,6 +141,19 @@ export class DigestService {
     );
     if (highs.rows.length) attention.unshift(`${highs.rows.length} position${highs.rows.length === 1 ? ' was' : 's were'} liquidated this period.`);
 
+    // Results of trades closed in the period, live and practice, from the trade record.
+    const record = this.deps.record ?? new TradeRecordService({ db: this.deps.db, now: this.deps.now });
+    const closedIn = (await record.closed(userId, { days: Math.ceil((end.getTime() - start.getTime()) / 86400_000) + 1 })).filter(
+      (t) => new Date(t.closed_at).getTime() >= start.getTime() && new Date(t.closed_at).getTime() < end.getTime(),
+    );
+    const knownResults = closedIn.filter((t) => t.realized_pnl_usd !== null);
+    const results = {
+      closed: closedIn.length,
+      net_usd: knownResults.length ? Number(knownResults.reduce((sum, t) => sum + t.realized_pnl_usd!, 0).toFixed(2)) : null,
+      estimated: closedIn.filter((t) => t.result_quality === 'estimate').length,
+      unknown: closedIn.filter((t) => t.realized_pnl_usd === null).length,
+    };
+
     return {
       period: { start: s, end: e, cadence },
       portfolio: {
@@ -152,6 +171,7 @@ export class DigestService {
       positions,
       attention,
       plan_score: await planScore(db, userId, end),
+      results,
     };
   }
 
@@ -235,7 +255,9 @@ export function digestDto(r: Record<string, unknown>, settings: Settings, reveal
   const raw = r.data as DigestData & { template_body?: string; llm?: unknown };
   const { template_body: _t, llm: _l, ...data } = raw;
   const hidden = !reveal && settings.hide_pnl === 'all';
-  const masked: DigestData = hidden ? { ...data, portfolio: { equity_start_usd: null, equity_end_usd: null, result_usd: null, result_pct: null } } : data;
+  const masked: DigestData = hidden
+    ? { ...data, portfolio: { equity_start_usd: null, equity_end_usd: null, result_usd: null, result_pct: null }, ...(data.results ? { results: { ...data.results, net_usd: null } } : {}) }
+    : data;
   // A body written while numbers were shown is re-rendered from the template when they are hidden now.
   const body = hidden && !/Numbers are hidden/.test(String(r.body)) ? digestTemplate(data, true) : reveal && /Numbers are hidden/.test(String(r.body)) ? digestTemplate(data, false) : String(r.body);
   return {
@@ -278,6 +300,12 @@ export function digestTemplate(d: DigestData, hidden: boolean): string {
               ? 'thesis recorded, no checkable conditions'
               : 'no thesis recorded';
     parts.push(`${p.market} ${p.side}: ${fmtPct(p.move_since_entry_pct)} since entry, ${st}${q ? ` ("${q}")` : ''}.`);
+  }
+  const res = d.results;
+  if (res && res.closed && res.net_usd !== null && !hidden) {
+    const of = `${res.closed} closed trade${res.closed === 1 ? '' : 's'}`;
+    const basis = res.estimated ? ` (${res.estimated} estimated, before fees and funding)` : ' after fees and funding';
+    parts.push(`Result of your ${of}: ${factMoney(res.net_usd, true)}${basis}.`);
   }
   if (d.plan_score?.sentence) parts.push(d.plan_score.sentence);
   if (longTerm.length) parts.push(`${longTerm.length} long-term position${longTerm.length === 1 ? '' : 's'}, reported as a group.`);

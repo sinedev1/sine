@@ -14,7 +14,8 @@ import { describeMoveFrequency, moveFrequency } from '../market/stats.js';
 import type { MarketFeed } from '../perps/feed.js';
 import type { PaperAdapter } from '../perps/paper/adapter.js';
 import { InsightService } from './insight-service.js';
-import { accountTool, chartRangeTool, listMarketsTool, marketDetailTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
+import { accountTool, chartRangeTool, debriefTool, listMarketsTool, marketDetailTool, playbookResultsTool, pricePathTool, tradeHistoryTool, whatIfTool } from './chat-tools.js';
+import type { TradeRecordService } from '../record/service.js';
 import { isUuid, livePosition, livePositions, type VenueReader } from './live.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
@@ -131,8 +132,20 @@ export const CHAT_TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: 'get_trade_history',
     description:
-      "The trader's most recent closed trades (newest first, default 5, max 20): market, side, leverage, how long it was held, whether they closed it or it was liquidated, price move from entry to exit, whether it had a plan and whether the plan was followed, and realized profit or loss (null when hidden).",
+      "The trader's most recent closed trades on both accounts (newest first, default 5, max 20): account (live or practice), market, side, leverage, how long it was held, whether they closed it (in sine or elsewhere) or it was liquidated, price move from entry to exit, plan and playbook, whether the plan was followed, the result after fees and funding with result_quality (exact, or an estimate sine worked out: say so), fees and funding (null when hidden or not known).",
     input_schema: { type: 'object', properties: { limit: { type: 'number' } }, additionalProperties: false },
+  },
+  {
+    name: 'get_playbook_results',
+    description:
+      "Results of the trader's closed trades (both accounts) per playbook, then 'Own plan' (a written plan without a playbook) and 'No plan': trades, wins and win rate (null under 5 trades with a known result: say there are too few to tell), net result, average hold in hours, and whether any result is estimated. days limits to trades closed in the last N days. Quote the figures as given and add the note: past results, not a prediction.",
+    input_schema: { type: 'object', properties: { days: { type: 'number' } }, additionalProperties: false },
+  },
+  {
+    name: 'get_debrief',
+    description:
+      "The debrief of one closed trade (position_id from get_trade_history; the most recent one when left out): result after fees and funding with its quality, fees, funding, how long it was held, entry and exit, the plan and playbook, a sentence comparing the plan with the close, observable process facts (kept true, false or null) and the trade's story as events (opened, added, reduced, alerts, plan changes, closed). Built in code; quote the figures as given, no score.",
+    input_schema: { type: 'object', properties: { position_id: { type: 'string' } }, additionalProperties: false },
   },
   {
     name: 'what_if',
@@ -194,6 +207,8 @@ export interface ToolDeps {
   venue?: VenueReader;
   /** True when the service trades on the venue: every user's venue account is read. */
   venueAlways?: boolean;
+  /** The trade record (closed trades of both accounts, playbooks, debriefs). */
+  record?: TradeRecordService;
 }
 
 export interface ToolCallRecord {
@@ -371,6 +386,10 @@ export class ToolSession {
         return tradeHistoryTool(this.deps, this.userId, input, this.hide());
       case 'what_if':
         return whatIfTool(this.deps, this.userId, input, this.hide());
+      case 'get_playbook_results':
+        return playbookResultsTool(this.deps, this.userId, input, this.hide());
+      case 'get_debrief':
+        return debriefTool(this.deps, this.userId, input, this.hide());
       case 'get_overview': {
         const { watching, ...o } = await this.insights().overview(this.userId);
         return { ...o, watching: watching.map((w) => ({ title: w.title, detail: w.detail })) };

@@ -23,9 +23,12 @@
  *      "Waiting for Phantom…"); it cannot be pressed twice; errors stay in
  *      place with the button to try again.
  *   4. done: once the backend confirms the position, the success mark and,
- *      under it, the plan as one-tap choices ("I'm wrong if…"), "Write it in
- *      my own words" (the plan sheet, the only extra layer) and "Skip for now".
- *      The plan never holds the order back and is never required.
+ *      under it, the plan as one-tap choices: the trader's playbooks first
+ *      (POST /positions/:id/playbook), then "I'm wrong if…" (never a price
+ *      line that liquidation reaches first), "Write it in my own words" (the
+ *      plan sheet, the only extra layer) and "Skip for now". With no
+ *      playbooks, one quiet link opens the playbook editor. The plan never
+ *      holds the order back and is never required.
  *
  * Trading logic is as before: POST /orders/quote (debounced) -> Review ->
  * POST /orders/build -> the user's tap -> paper: POST /tx/confirm; live:
@@ -40,6 +43,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { useOrderPreview, type OrderPreview } from "../api/orderPreview";
+import { tagPosition, usePlaybooks, type Playbook } from "../api/playbooks";
 import { useMarket } from "../api/hooks";
 import type { ConfirmResponse, OrderRequest } from "../api/types";
 import { Icon } from "../brand/Icon";
@@ -47,6 +51,7 @@ import { TokenIcon } from "../brand/TokenIcon";
 import { AmplitudeSlider } from "../components/AmplitudeSlider";
 import { goBack, HiddenValue, ScreenHeader, Segmented } from "../components/controls";
 import { NumberPad, press, type PadKey } from "../components/NumberPad";
+import { PlaybookEditor } from "../components/PlaybookEditor";
 import { Sheet, useToast } from "../components/overlays";
 import { Button, LinkButton, QuietTag, ring, T } from "../components/primitives";
 import { ErrorState, Loading } from "../components/status";
@@ -56,7 +61,7 @@ import { money, parseAmount, priceText, sizeText } from "../lib/format";
 import { isPracticeOnly, n, waveName } from "../lib/markets";
 import { getItem, setItem } from "../lib/storage";
 import { Arrive, haptic, PressableScale, SettleText, useNudge } from "../lib/motion";
-import { amountFont, orderLayout, QUICK_WRONG, quickFigure, quickPlan, scenarioRows, scenariosFit, type QuickWrong, type ScenarioCell } from "../lib/orderFlow";
+import { amountFont, orderLayout, playbookFacts, quickChoices, quickFigure, quickPlan, scenarioRows, scenariosFit, type QuickWrong, type ScenarioCell } from "../lib/orderFlow";
 import { MAX_AMPLITUDE, maxMargin, quote as localQuote, type Side } from "../lib/trading";
 import { useAccount } from "../session/AccountProvider";
 import { useHidden, useSession } from "../session/SessionProvider";
@@ -72,7 +77,7 @@ const CHIPS = [0.25, 0.5, 0.75, 1] as const;
 /** The last leverage the trader chose, kept on this device. */
 const LEVERAGE_KEY = "order.leverage";
 const DEFAULT_LEVERAGE = 2;
-const WRONG_LABEL: Record<QuickWrong, Parameters<typeof s>[0]> = { move5: "order.wrong5", move10: "order.wrong10", week: "order.wrongWeek" };
+const WRONG_LABEL: Record<QuickWrong, Parameters<typeof s>[0]> = { move2: "order.wrong2", move5: "order.wrong5", move10: "order.wrong10", week: "order.wrongWeek" };
 /** How long "Plan saved" shows in place before the screen goes back to the market. */
 const SAVED_HOLD_MS = 900;
 
@@ -835,15 +840,22 @@ function ScenarioTable({ rows, hidePnl }: { rows: ReturnType<typeof scenarioRows
 
 function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: Side }) {
   const account = useAccount();
+  const { userId } = useSession();
   const toast = useToast();
   const { r, plan } = done;
   const pos = r.position;
   // success is not a direction: the check sits on the indigo of the primary action, so a short never reads as an error
   const tone = C.hero;
-  const [saving, setSaving] = useState<QuickWrong | null>(null);
+  const pb = usePlaybooks(plan ? userId : null);
+  const playbooks = pb.list ?? [];
+  // the editor link only once the list answered (a missing route: no link, the step as before)
+  const canSaveSetup = !!userId && pb.list !== null && !pb.failed && playbooks.length === 0;
+  // "q:move5" for a one-tap line, "pb:<id>" for a playbook
+  const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ownWords, setOwnWords] = useState(false);
+  const [editor, setEditor] = useState(false);
   const savedInSheet = useRef(false);
   const [now] = useState(() => new Date());
 
@@ -854,12 +866,12 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
     return () => clearTimeout(id);
   }, [saved]);
 
-  const pick = async (w: QuickWrong) => {
+  const run = async (k: string, step: () => Promise<unknown>) => {
     if (!plan || saving || saved) return;
-    setSaving(w);
+    setSaving(k);
     setError(null);
     try {
-      await api.saveThesis(plan.id, quickPlan(w, plan, (v) => priceText(plan.market, v)));
+      await step();
       account.refresh();
       haptic.success();
       setSaved(true);
@@ -870,14 +882,18 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
       setSaving(null);
     }
   };
+  const pick = (w: QuickWrong) => plan && void run(`q:${w}`, () => api.saveThesis(plan.id, quickPlan(w, plan, (v) => priceText(plan.market, v))));
+  const pickPlaybook = (p: Playbook) => plan && void run(`pb:${p.id}`, () => tagPosition(plan.id, p.id));
 
   const title = s("toast.opened", { side: side === "crest" ? "long" : "short", market: waveName(symbol) });
   const line = pos ? s("flow.doneLine", { size: sizeText(symbol, pos.size), asset: symbol, price: priceText(symbol, pos.entry_price) }) : null;
+  const liquidation = pos?.liquidation_price ?? null;
+  const facts = plan ? { ...plan, leverage: pos?.leverage ?? null, liquidation } : null;
 
   return (
     <View style={{ flex: 1, paddingHorizontal: space[4], gap: space[4] }}>
       <DoneMark tone={tone} title={title} line={line} />
-      {plan ? (
+      {plan && facts ? (
         <Swap k={saved ? "saved" : "ask"} style={{ flex: 1 }}>
           {saved ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingTop: space[2] }} accessibilityLiveRegion="polite">
@@ -889,18 +905,40 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
           ) : (
             <View style={{ flex: 1 }}>
               <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space[2], paddingBottom: space[2] }}>
-                <T step="small" weight="medium" tone={C.inkSoft} accessibilityRole="header">
+                {playbooks.length > 0 && (
+                  <>
+                    <T step="small" weight="medium" tone={C.inkSoft} accessibilityRole="header">
+                      {s("flow.yourPlaybooks")}
+                    </T>
+                    {playbooks.map((p) => {
+                      const f = playbookFacts(p.wrong_if.map((w) => (w.type === "other" ? w.raw : w)), p.max_leverage, facts, now);
+                      const note = f.beyondLiq ? s("flow.pbBeyondLiq") : f.overCeiling ? s("flow.pbOver", { x: facts.leverage ?? 0, max: p.max_leverage ?? 0 }) : undefined;
+                      return (
+                        <PlanChoice
+                          key={p.id}
+                          testID="playbook-choice"
+                          label={p.name}
+                          sub={note}
+                          figure={saving === `pb:${p.id}` ? s("flow.saving") : f.price !== null && !f.beyondLiq ? priceText(plan.market, f.price) : (f.day ?? undefined)}
+                          disabled={!!saving}
+                          onPress={() => pickPlaybook(p)}
+                        />
+                      );
+                    })}
+                  </>
+                )}
+                <T step="small" weight="medium" tone={C.inkSoft} accessibilityRole="header" style={playbooks.length > 0 ? { marginTop: space[2] } : undefined}>
                   {s("flow.planAsk")}
                 </T>
-                {QUICK_WRONG.map((w) => {
+                {quickChoices(plan, liquidation).map((w) => {
                   const fig = quickFigure(w, plan, now);
                   return (
                     <PlanChoice
                       key={w}
                       label={s(WRONG_LABEL[w])}
-                      figure={saving === w ? s("flow.saving") : fig.price !== null ? priceText(plan.market, fig.price) : (fig.day ?? "")}
+                      figure={saving === `q:${w}` ? s("flow.saving") : fig.price !== null ? priceText(plan.market, fig.price) : (fig.day ?? "")}
                       disabled={!!saving}
-                      onPress={() => void pick(w)}
+                      onPress={() => pick(w)}
                     />
                   );
                 })}
@@ -914,6 +952,11 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
                     {s("flow.planNote")}
                   </T>
                 )}
+                {canSaveSetup ? (
+                  <View style={{ minHeight: 44, justifyContent: "center" }}>
+                    <LinkButton label={s("flow.saveSetup")} onPress={() => setEditor(true)} />
+                  </View>
+                ) : null}
               </ScrollView>
               <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", minHeight: 44 }}>
                 <LinkButton label={s("flow.skip")} onPress={goBack} />
@@ -942,18 +985,37 @@ function DonePanel({ done, symbol, side }: { done: Done; symbol: string; side: S
           }}
         />
       )}
+      {plan && userId ? <PlaybookEditor visible={editor} playbook={null} userKey={userId} onClose={() => setEditor(false)} /> : null}
     </View>
   );
 }
 
-function PlanChoice({ label, figure, icon, disabled, onPress }: { label: string; figure?: string; icon?: "plan"; disabled?: boolean; onPress: () => void }) {
+function PlanChoice({
+  label,
+  sub,
+  figure,
+  icon,
+  disabled,
+  onPress,
+  testID,
+}: {
+  label: string;
+  /** a plain fact under the label (a playbook's ceiling or line against this position) */
+  sub?: string;
+  figure?: string;
+  icon?: "plan";
+  disabled?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
   return (
     <PressableScale
+      testID={testID}
       haptic="selection"
       disabled={disabled}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={figure ? `${label}: ${figure}` : label}
+      accessibilityLabel={[figure ? `${label}: ${figure}` : label, sub].filter(Boolean).join(". ")}
       style={(st) => [
         {
           minHeight: 48,
@@ -970,9 +1032,18 @@ function PlanChoice({ label, figure, icon, disabled, onPress }: { label: string;
       ]}
     >
       {icon && <Icon name={icon} size={18} color={C.ink} />}
-      <T step="body" style={{ flex: 1 }}>
-        {label}
-      </T>
+      {sub ? (
+        <View style={{ flex: 1, gap: 2 }}>
+          <T step="body">{label}</T>
+          <T step="small" tone={C.inkSoft} figures>
+            {sub}
+          </T>
+        </View>
+      ) : (
+        <T step="body" style={{ flex: 1 }}>
+          {label}
+        </T>
+      )}
       {figure ? (
         <T step="body" weight="medium" figures>
           {figure}

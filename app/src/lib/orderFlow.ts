@@ -8,8 +8,10 @@
  *   least and the amount scales; nothing overlaps.
  * - scenariosFit, scenarioRows: "Understand this trade" on the review stage:
  *   whether the scenarios table fits open, and the rows it shows.
- * - quickPlan: the one-tap "I'm wrong if…" choices after a fill, as the
- *   figure they show and the plan they save (PUT /positions/:id/thesis).
+ * - quickPlan, quickChoices: the one-tap "I'm wrong if…" choices after a
+ *   fill (never a line liquidation reaches first), as the figure they show
+ *   and the plan they save (PUT /positions/:id/thesis).
+ * - playbookFacts: what a playbook choice shows for the new position.
  */
 import type { InvalidationInput, ThesisInput } from "../api/types";
 import { priceDecimals } from "./markets";
@@ -153,8 +155,10 @@ export function amountFont(base: number, digits: number): number {
 
 /* ------------------------------------------------------------------ the plan after a fill */
 
-export type QuickWrong = "move5" | "move10" | "week";
+export type QuickWrong = "move2" | "move5" | "move10" | "week";
+/** The usual choices; "move2" only stands in for a 5% line that liquidation would reach first. */
 export const QUICK_WRONG: QuickWrong[] = ["move5", "move10", "week"];
+export const QUICK_PCT: Record<Exclude<QuickWrong, "week">, number> = { move2: 0.02, move5: 0.05, move10: 0.1 };
 
 export type PlanTargetLike = { market: string; side: "long" | "short"; entry_price: number };
 
@@ -171,7 +175,49 @@ export function againstPrice(target: PlanTargetLike, pct: number): number {
 /** What a choice shows beside it: the price it means, or the day a week from now. */
 export function quickFigure(w: QuickWrong, target: PlanTargetLike, now: Date): { price: number | null; day: string | null } {
   if (w === "week") return { price: null, day: dayText(new Date(now.getTime() + 7 * 24 * 3600 * 1000)) };
-  return { price: againstPrice(target, w === "move5" ? 0.05 : 0.1), day: null };
+  return { price: againstPrice(target, QUICK_PCT[w]), day: null };
+}
+
+/** Whether a price line against the position sits at or past its liquidation price (liquidation would come first). */
+export function beyondLiquidation(side: "long" | "short", line: number, liquidation: number | null | undefined): boolean {
+  if (liquidation == null || !Number.isFinite(liquidation) || liquidation <= 0) return false;
+  return side === "long" ? line <= liquidation : line >= liquidation;
+}
+
+/**
+ * The one-tap choices for this position: never a price line that liquidation
+ * reaches first (a 5% line on a 20× position). When the 5% line is past it,
+ * a 2% line takes its place if that one is not.
+ */
+export function quickChoices(target: PlanTargetLike, liquidation: number | null | undefined): QuickWrong[] {
+  const ok = (w: Exclude<QuickWrong, "week">) => !beyondLiquidation(target.side, againstPrice(target, QUICK_PCT[w]), liquidation);
+  const out: QuickWrong[] = [];
+  if (ok("move5")) out.push("move5");
+  else if (ok("move2")) out.push("move2");
+  if (ok("move10")) out.push("move10");
+  out.push("week");
+  return out;
+}
+
+/** What a playbook choice shows for this position: its price line (from a move against) or its day, and the plain facts that matter here. */
+export function playbookFacts(
+  wrongIf: { type: string; params?: Record<string, unknown> }[],
+  maxLeverage: number | null,
+  target: PlanTargetLike & { leverage: number | null; liquidation: number | null },
+  now: Date,
+): { price: number | null; day: string | null; beyondLiq: boolean; overCeiling: boolean } {
+  const move = wrongIf.find((w) => w.type === "move_against");
+  const time = wrongIf.find((w) => w.type === "time_elapsed");
+  const pct = Number(move?.params?.pct);
+  const hours = Number(time?.params?.hours);
+  const price = Number.isFinite(pct) && pct > 0 ? againstPrice(target, pct / 100) : null;
+  const day = price === null && Number.isFinite(hours) && hours > 0 ? dayText(new Date(now.getTime() + hours * 3600 * 1000)) : null;
+  return {
+    price,
+    day,
+    beyondLiq: price !== null && beyondLiquidation(target.side, price, target.liquidation),
+    overCeiling: maxLeverage !== null && target.leverage !== null && target.leverage > maxLeverage,
+  };
 }
 
 /**
@@ -187,7 +233,7 @@ export function quickPlan(w: QuickWrong, target: PlanTargetLike, fmt: (v: number
     invalidations = [{ type: "time_elapsed", params: { hours: 168 } } as InvalidationInput];
     what = t("flow.whatWeek");
   } else {
-    const price = againstPrice(target, w === "move5" ? 0.05 : 0.1);
+    const price = againstPrice(target, QUICK_PCT[w]);
     invalidations = [{ type: "price_level", params: { price, direction: long ? "below" : "above" } } as InvalidationInput];
     what = t(long ? "flow.whatDown" : "flow.whatUp", { market: target.market, price: fmt(price) });
   }

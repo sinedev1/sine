@@ -22,7 +22,7 @@ import { externalIds } from './venue.js';
 export type HideLevel = Settings['hide_pnl'];
 
 const POSITION_PNL_FIELDS = ['unrealized_pnl_usd', 'unrealized_pnl_pct', 'realized_pnl_usd'] as const;
-const POSITION_MONEY_FIELDS = ['collateral_usd', 'notional_usd', 'funding_paid_usd', 'fees_paid_usd', 'maintenance_margin_usd'] as const;
+const POSITION_MONEY_FIELDS = ['collateral_usd', 'notional_usd', 'funding_paid_usd', 'fees_paid_usd', 'maintenance_margin_usd', 'fees_usd', 'funding_usd'] as const;
 
 /** The hide level that applies to one position. Long-horizon positions default to hidden P&L. */
 export function effectiveLevel(level: HideLevel, opts: { longTerm?: boolean; reveal?: boolean }): HideLevel {

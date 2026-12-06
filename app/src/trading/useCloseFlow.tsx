@@ -2,11 +2,14 @@
  * Closing a position: POST /positions/:id/close/build and the close check-in
  * in parallel (the check-in never holds the close back), the confirm dialog,
  * then execute (paper: POST /tx/confirm; live: Phantom signs, the app sends,
- * /tx/confirm polls). Returns the starter and the dialog to render.
+ * /tx/confirm polls). Once closed, the sheet shows the result in place and,
+ * when the backend has a debrief for the trade, one link to it.
+ * Returns the starter and the dialog to render.
  */
 import { useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import { api } from "../api/client";
+import { fetchDebrief } from "../api/debrief";
 import { useToast } from "../components/overlays";
 import { CloseDialog, type CloseFlow } from "../components/TradeDialogs";
 import { haptic } from "../lib/motion";
@@ -62,6 +65,11 @@ export function useCloseFlow() {
       setFlow((x) => (x ? { ...x, stage: null, error: null, done: { pnl: r.realized_pnl_usd } } : x));
       account.refresh();
       haptic.success();
+      // the link to the debrief shows only once the backend has one (the answer is kept for the trade screen)
+      const id = f.position.id;
+      fetchDebrief(id, session.revealed && session.hide !== "show")
+        .then((d) => d && mine === seq.current && setFlow((x) => (x && x.position.id === id ? { ...x, debrief: true } : x)))
+        .catch(() => {});
     } catch (e) {
       if (mine !== seq.current) return;
       if (codeOf(e) === "expired") {
@@ -93,6 +101,14 @@ export function useCloseFlow() {
     router.navigate("/");
   };
 
+  // the sheet gives way to the closed trade's own screen
+  const openDebrief = () => {
+    const id = flow?.position.id;
+    ++seq.current;
+    setFlow(null);
+    if (id) router.push({ pathname: "/trade/[id]", params: { id } });
+  };
+
   const dialog = flow ? (
     <CloseDialog
       flow={flow}
@@ -102,6 +118,7 @@ export function useCloseFlow() {
       onCancel={() => (++seq.current, setFlow(null))}
       onConfirm={confirm}
       onCheck={checkPositions}
+      onDebrief={openDebrief}
     />
   ) : null;
 

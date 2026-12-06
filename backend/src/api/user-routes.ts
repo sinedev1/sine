@@ -13,6 +13,8 @@ import { loadThesis, saveThesis, ThesisInputSchema, ThesisSchema, horizonEndsAt,
 import type { TriggerEngine } from '../agent/engine.js';
 import { effectiveLevel, maskAccount, maskPosition, reframe } from '../agent/portfolio.js';
 import { ensureVenueRow, isVenueId, syncVenueRows, venueRows } from '../agent/venue.js';
+import { saveCloseReason } from '../agent/checkin.js';
+import type { TradeRecord, TradeRecordService } from '../record/service.js';
 import { AuthError, type AuthService, type AuthUser } from '../auth/service.js';
 import type { Db } from '../db/index.js';
 import type { MarketFeed } from '../perps/feed.js';
@@ -59,6 +61,33 @@ export interface UserRouteDeps {
   drafter: ThesisDrafter;
   feed: MarketFeed;
   now: () => Date;
+  /** The trade record (closed results, live and practice). */
+  record: TradeRecordService;
+}
+
+/** A closed trade from the record as a position the DTO can show (live closed positions live only in the record). */
+export function recordPosition(r: TradeRecord, wallet: string): PaperPosition {
+  return {
+    id: r.id,
+    wallet,
+    market: r.market,
+    side: r.side,
+    size: r.size,
+    entryPrice: r.entry_price,
+    markPrice: null,
+    leverage: r.leverage ?? r.max_leverage ?? 0,
+    collateralUsd: r.margin_usd ?? NaN,
+    unrealizedPnlUsd: null,
+    liqPrice: null,
+    marginHealth: null,
+    openedAt: r.opened_at,
+    status: r.status,
+    closedAt: r.closed_at,
+    closePrice: r.exit_price,
+    closeReason: r.liquidated ? 'liquidation' : 'user',
+    realizedPnlUsd: r.realized_pnl_usd,
+    userId: '',
+  };
 }
 
 const RevealQuery = z.object({
@@ -115,20 +144,27 @@ async function horizonClasses(db: Db, ids: string[]) {
 export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
   const isPaper = deps.execution.id === 'paper';
 
-  async function dtos(db: Db, userId: string, positions: Array<Position | PaperPosition>) {
+  async function dtos(db: Db, userId: string, positions: Array<Position | PaperPosition>, adapter: string = deps.execution.id) {
     const rowIds = await rowIdsFor(db, userId, positions);
     const ids = [...new Set(rowIds.values())];
-    const [flags, classes] = await Promise.all([thesisFlags(db, ids), horizonClasses(db, ids)]);
+    const [flags, classes, rec] = await Promise.all([thesisFlags(db, ids), horizonClasses(db, ids), deps.record.fields(userId, ids)]);
     return positions.map((p) => {
       const row = rowIds.get(p.id);
-      return positionDto(p, deps.execution.id, { hasThesis: row ? flags.has(row) : false, horizonClass: row ? (classes.get(row) ?? null) : null });
+      const f = row ? rec.get(row) : undefined;
+      return positionDto(p, adapter, {
+        hasThesis: row ? flags.has(row) : false,
+        horizonClass: row ? (classes.get(row) ?? null) : null,
+        record: f?.record ?? null,
+        playbookId: f?.playbook_id ?? null,
+        maxLeverage: f?.max_leverage ?? null,
+      });
     });
   }
 
   /** Position DTOs with the user's hide_pnl applied (risk fields are never hidden). */
-  async function maskedDtos(db: Db, userId: string, positions: Array<Position | PaperPosition>, reveal: boolean) {
+  async function maskedDtos(db: Db, userId: string, positions: Array<Position | PaperPosition>, reveal: boolean, adapter?: string) {
     const settings = await loadSettings(db, userId);
-    return (await dtos(db, userId, positions)).map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
+    return (await dtos(db, userId, positions, adapter)).map((d) => maskPosition(d, effectiveLevel(settings.hide_pnl, { longTerm: d.horizon_class === 'long', reveal })));
   }
 
   /** The practice account in GET /portfolio's account shape (unmasked). */
@@ -211,6 +247,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const b = c.req.valid('json');
       const s = await deps.auth.verify(b.wallet, b.nonce, b.signature, b.signature_encoding);
+      // Live trade record: import the wallet's closed venue positions in the background (read-only).
+      void deps.record.refresh(s.user.id, { force: true, backfill: true }).catch(() => {});
       return c.json({ ...s, token_type: 'Bearer' as const }, 200);
     },
   );
@@ -403,6 +441,11 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
           signature,
         );
         const req = pending.request as { position_id?: string; market: string };
+        const reason = c.req.valid('json').reason;
+        if (reason && r.status === 'confirmed' && (r.kind === 'close' || r.kind === 'reduce') && req.position_id) {
+          const row = (await venueRows(db, user.id, [req.position_id])).get(req.position_id);
+          if (row) await saveCloseReason(db, row.id, reason);
+        }
         const pos =
           r.status === 'confirmed'
             ? ((await deps.phoenix.getPositions(user.wallet).catch(() => [])).find((p) => p.id === req.position_id || p.market === req.market) ?? null)
@@ -447,6 +490,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
         }
       }
       const r = await deps.paper.confirm(user.id, reference, { followedPlan, context });
+      const reason = c.req.valid('json').reason;
+      if (reason && (r.kind === 'close' || r.kind === 'reduce')) await saveCloseReason(db, r.position_id, reason);
       const pos = await deps.paper.getPosition(user.id, r.position_id);
       const { decision_id, ...rest } = r;
       return c.json(
@@ -479,8 +524,19 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
     async (c) => {
       const { user, db } = await requireUser(c, deps);
       const q = c.req.valid('query');
-      const positions = isPaper ? await deps.paper.listPositions(user.id, q.status) : q.status === 'closed' ? [] : await venuePositions(user);
-      return c.json({ adapter: deps.execution.id, positions: await maskedDtos(db, user.id, positions, isReveal(q)) }, 200);
+      if (isPaper) {
+        const positions = await deps.paper.listPositions(user.id, q.status);
+        return c.json({ adapter: deps.execution.id, positions: await maskedDtos(db, user.id, positions, isReveal(q)) }, 200);
+      }
+      const open = q.status === 'closed' ? [] : await venuePositions(user);
+      let closed: PaperPosition[] = [];
+      if (q.status !== 'open') {
+        // Closed live positions come from the trade record; bring it up to date first (briefly).
+        await deps.record.refresh(user.id, { waitMs: 3000 });
+        closed = (await deps.record.closed(user.id, { account: 'live', limit: 200 })).map((r) => recordPosition(r, user.wallet));
+      }
+      const out = [...(await maskedDtos(db, user.id, open, isReveal(q))), ...(await maskedDtos(db, user.id, closed, isReveal(q), 'phoenix'))];
+      return c.json({ adapter: deps.execution.id, positions: out }, 200);
     },
   );
 
@@ -499,6 +555,8 @@ export function registerUserRoutes(app: OpenAPIHono<any>, deps: UserRouteDeps) {
       const { id } = c.req.valid('param');
       const reveal = isReveal(c.req.valid('query'));
       if (!isPaper) {
+        const rec = await deps.record.record(user.id, id);
+        if (rec && rec.account === 'live') return c.json((await maskedDtos(db, user.id, [recordPosition(rec, user.wallet)], reveal, 'phoenix'))[0]!, 200);
         const p = (await deps.execution.getPositions(user.wallet)).find((x) => x.id === id);
         if (!p) throw new OrderRejectedError('not_found', 'Position not found');
         return c.json((await maskedDtos(db, user.id, [p], reveal))[0]!, 200);

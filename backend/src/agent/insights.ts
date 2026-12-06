@@ -464,10 +464,11 @@ export interface HistoryTrade {
   id: string;
   market: string;
   side: Side;
-  leverage: number;
+  /** null when not known (live trades imported from the venue's history: cross margin). */
+  leverage: number | null;
   opened_at: string;
   closed_at: string | null;
-  /** null when not known (live venue) or still open. */
+  /** From the trade record (practice and live): net when known, else sine's estimate. null when unknown or still open. */
   realized_pnl_usd: number | null;
   had_plan: boolean;
 }
@@ -511,9 +512,9 @@ export function reopenAfterLoss(trades: HistoryTrade[], now: Date, days = PATTER
 export function leverageAboveMedian(trades: HistoryTrade[], open: Array<{ id: string; market: string; side: Side; leverage: number }>, now: Date, days = PATTERN_DAYS): Pattern | null {
   const since = now.getTime() - days * 86400_000;
   for (const p of [...open].sort((a, b) => b.leverage - a.leverage)) {
-    const past = trades.filter((t) => t.id !== p.id && new Date(t.opened_at).getTime() >= since);
+    const past = trades.filter((t) => t.id !== p.id && fin(t.leverage) && t.leverage > 0 && new Date(t.opened_at).getTime() >= since);
     if (past.length < PATTERN_MIN_TRADES) return null;
-    const med = median(past.map((t) => t.leverage));
+    const med = median(past.map((t) => t.leverage!));
     if (med > 0 && p.leverage >= med * LEVERAGE_MULTIPLE && p.leverage - med >= 2) {
       return {
         id: 'leverage_above_median',

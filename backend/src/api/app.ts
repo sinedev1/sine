@@ -13,6 +13,7 @@ import { AdapterNotEnabledError, OrderRejectedError } from '../perps/types.js';
 import { registerUserRoutes } from './user-routes.js';
 import { registerAgentRoutes, type AgentRouteDeps } from './agent-routes.js';
 import { registerInsightRoutes } from './insight-routes.js';
+import { registerRecordRoutes } from './record-routes.js';
 import type { InsightService } from '../agent/insight-service.js';
 import { ASSETS } from '../market/assets.js';
 import { CoinGeckoError, CapabilityUnavailableError, type CoinGeckoClient } from '../market/coingecko/client.js';
@@ -370,6 +371,7 @@ export function createApp(deps: AppDeps) {
   registerUserRoutes(app, deps);
   registerAgentRoutes(app, deps);
   registerInsightRoutes(app, deps);
+  registerRecordRoutes(app, deps);
 
   const openApiConfig = {
     openapi: '3.0.0',

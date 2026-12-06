@@ -19,6 +19,7 @@ import { planScore } from './portfolio.js';
 import { describeInvalidation } from './templates.js';
 import { loadThesis } from './thesis.js';
 import { historyStats } from './tools.js';
+import { TradeRecordService } from '../record/service.js';
 
 export interface ChatToolDeps {
   db: Db;
@@ -28,7 +29,12 @@ export interface ChatToolDeps {
   now: () => Date;
   venue?: VenueReader;
   venueAlways?: boolean;
+  /** The trade record (closed trades of both accounts, playbooks, debriefs). */
+  record?: TradeRecordService;
 }
+
+/** The record the tools read: the service's own, or one over the same database without venue reads. */
+const recordOf = (deps: ChatToolDeps) => deps.record ?? new TradeRecordService({ db: deps.db, now: deps.now });
 
 export interface HideOpts {
   /** Profit and loss figures come back null. */
@@ -383,10 +389,10 @@ export async function accountTool(deps: ChatToolDeps, userId: string, hide: Hide
 
 export async function tradeHistoryTool(deps: ChatToolDeps, userId: string, input: Record<string, unknown>, hide: HideOpts) {
   const limit = Math.min(20, Math.max(1, Math.floor(Number(input.limit ?? 5)) || 5));
+  const record = recordOf(deps);
+  await record.refresh(userId, { waitMs: 3000 });
   const db = deps.db.asUser(userId);
-  const closed = (await deps.paper.listPositions(userId, 'closed'))
-    .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
-    .slice(0, limit);
+  const closed = await record.closed(userId, { limit });
   const ids = closed.map((p) => p.id);
   const followed = new Map<string, boolean | null>();
   if (ids.length) {
@@ -397,30 +403,63 @@ export async function tradeHistoryTool(deps: ChatToolDeps, userId: string, input
     );
     for (const x of rows) followed.set(String(x.position_id), x.followed_plan);
   }
-  const trades = [];
-  for (const p of closed) {
-    const plan = await loadThesis(db, p.id);
-    const held = p.openedAt && p.closedAt ? (new Date(p.closedAt).getTime() - new Date(p.openedAt).getTime()) / 3600_000 : null;
-    const move = p.closePrice !== null ? ((p.closePrice - p.entryPrice) / p.entryPrice) * 100 : null;
-    trades.push({
+  const books = new Map((await record.playbooks(userId, { includeArchived: true })).map((b) => [b.id, b.name]));
+  const trades = closed.map((p) => {
+    const move = p.exit_price !== null ? ((p.exit_price - p.entry_price) / p.entry_price) * 100 : null;
+    const money = (x: number | null) => (hide.hidePnl ? null : r(x, 2));
+    return {
       position_id: p.id,
+      account: p.account,
       market: p.market,
       side: p.side,
-      leverage: r(p.leverage, 2),
-      opened_at: p.openedAt,
-      closed_at: p.closedAt,
-      held_hours: r(held, 1),
-      closed_by: p.status === 'liquidated' || p.closeReason === 'liquidation' ? 'liquidation' : 'you',
-      entry_price: px(p.entryPrice),
-      exit_price: px(p.closePrice),
+      leverage: r(p.max_leverage ?? p.leverage, 2),
+      opened_at: p.opened_at,
+      closed_at: p.closed_at,
+      held_hours: r(p.held_ms / 3600_000, 1),
+      closed_by: p.liquidated ? 'liquidation' : p.closed_via === 'outside' ? 'you, outside sine' : 'you',
+      entry_price: px(p.entry_price),
+      exit_price: px(p.exit_price),
       price_move_entry_to_exit_pct: r(move, 2),
       move_for_the_position_pct: move === null ? null : r(move * (p.side === 'long' ? 1 : -1), 2),
-      had_plan: plan !== null,
-      plan_followed: plan === null ? null : (followed.get(p.id) ?? null),
-      realized_pnl_usd: hide.hidePnl ? null : r(p.realizedPnlUsd, 2),
-    });
+      had_plan: p.had_plan,
+      playbook: p.playbook_id ? (books.get(p.playbook_id) ?? null) : null,
+      plan_followed: p.had_plan ? (followed.get(p.id) ?? null) : null,
+      result_quality: p.result_quality,
+      realized_pnl_usd: money(p.realized_pnl_usd),
+      fees_usd: money(p.fees_usd),
+      funding_paid_usd: money(p.funding_usd),
+    };
+  });
+  return {
+    trades,
+    count: trades.length,
+    pnl_hidden: hide.hidePnl,
+    note: 'Practice and live closed trades. realized_pnl_usd is after fees and funding when result_quality is exact; with estimate it is the price result sine worked out (fees and funding unknown) and must be called an estimate.',
+  };
+}
+
+// ---------------------------------------------------------------- get_playbook_results and get_debrief
+
+export async function playbookResultsTool(deps: ChatToolDeps, userId: string, input: Record<string, unknown>, hide: HideOpts) {
+  const record = recordOf(deps);
+  const days = typeof input.days === 'number' && input.days >= 1 ? Math.min(3650, Math.floor(input.days)) : null;
+  await record.refresh(userId, { waitMs: 3000 });
+  const res = await record.results(userId, days);
+  return hide.hidePnl ? { ...res, rows: res.rows.map((x) => ({ ...x, net_usd: null })), hidden: true } : res;
+}
+
+export async function debriefTool(deps: ChatToolDeps, userId: string, input: Record<string, unknown>, hide: HideOpts) {
+  const record = recordOf(deps);
+  let id = String(input.position_id ?? '');
+  if (!id) {
+    const last = await record.closed(userId, { limit: 1 });
+    if (!last[0]) return { error: 'no closed trades yet' };
+    id = last[0].id;
   }
-  return { trades, count: trades.length, pnl_hidden: hide.hidePnl, account: 'practice', note: 'Closed practice trades only; closed live trades are not listed here.' };
+  const d = await record.debrief(userId, id);
+  if (!d) return { error: 'closed position not found (use a position_id from get_trade_history)' };
+  if (!hide.hidePnl) return d;
+  return { ...d, net_usd: null, gross_usd: null, fees_usd: null, funding_usd: null, hidden: true };
 }
 
 // ---------------------------------------------------------------- what_if

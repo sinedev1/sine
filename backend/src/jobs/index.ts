@@ -8,6 +8,7 @@
 import type { DigestService } from '../agent/digest.js';
 import type { TriggerEngine } from '../agent/engine.js';
 import type { MarketService } from '../market/service.js';
+import type { TradeRecordService } from '../record/service.js';
 
 export interface Job {
   name: string;
@@ -50,6 +51,18 @@ export function digestJob(digests: DigestService, intervalMs: number, log: (m: s
     async run() {
       const n = await digests.runDue();
       if (n) log(`jobs: wrote ${n} recap digest(s)`);
+    },
+  };
+}
+
+/** Live trade record: reads the venue's position history for exact results and closes made elsewhere. Read-only. */
+export function tradeRecordJob(record: TradeRecordService, intervalMs: number, log: (m: string) => void): Job {
+  return {
+    name: 'trade-record',
+    intervalMs,
+    async run() {
+      const n = await record.refreshAll();
+      if (n) log(`jobs: trade record checked for ${n} user(s)`);
     },
   };
 }

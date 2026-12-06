@@ -56,6 +56,8 @@ export type CloseFlow = {
   pending?: Pending | null;
   /** the backend confirmed the close: the sheet shows the result (and the check-in) in place */
   done?: { pnl: number | null } | null;
+  /** the closed trade has a debrief: the done state offers one quiet link to it */
+  debrief?: boolean;
 };
 
 /** The Solscan page for a signature on the transaction's network. */
@@ -269,6 +271,7 @@ export function CloseDialog({
   onCancel,
   onConfirm,
   onCheck,
+  onDebrief,
 }: {
   flow: CloseFlow;
   hidePnl: boolean;
@@ -278,6 +281,8 @@ export function CloseDialog({
   onConfirm: () => void;
   /** the locked "sent" state's one action (check positions) */
   onCheck?: () => void;
+  /** opens the closed trade's debrief (offered once the flow has `debrief`) */
+  onDebrief?: () => void;
 }) {
   const p = flow.position;
   const b = flow.build;
@@ -337,6 +342,7 @@ export function CloseDialog({
               line={!showPnl || donePnl === null ? null : donePnl >= 0 ? s("flow.closeDoneUp", { amount: money(donePnl) }) : s("flow.closeDoneDown", { amount: money(-donePnl) })}
             />
             {checkin}
+            {flow.debrief && onDebrief ? <LinkButton label={s("debrief.see")} onPress={onDebrief} /> : null}
           </View>
         ) : state === "pending" && flow.pending ? (
           <PendingPanel pending={flow.pending} />

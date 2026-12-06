@@ -140,6 +140,19 @@ describe('plans on live Phoenix positions', () => {
     expect(reads).toBe(0); // no open plan or position: Phoenix is not read for this user
   });
 
+  it('closed live positions are listed from the trade record, with an estimate until the venue history is read', async () => {
+    const closed = (await call('GET', '/positions?status=closed')).body.positions;
+    const sol = closed.find((p: any) => p.market === 'SOL');
+    expect(sol).toMatchObject({ adapter: 'phoenix', status: 'closed', result_quality: 'estimate', had_plan: true, fees_usd: null, funding_usd: null });
+    expect(sol.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(typeof sol.realized_pnl_usd).toBe('number');
+    const one = await call('GET', `/positions/${sol.id}`);
+    expect(one.body).toMatchObject({ id: sol.id, status: 'closed', result_quality: 'estimate' });
+    const d = await call('GET', `/positions/${sol.id}/debrief`);
+    expect(d.body).toMatchObject({ market: 'SOL', result_quality: 'estimate', plan: { text: 'SOL holds the range' } });
+    expect(d.body.events.map((e: any) => e.kind)).toContain('closed');
+  });
+
   it('a venue outage closes nothing', async () => {
     await call('GET', '/positions'); // rows open again
     const before = await openVenueRows();

@@ -12,7 +12,9 @@
  *   type under it (the change across the view, when moved, sits there too);
  * - with a position open, its details: entry, mark price, size, value,
  *   margin, liquidation, return on margin, and the plan (a written plan does
- *   not place orders) with where each of its conditions stands (PlanStatus);
+ *   not place orders) with where each of its conditions stands (PlanStatus),
+ *   and at its foot the position's story, collapsed (StoryDisclosure; only
+ *   when the backend tells one);
  * - then the Pulse (MarketPulse), the agent's latest note, how unusual today
  *   is, the Stats with funding (MarketStats) and the data attribution.
  * Long and Short sit in a bar at the bottom; with a position open the bar adds
@@ -59,6 +61,7 @@ import { useAppFrame } from "../components/AppFrame";
 import { MarketPulse } from "../components/MarketPulse";
 import { AskChart } from "../components/AskChart";
 import { PlanStatus } from "../components/PlanStatus";
+import { StoryDisclosure } from "../components/DebriefStory";
 import { SinceLastChecked, usePositionChanges } from "../components/SinceLastChecked";
 import type { PlanCondition } from "../api/positionChanges";
 import { Card, Surface } from "../components/surface";
@@ -434,6 +437,7 @@ export function MarketScreen({ symbol, openPlan = null }: { symbol: string; open
                 reasoning={reasoning}
                 conditions={changes?.plan ?? null}
                 onPlan={() => setPlan(position.has_thesis ? "edit" : "new")}
+                story={<StoryDisclosure positionId={position.id} hidden={pHidden} />}
               />
             </Arrive>
           )}
@@ -664,6 +668,7 @@ function PositionDetails({
   reasoning,
   conditions,
   onPlan,
+  story,
 }: {
   symbol: string;
   position: Position;
@@ -672,6 +677,8 @@ function PositionDetails({
   /** where each of the plan's conditions stands (null or empty: not shown) */
   conditions: PlanCondition[] | null;
   onPlan: () => void;
+  /** the position's story, collapsed, at the foot of the card (renders nothing without one) */
+  story?: ReactNode;
 }) {
   const hiddenLabel = s("hide.hiddenLabel");
   const usd = (v: number | null) => (hidden || v === null ? (hidden || position.hidden ? hiddenLabel : null) : money(v));
@@ -721,6 +728,7 @@ function PositionDetails({
             {s("pos.planNote")}
           </T>
         </PressableScale>
+        {story}
       </Card>
     </View>
   );

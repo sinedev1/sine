@@ -2250,7 +2250,8 @@
           },
           "realized_pnl_usd": {
             "type": "number",
-            "nullable": true
+            "nullable": true,
+            "description": "Closed: the result after fees and funding (net); when result_quality is estimate, the price result before fees and funding. Open: realized so far."
           },
           "risk_tier": {
             "type": "string",
@@ -2290,6 +2291,45 @@
               null
             ]
           },
+          "result_quality": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "exact",
+              "estimate",
+              "unknown",
+              null
+            ],
+            "description": "Closed positions: exact (from fills: practice, or the venue's own position history), estimate (worked out by sine from entry, size and the last price it saw; fees and funding unknown) or unknown. null while open."
+          },
+          "fees_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Closed: fees paid over the whole position. null while open or unless exact"
+          },
+          "funding_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Closed: funding paid over the whole position (negative = received). null while open or unless exact"
+          },
+          "exit_price": {
+            "type": "number",
+            "nullable": true,
+            "description": "Closed: average exit price (estimate: the price sine used)"
+          },
+          "max_leverage": {
+            "type": "number",
+            "nullable": true,
+            "description": "Highest leverage seen while open; null when not known (imported live trades)"
+          },
+          "had_plan": {
+            "type": "boolean",
+            "description": "A plan was recorded for this position"
+          },
+          "playbook_id": {
+            "type": "string",
+            "nullable": true
+          },
           "hidden": {
             "type": "boolean",
             "description": "true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call."
@@ -2324,6 +2364,13 @@
           "closed_at",
           "close_price",
           "close_reason",
+          "result_quality",
+          "fees_usd",
+          "funding_usd",
+          "exit_price",
+          "max_leverage",
+          "had_plan",
+          "playbook_id",
           "hidden"
         ]
       },
@@ -2472,6 +2519,11 @@
           "signature": {
             "type": "string",
             "description": "Phoenix: the signature the wallet returned after sending. sine reads the transaction from chain. Not used for paper."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "Close or reduce: the trader's own one-tap reason for closing, kept for the debrief"
           }
         },
         "required": [
@@ -5588,6 +5640,484 @@
           "margin_usd",
           "leverage"
         ]
+      },
+      "Playbook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "entry": {
+            "type": "string"
+          },
+          "wrong_if": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybookCondition"
+            }
+          },
+          "hold_hours": {
+            "type": "number",
+            "nullable": true
+          },
+          "max_leverage": {
+            "type": "number",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "entry",
+          "wrong_if",
+          "hold_hours",
+          "max_leverage",
+          "created_at",
+          "archived"
+        ]
+      },
+      "PlaybookCondition": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "move_against"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/MoveAgainstParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "price_level"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/PriceLevelParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "time_elapsed"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/TimeElapsedParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "funding_above"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/FundingAboveParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "oi_drop"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/OiDropParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "custom_text"
+                ]
+              },
+              "params": {
+                "$ref": "#/components/schemas/CustomTextParams"
+              }
+            },
+            "required": [
+              "type",
+              "params"
+            ]
+          }
+        ]
+      },
+      "MoveAgainstParams": {
+        "type": "object",
+        "properties": {
+          "pct": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 100,
+            "description": "Percent the price moves against the position from its entry"
+          }
+        },
+        "required": [
+          "pct"
+        ]
+      },
+      "PlaybookInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "example": "Breakout continuation"
+          },
+          "entry": {
+            "type": "string",
+            "maxLength": 300,
+            "default": "",
+            "description": "When I take it, in plain words"
+          },
+          "wrong_if": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybookCondition"
+            },
+            "maxItems": 10,
+            "default": []
+          },
+          "hold_hours": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 8760,
+            "default": null
+          },
+          "max_leverage": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 1000,
+            "default": null
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "PlaybookResults": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "period_days": {
+            "type": "number",
+            "nullable": true,
+            "description": "null: all time"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybookResultRow"
+            }
+          },
+          "note": {
+            "type": "string",
+            "example": "Past results, not a prediction."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "true when net_usd is withheld by the hide_pnl setting (?reveal=true shows it)"
+          }
+        },
+        "required": [
+          "as_of",
+          "period_days",
+          "rows",
+          "note",
+          "hidden"
+        ]
+      },
+      "PlaybookResultRow": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "null for \"Own plan\" (a written plan without a playbook) and \"No plan\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "trades": {
+            "type": "number"
+          },
+          "wins": {
+            "type": "number",
+            "nullable": true,
+            "description": "null under 5 trades with a known result"
+          },
+          "win_rate_pct": {
+            "type": "number",
+            "nullable": true,
+            "description": "null under 5 trades with a known result"
+          },
+          "net_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Sum of known results (net when known, else the estimate); null when none is known or P&L is hidden"
+          },
+          "avg_hold_hours": {
+            "type": "number",
+            "nullable": true
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "Some result in this row is an estimate"
+          }
+        },
+        "required": [
+          "playbook_id",
+          "name",
+          "trades",
+          "wins",
+          "win_rate_pct",
+          "net_usd",
+          "avg_hold_hours",
+          "estimated"
+        ]
+      },
+      "Debrief": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "The closed position (row uuid)"
+          },
+          "market": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "leverage": {
+            "type": "number",
+            "nullable": true,
+            "description": "Highest leverage while open; null when not known (imported live trades)"
+          },
+          "net_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "After fees and funding. With result_quality estimate: the estimated price result (fees and funding unknown)"
+          },
+          "gross_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Price result before fees and funding"
+          },
+          "fees_usd": {
+            "type": "number",
+            "nullable": true
+          },
+          "funding_usd": {
+            "type": "number",
+            "nullable": true,
+            "description": "Paid (negative = received)"
+          },
+          "result_quality": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "estimate",
+              "unknown"
+            ]
+          },
+          "held": {
+            "type": "string",
+            "example": "6h 24m"
+          },
+          "entry_price": {
+            "type": "number"
+          },
+          "exit_price": {
+            "type": "number",
+            "nullable": true
+          },
+          "plan": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "playbook": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "text",
+              "playbook"
+            ]
+          },
+          "what_happened": {
+            "type": "string",
+            "nullable": true,
+            "description": "Template sentence comparing the plan and the close; null without a plan"
+          },
+          "process": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "kept": {
+                  "type": "boolean",
+                  "nullable": true
+                }
+              },
+              "required": [
+                "label",
+                "kept"
+              ]
+            },
+            "description": "Observable facts against your own rules, playbook and plan. No score. [] when nothing was recorded"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Your one-tap reason for closing, if you gave one"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PositionStoryEvent"
+            }
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "true when money figures are withheld by the hide_pnl setting (?reveal=true shows them)"
+          }
+        },
+        "required": [
+          "as_of",
+          "position_id",
+          "market",
+          "side",
+          "leverage",
+          "net_usd",
+          "gross_usd",
+          "fees_usd",
+          "funding_usd",
+          "result_quality",
+          "held",
+          "entry_price",
+          "exit_price",
+          "plan",
+          "what_happened",
+          "process",
+          "reason",
+          "events",
+          "hidden"
+        ]
+      },
+      "PositionStoryEvent": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "opened",
+              "added",
+              "reduced",
+              "alert",
+              "plan_changed",
+              "closed"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "price": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "title",
+          "detail",
+          "price"
+        ]
       }
     },
     "parameters": {}
@@ -8157,6 +8687,538 @@
           },
           "401": {
             "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playbooks": {
+      "get": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Your playbooks (archived ones left out)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Playbooks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "playbooks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Playbook"
+                      }
+                    }
+                  },
+                  "required": [
+                    "playbooks"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Create a playbook",
+        "description": "wrong_if uses the typed conditions of a plan, plus move_against (percent against the entry), which becomes a price line for each position tagged with it.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playbook"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid playbook",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playbooks/{id}": {
+      "put": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Replace a playbook",
+        "description": "Plans already saved from it on positions are not changed.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playbook"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Delete a playbook (archived instead when trades are tagged with it)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "deleted",
+                        "archived"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "result"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/playbooks/results": {
+      "get": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Results of your closed trades per playbook, then \"Own plan\" and \"No plan\"",
+        "description": "Every closed trade, practice and live. A live result is exact once the venue's position history is imported, an estimate before that (estimated: true). wins and win_rate_pct stay null under 5 trades with a known result. No model call.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650,
+              "description": "Trades closed in the last N days; all time when absent"
+            },
+            "required": false,
+            "description": "Trades closed in the last N days; all time when absent",
+            "name": "days",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/playbook": {
+      "post": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Tag a position with a playbook, or untag it with null",
+        "description": "When the position has no plan yet, a plan built from the playbook for this position's entry price is saved too (plan_saved: true).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one"
+            },
+            "required": true,
+            "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "playbook_id": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "playbook_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tagged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "position_id": {
+                      "type": "string"
+                    },
+                    "playbook_id": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "plan_saved": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "position_id",
+                    "playbook_id",
+                    "plan_saved"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position or playbook not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/debrief": {
+      "get": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "The debrief of a closed position: result, the plan against the close, observable process facts, and its story as events",
+        "description": "For a closed position (row uuid, as listed by GET /positions?status=closed). For an open position (its usual id) the story so far: events and plan, result_quality unknown, money null, what_happened null, process []. Figures from the trade record; sentences are templates; no model call. Money follows hide_pnl (?reveal=true shows it for this call).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one"
+            },
+            "required": true,
+            "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "reveal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Debrief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Debrief"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found or still open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/positions/{id}/close-reason": {
+      "post": {
+        "tags": [
+          "Record"
+        ],
+        "summary": "Keep your one-tap reason for closing (shown in the debrief)",
+        "description": "Also accepted as `reason` on POST /tx/confirm. Use this for a close made elsewhere, or to change it. null or blank clears it.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one"
+            },
+            "required": true,
+            "description": "A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 140
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "401": {
+            "description": "Missing, invalid or expired session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Position not found",
             "content": {
               "application/json": {
                 "schema": {

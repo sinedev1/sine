@@ -366,11 +366,16 @@ export class PaperAdapter implements PerpAdapter {
           const upd = await tx.query(
             `update positions set status = 'liquidated', closed_at = $2, close_price = $3, close_reason = 'liquidation',
                liq_price = $3, funding_accrued = $4, funding_accrued_at = $2, realized_pnl = coalesce(realized_pnl, 0) + $5,
-               fees_paid = fees_paid + $6
+               fees_paid = fees_paid + $6, funding_settled = funding_settled + $4, result_quality = 'exact'
              where id = $1 and status = 'open' returning id`,
             [r.id, now.toISOString(), liq, funding, pnlAtLiq, penalty],
           );
           if (!upd.rows.length) return false;
+          await tx.query(
+            `insert into position_events (position_id, user_id, at, kind, size_before, size_after, price, realized_pnl, fees, funding, liquidation, source, external_key)
+             values ($1, $2, $3, 'closed', $4, 0, $5, $6, $7, $8, true, 'sine', 'liquidation') on conflict do nothing`,
+            [r.id, userId, now.toISOString(), size, liq, pnlAtLiq, penalty, funding],
+          );
           await tx.query(
             `update paper_accounts set realized_pnl_usd = realized_pnl_usd + $2, funding_paid_usd = funding_paid_usd + $3,
                fees_paid_usd = fees_paid_usd + $4, updated_at = $5 where user_id = $1`,
@@ -591,6 +596,10 @@ export class PaperAdapter implements PerpAdapter {
       if (!claim.rows.length) return null;
 
       let out: Omit<ConfirmResult, 'decision_id'>;
+      // For the position's story: size before and after this fill, and funding it settled.
+      let sizeBefore = 0;
+      let sizeAfter = 0;
+      let fundingSettled: number | null = null;
       if (p.kind === 'open' || p.kind === 'add') {
         const side = req.side!;
         const collateral = req.collateralUsd!;
@@ -612,10 +621,11 @@ export class PaperAdapter implements PerpAdapter {
           const existing = await this.openPosition(tx, userId, req.market);
           if (existing) throw new OrderRejectedError('position_already_open', `A ${req.market} position opened since this was built. Build again.`);
           const liq = liquidationPrice(side, fill, size, collateral, mmr);
+          sizeAfter = size;
           const ins = await tx.query<{ id: string }>(
             `insert into positions (user_id, market, side, size, entry_price, leverage, liq_price, collateral, opened_at,
-               adapter, status, fees_paid, funding_accrued, funding_accrued_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'paper', 'open', $10, 0, $9) returning id`,
+               adapter, status, fees_paid, funding_accrued, funding_accrued_at, max_leverage)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'paper', 'open', $10, 0, $9, $6) returning id`,
             [userId, req.market, side, size, fill, lev, liq, collateral, now, feeUsd],
           );
           positionId = ins.rows[0]!.id;
@@ -626,12 +636,14 @@ export class PaperAdapter implements PerpAdapter {
           const s0 = n(r.size);
           const e0 = n(r.entry_price);
           const newSize = s0 + size;
+          sizeBefore = s0;
+          sizeAfter = newSize;
           const newEntry = (s0 * e0 + size * fill) / newSize;
           const newColl = n(r.collateral) + collateral;
           const liq = liquidationPrice(side, newEntry, newSize, newColl - n(r.funding_accrued), mmr);
           await tx.query(
-            `update positions set size = $2, entry_price = $3, collateral = $4, leverage = $5, liq_price = $6, fees_paid = fees_paid + $7
-             where id = $1`,
+            `update positions set size = $2, entry_price = $3, collateral = $4, leverage = $5, liq_price = $6, fees_paid = fees_paid + $7,
+               max_leverage = greatest(coalesce(max_leverage, 0), $5) where id = $1`,
             [r.id, newSize, newEntry, newColl, (newSize * newEntry) / newColl, liq, feeUsd],
           );
           positionId = r.id;
@@ -669,11 +681,15 @@ export class PaperAdapter implements PerpAdapter {
         const collPart = n(r.collateral) * frac;
         const fundPart = n(r.funding_accrued) * frac;
         const returned = Math.max(0, collPart - fundPart + pnl - feeUsd);
+        sizeBefore = size;
+        sizeAfter = p.kind === 'close' ? 0 : size - closeSize;
+        fundingSettled = fundPart;
         if (p.kind === 'close') {
           await tx.query(
             `update positions set status = 'closed', closed_at = $2, close_price = $3, close_reason = 'user',
-               realized_pnl = coalesce(realized_pnl, 0) + $4, fees_paid = fees_paid + $5 where id = $1`,
-            [r.id, now, fill, pnl, feeUsd],
+               realized_pnl = coalesce(realized_pnl, 0) + $4, fees_paid = fees_paid + $5, funding_settled = funding_settled + $6,
+               result_quality = 'exact', closed_via = 'sine' where id = $1`,
+            [r.id, now, fill, pnl, feeUsd, fundPart],
           );
         } else {
           const remaining = size - closeSize;
@@ -682,8 +698,8 @@ export class PaperAdapter implements PerpAdapter {
           const liq = liquidationPrice(r.side, n(r.entry_price), remaining, coll - fund, mmr);
           await tx.query(
             `update positions set size = $2, collateral = $3, funding_accrued = $4, liq_price = $5,
-               realized_pnl = coalesce(realized_pnl, 0) + $6, fees_paid = fees_paid + $7 where id = $1`,
-            [r.id, remaining, coll, fund, liq, pnl, feeUsd],
+               realized_pnl = coalesce(realized_pnl, 0) + $6, fees_paid = fees_paid + $7, funding_settled = funding_settled + $8 where id = $1`,
+            [r.id, remaining, coll, fund, liq, pnl, feeUsd, fundPart],
           );
         }
         await tx.query(
@@ -732,6 +748,12 @@ export class PaperAdapter implements PerpAdapter {
         ],
       );
       const full: ConfirmResult = { ...out, decision_id: dec.rows[0]!.id };
+      const eventKind = p.kind === 'open' ? 'opened' : p.kind === 'add' ? 'added' : p.kind === 'reduce' ? 'reduced' : 'closed';
+      await tx.query(
+        `insert into position_events (position_id, user_id, at, kind, size_before, size_after, price, realized_pnl, fees, funding, source, external_key)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sine', $11) on conflict do nothing`,
+        [out.position_id, userId, now, eventKind, sizeBefore, sizeAfter, out.fill_price, out.realized_pnl_usd, out.fee_usd, fundingSettled, `decision:${full.decision_id}`],
+      );
       await tx.query(`update pending_txs set result = $2, position_id = $3 where id = $1`, [reference, JSON.stringify(full), out.position_id]);
       return full;
     });

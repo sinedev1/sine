@@ -1,7 +1,7 @@
 /**
  * You, in the audit's order: performance on the pastel hero, the Wallet row,
- * open positions (each over its own plan), the latest recap as a compact row,
- * trading history, then the hide-the-numbers control on its own card.
+ * open positions (each over its own plan), the latest recap and Playbooks as
+ * compact rows, trading history, then the hide-the-numbers control on its own card.
  *
  * Title system: TabPage's title (the `pageTitle` step, 30pt) for a tab, the
  * header title for pushed screens.
@@ -208,6 +208,28 @@ export default function YouTab() {
                 </T>
                 <T step="small" tone={C.inkSoft} numberOfLines={1}>
                   {settings?.digest_cadence === "daily" ? s("recap.lineDaily") : s("recap.lineWeekly")}
+                </T>
+              </View>
+              <Icon name="chevron-right" size={20} color={C.inkSoft} />
+            </Pressable>
+            {/* playbooks: the trader's named setups and how they went */}
+            <Pressable
+              testID="playbooks-row"
+              onPress={() => router.push("/playbooks")}
+              accessibilityRole="button"
+              accessibilityLabel={s("you.playbooks")}
+              style={(st) => [
+                { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[1], marginTop: space[2], opacity: st.pressed ? 0.6 : 1 },
+                ring((st as { focused?: boolean }).focused),
+              ]}
+            >
+              <Icon name="plan" size={20} color={C.hero} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T step="body" weight="medium" numberOfLines={1}>
+                  {s("you.playbooks")}
+                </T>
+                <T step="small" tone={C.inkSoft} numberOfLines={1}>
+                  {s("you.playbooksLine")}
                 </T>
               </View>
               <Icon name="chevron-right" size={20} color={C.inkSoft} />

@@ -39,6 +39,9 @@ Rules:
 
 const REUSE_MS = 15 * 60_000;
 
+// The trader's one-tap reason for closing, shown in the debrief (stored on the positions row).
+export { closeReason, saveCloseReason, CLOSE_REASON_MAX } from '../record/close-reason.js';
+
 export interface CheckinDeps {
   db: Db;
   feed: MarketFeed;

@@ -108,3 +108,58 @@ export interface PhoenixTraderState {
     subaccounts: PhoenixSubaccount[];
   };
 }
+
+/**
+ * One position from the venue's position history (/v1/users/{wallet}/positions): from the trade that
+ * left the market flat (or reversed) to the trade that next made it flat or reversed it. Amounts are
+ * decimal strings, USD. `fees` is what the trader paid (negative = net rebate); `fundingPayment` is
+ * signed with received positive; `netPnl = realizedPnl + fundingPayment - fees` (the venue's SDK).
+ */
+export interface PhoenixPositionSummary {
+  positionId: string;
+  userPubkey: string;
+  traderPdaIndex: number;
+  subaccountIndex: number;
+  marketSymbol: string;
+  side: 'long' | 'short' | string;
+  status: 'open' | 'closed' | string;
+  openedAt: string;
+  closedAt: string | null;
+  closeReason: 'closed' | 'reversed' | 'liquidated' | 'adl' | 'marketSettled' | 'takeProfit' | 'stopLoss' | string | null;
+  reversedFrom: string | null;
+  reversedInto: string | null;
+  entrySize: string;
+  avgEntryPrice: string;
+  exitSize: string;
+  avgExitPrice: string | null;
+  peakSize: string;
+  realizedPnl: string;
+  fundingPayment: string;
+  fees: string;
+  netPnl: string;
+  /** false when the venue's recorded history does not cover the whole position. */
+  complete: boolean;
+}
+
+export interface PhoenixPage<T> {
+  data: T[];
+  nextCursor?: string | null;
+  hasMore: boolean;
+}
+
+/** One change to a venue position (oldest first). Sizes are signed (negative = short), base units. */
+export interface PhoenixPositionEvent {
+  eventId: string;
+  kind: 'open' | 'increase' | 'reduce' | 'close' | 'funding' | string;
+  timestamp: string;
+  slot: number;
+  instructionType: string;
+  sizeBefore: string;
+  sizeAfter: string;
+  tradeSize: string;
+  price: string | null;
+  realizedPnl: string;
+  fundingPayment: string;
+  liquidated: boolean;
+  tpsl: string | null;
+}

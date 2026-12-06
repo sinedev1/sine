@@ -2493,6 +2493,452 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playbooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your playbooks (archived ones left out) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Playbooks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            playbooks: components["schemas"]["Playbook"][];
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a playbook
+         * @description wrong_if uses the typed conditions of a plan, plus move_against (percent against the entry), which becomes a price line for each position tagged with it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlaybookInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Playbook"];
+                    };
+                };
+                /** @description Invalid playbook */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playbooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a playbook
+         * @description Plans already saved from it on positions are not changed.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PlaybookInput"];
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Playbook"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a playbook (archived instead when trades are tagged with it) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Done */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            result: "deleted" | "archived";
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playbooks/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Results of your closed trades per playbook, then "Own plan" and "No plan"
+         * @description Every closed trade, practice and live. A live result is exact once the venue's position history is imported, an estimate before that (estimated: true). wins and win_rate_pct stay null under 5 trades with a known result. No model call.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Trades closed in the last N days; all time when absent */
+                    days?: number;
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Results */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PlaybookResults"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/playbook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tag a position with a playbook, or untag it with null
+         * @description When the position has no plan yet, a plan built from the playbook for this position's entry price is saved too (plan_saved: true).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        playbook_id: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Tagged */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            position_id: string;
+                            playbook_id: string | null;
+                            plan_saved: boolean;
+                        };
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position or playbook not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/debrief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The debrief of a closed position: result, the plan against the close, observable process facts, and its story as events
+         * @description For a closed position (row uuid, as listed by GET /positions?status=closed). For an open position (its usual id) the story so far: events and plan, result_quality unknown, money null, what_happened null, process []. Figures from the trade record; sentences are templates; no model call. Money follows hide_pnl (?reveal=true shows it for this call).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    reveal?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path: {
+                    /** @description A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Debrief */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Debrief"];
+                    };
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found or still open */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/positions/{id}/close-reason": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep your one-tap reason for closing (shown in the debrief)
+         * @description Also accepted as `reason` on POST /tx/confirm. Use this for a close made elsewhere, or to change it. null or blank clears it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A position id: uuid (practice, or a closed live trade), or a live Phoenix id like phoenix:0:SOL for an open one */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Stored */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing, invalid or expired session token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Position not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3119,6 +3565,7 @@ export interface components {
             /** @description Funding paid so far; negative means received */
             funding_paid_usd: number | null;
             fees_paid_usd: number | null;
+            /** @description Closed: the result after fees and funding (net); when result_quality is estimate, the price result before fees and funding. Open: realized so far. */
             realized_pnl_usd: number | null;
             risk_tier: string | null;
             has_thesis: boolean;
@@ -3129,6 +3576,22 @@ export interface components {
             close_price: number | null;
             /** @enum {string|null} */
             close_reason: "user" | "liquidation" | null;
+            /**
+             * @description Closed positions: exact (from fills: practice, or the venue's own position history), estimate (worked out by sine from entry, size and the last price it saw; fees and funding unknown) or unknown. null while open.
+             * @enum {string|null}
+             */
+            result_quality: "exact" | "estimate" | "unknown" | null;
+            /** @description Closed: fees paid over the whole position. null while open or unless exact */
+            fees_usd: number | null;
+            /** @description Closed: funding paid over the whole position (negative = received). null while open or unless exact */
+            funding_usd: number | null;
+            /** @description Closed: average exit price (estimate: the price sine used) */
+            exit_price: number | null;
+            /** @description Highest leverage seen while open; null when not known (imported live trades) */
+            max_leverage: number | null;
+            /** @description A plan was recorded for this position */
+            had_plan: boolean;
+            playbook_id: string | null;
             /** @description true when money fields are nulled by the hide_pnl setting (or because the position has a long horizon). Liquidation price, distance and margin health are never hidden. Pass ?reveal=true to show them for one call. */
             hidden: boolean;
         };
@@ -3174,6 +3637,8 @@ export interface components {
             reference: string;
             /** @description Phoenix: the signature the wallet returned after sending. sine reads the transaction from chain. Not used for paper. */
             signature?: string;
+            /** @description Close or reduce: the trader's own one-tap reason for closing, kept for the debrief */
+            reason?: string;
         };
         Portfolio: {
             adapter: string;
@@ -4066,6 +4531,132 @@ export interface components {
             margin_usd: number;
             /** @example 10 */
             leverage: number;
+        };
+        Playbook: {
+            id: string;
+            name: string;
+            entry: string;
+            wrong_if: components["schemas"]["PlaybookCondition"][];
+            hold_hours: number | null;
+            max_leverage: number | null;
+            created_at: string;
+            archived: boolean;
+        };
+        PlaybookCondition: {
+            /** @enum {string} */
+            type: "move_against";
+            params: components["schemas"]["MoveAgainstParams"];
+        } | {
+            /** @enum {string} */
+            type: "price_level";
+            params: components["schemas"]["PriceLevelParams"];
+        } | {
+            /** @enum {string} */
+            type: "time_elapsed";
+            params: components["schemas"]["TimeElapsedParams"];
+        } | {
+            /** @enum {string} */
+            type: "funding_above";
+            params: components["schemas"]["FundingAboveParams"];
+        } | {
+            /** @enum {string} */
+            type: "oi_drop";
+            params: components["schemas"]["OiDropParams"];
+        } | {
+            /** @enum {string} */
+            type: "custom_text";
+            params: components["schemas"]["CustomTextParams"];
+        };
+        MoveAgainstParams: {
+            /** @description Percent the price moves against the position from its entry */
+            pct: number;
+        };
+        PlaybookInput: {
+            /** @example Breakout continuation */
+            name: string;
+            /**
+             * @description When I take it, in plain words
+             * @default
+             */
+            entry: string;
+            /** @default [] */
+            wrong_if: components["schemas"]["PlaybookCondition"][];
+            /** @default null */
+            hold_hours: number | null;
+            /** @default null */
+            max_leverage: number | null;
+        };
+        PlaybookResults: {
+            as_of: string;
+            /** @description null: all time */
+            period_days: number | null;
+            rows: components["schemas"]["PlaybookResultRow"][];
+            /** @example Past results, not a prediction. */
+            note: string;
+            /** @description true when net_usd is withheld by the hide_pnl setting (?reveal=true shows it) */
+            hidden: boolean;
+        };
+        PlaybookResultRow: {
+            /** @description null for "Own plan" (a written plan without a playbook) and "No plan" */
+            playbook_id: string | null;
+            name: string;
+            trades: number;
+            /** @description null under 5 trades with a known result */
+            wins: number | null;
+            /** @description null under 5 trades with a known result */
+            win_rate_pct: number | null;
+            /** @description Sum of known results (net when known, else the estimate); null when none is known or P&L is hidden */
+            net_usd: number | null;
+            avg_hold_hours: number | null;
+            /** @description Some result in this row is an estimate */
+            estimated: boolean;
+        };
+        Debrief: {
+            as_of: string;
+            /** @description The closed position (row uuid) */
+            position_id: string;
+            market: string;
+            /** @enum {string} */
+            side: "long" | "short";
+            /** @description Highest leverage while open; null when not known (imported live trades) */
+            leverage: number | null;
+            /** @description After fees and funding. With result_quality estimate: the estimated price result (fees and funding unknown) */
+            net_usd: number | null;
+            /** @description Price result before fees and funding */
+            gross_usd: number | null;
+            fees_usd: number | null;
+            /** @description Paid (negative = received) */
+            funding_usd: number | null;
+            /** @enum {string} */
+            result_quality: "exact" | "estimate" | "unknown";
+            /** @example 6h 24m */
+            held: string;
+            entry_price: number;
+            exit_price: number | null;
+            plan: {
+                text: string;
+                playbook: string | null;
+            } | null;
+            /** @description Template sentence comparing the plan and the close; null without a plan */
+            what_happened: string | null;
+            /** @description Observable facts against your own rules, playbook and plan. No score. [] when nothing was recorded */
+            process: {
+                label: string;
+                kept: boolean | null;
+            }[];
+            /** @description Your one-tap reason for closing, if you gave one */
+            reason: string | null;
+            events: components["schemas"]["PositionStoryEvent"][];
+            /** @description true when money figures are withheld by the hide_pnl setting (?reveal=true shows them) */
+            hidden: boolean;
+        };
+        PositionStoryEvent: {
+            at: string;
+            /** @enum {string} */
+            kind: "opened" | "added" | "reduced" | "alert" | "plan_changed" | "closed";
+            title: string;
+            detail: string | null;
+            price: number | null;
         };
     };
     responses: never;
