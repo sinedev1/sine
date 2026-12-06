@@ -254,6 +254,9 @@ describe('advice guard', () => {
       expect(checkAdvice(bad).ok, bad).toBe(false);
     }
     expect(checkAdvice('SOL fell 9% in 24 hours. None of your invalidation conditions has been hit.').ok).toBe(true);
+    expect(checkAdvice('12 of the top 50 hold SOL. Short positions total $50.4M against $3.3M long. Short side entries average $78.53.').ok).toBe(true);
+    expect(checkAdvice('Funding is negative. Short it here.').ok).toBe(false);
+    expect(checkAdvice('Short SOL now.').ok).toBe(false);
     expect(checkAdvice('Your thesis: "I think SOL will rise to 150". SOL is 3% below entry.', ['I think SOL will rise to 150']).ok).toBe(true);
   });
 });

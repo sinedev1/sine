@@ -281,8 +281,17 @@ export class ChatService {
       });
       if (!llmResult) fallbackReason = 'llm_unavailable';
       else {
-        const cleaned = shapeChatReply(llmResult.text);
-        const g = cleaned ? checkAdvice(cleaned, userWords) : null;
+        let cleaned = shapeChatReply(llmResult.text);
+        let g = cleaned ? checkAdvice(cleaned, userWords) : null;
+        if (cleaned && !g!.ok) {
+          // One sentence tripped the advice guard: drop that sentence, keep the rest of the answer.
+          const kept = cleaned.split(/(?<=[.!?])\s+/).filter((x) => checkAdvice(x, userWords).ok).join(' ').trim();
+          if (kept.length >= 40 && checkAdvice(kept, userWords).ok) {
+            console.log(`[sine] agent: chat reply trimmed (guard:${g!.violations.map((v) => v.rule).join(',')})`);
+            cleaned = kept;
+            g = { ok: true, violations: [] };
+          }
+        }
         if (!cleaned) fallbackReason = 'shape';
         else if (!g!.ok) fallbackReason = `guard:${g!.violations.map((v) => v.rule).join(',')}`;
         else if (hidePnl && mentionsPnlAmount(cleaned)) fallbackReason = 'pnl_figure';

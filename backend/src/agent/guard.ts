@@ -12,7 +12,8 @@ const RULES: Array<{ id: string; re: RegExp }> = [
   // "suggested" alone is allowed: the thesis drafter labels levels it proposes "suggested".
   { id: 'recommend', re: /\b(recommend|advise|urge)(s|ed|ing)?\b|\b(i|we|i'd|we'd) suggest\b|\bsuggest(s|ing)? (that )?you\b/i },
   { id: 'consider_action', re: /\bconsider(ing)? (closing|selling|buying|adding|reducing|exiting|cutting|taking|hedging|holding|shorting|averaging|moving your stop)\b/i },
-  { id: 'imperative_trade', re: /(^|[.!?]\s+)(buy|sell|close|hold|exit|short|add to|cut|take profit|average down|stay in|hang on|don'?t sell|don'?t close|don'?t panic)\b/i },
+  // "Short positions total $50M." describes a market (the pulse tool); "Short it here." is an instruction.
+  { id: 'imperative_trade', re: /(^|[.!?]\s+)(buy|sell|close|hold|exit|short(?!\s+(positions?|side|sellers?|traders?|accounts?|interest|exposure|notional|value|share|book|term|is|are|was|were|has|have|at|on|of|and|or|vs|[\d$]))|add to|cut|take profit|average down|stay in|hang on|don'?t sell|don'?t close|don'?t panic)\b/i },
   { id: 'time_to', re: /\b(good|great|right|perfect|best) (time|moment|opportunity) to\b|\btime to (buy|sell|exit|close|add)\b/i },
   { id: 'prediction', re: /\b(will|is going to|is likely to|are likely to|should|could soon|expect(ed)? to) (rise|fall|drop|bounce|recover|rebound|rally|go up|go down|continue|reverse|break out|moon|crash|pump|dump)\b/i },
   { id: 'price_target', re: /\b(price target|my target|our target|upside to|downside to)\b/i },
