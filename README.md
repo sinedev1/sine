@@ -1,18 +1,47 @@
 # sine
 
-sine is a mobile perp trading app on Solana built on trading psychology. It uses behavioral science and AI to help traders stay consistent with their own strategy. An always-on market agent watches the market so the trader doesn't have to. It stays quiet during normal volatility, speaks up when one of the trader's own invalidation conditions is hit or liquidation risk climbs, and shows moves against the asset's own history ("a 7% daily move happens about once every 9 days for this asset").
+**Trade with understanding.** sine is a mobile perp trading app on Solana built on trading psychology. You write a plan when you open a position; an always-on agent watches the position against that plan, stays quiet while the market does normal things, and tells you in a sentence or two when one of your own lines is hit, when liquidation risk climbs, or when a move is unusual for that coin ("a 7% daily move happens about once every 9 days for this asset").
 
-The user makes every trade. The agent only informs: it never places, closes or changes a position, never blocks a trade, and gives no buy or sell recommendations. sine does not claim to improve returns.
+The user makes every trade. The agent only informs: it never places, closes or changes a position, never blocks a trade, and gives no buy or sell recommendations or price predictions. Every number it shows is computed in code from market data and the trader's own record; the model only writes the sentence around it. sine does not claim to improve returns.
 
 This repo holds the backend service (`backend/`) and the mobile app (`app/`, Expo; see `app/README.md` to open it on a phone).
 
 ## What it does
 
+**Trade**
+
 - **Markets:** 20 perp markets (SOL, BTC, ETH, XRP, BNB, HYPE, DOGE, LINK, AVAX, SUI, JUP, TRUMP, PENGU, RAY, PYTH, BONK, WIF, JTO, FARTCOIN, POPCAT) with live price, candles, funding, open interest, volatility, market cap, all-time high, supply and the largest perp venues. Markets Phoenix does not list are marked practice only.
-- **Trade:** long or short with leverage, in a practice account with $10,000, or on Phoenix with the trader's own wallet (Phantom signs every transaction).
-- **Plan:** before or after a trade the trader writes why they are in it and the price lines that would prove them wrong. The agent turns the words into lines it can watch.
-- **Agent:** watches every open position. It sends a short message when a line in the plan is hit, when a position nears liquidation, or when a move is unusual for that coin. On close it shows the plan next to what happened. The trader can ask it questions in a chat; it answers from market data and the trader's own positions.
-- **You:** positions, history, a wallet page, and a score for how often trades followed their plan.
+- **Long or short with leverage**, on Phoenix with the trader's own wallet (Phantom signs every transaction), or in a practice account with $10,000 that runs the same flow with no funds.
+- **Before you confirm:** what the order would mean at a few price moves, how far it sits from liquidation, what it does to the account, and any rules you set for yourself.
+
+**Plan**
+
+- **A plan per position:** why you are in it and what would prove you wrong, in your own words. The agent turns the words into price lines and conditions it can watch. Nothing is saved until you confirm it.
+- **Playbooks:** reusable plans you tag a trade with, and the results of your closed trades per playbook.
+- **Challenge my plan:** the agent points out what the plan leaves open (no exit line, no time limit) and offers a draft. It does not judge the idea.
+
+**While you hold**
+
+- **Alerts** when a line in the plan is hit, a position nears liquidation, or a move is unusual for that coin. Otherwise the agent says nothing.
+- **Watches:** ask in plain words ("tell me if SOL funding turns negative") and confirm the rule the agent drafted.
+- **What changed:** a short brief when you open the app, and on each position what moved since you last looked. When nothing material changed, it says so.
+- **Market read:** funding across venues, open interest, order book lean, trade flow, where the most profitable Hyperliquid accounts stand in that market, and a short list of markets where something measurably unusual is happening. Facts with their source, not advice.
+- **Hide your numbers:** profit and loss can be hidden across the app, including from the agent's messages.
+
+**When you close**
+
+- **Close check-in:** your plan beside what happened, shown on the close sheet. It never holds the close back.
+- **Debrief and replay:** the closed trade as a story of events, and the position drawn over the market's candles with its lines.
+
+**Over time**
+
+- **How you trade:** figures and patterns from your own closed trades (from 8 trades up), each with its sample size and period.
+- **Weekly recap** of how trades went against their plans.
+
+**Ask**
+
+- **Chat** grounded in live market data and your own positions and history. It can run calculators as cards (compare leverage, close part of a position, funding cost over time, a stress test), set up a watch, or open an order for you to review. It cannot trade.
+- **What sine remembers:** a screen listing every note the agent keeps about you, editable and removable.
 
 ## Why Solana
 
@@ -60,13 +89,16 @@ The OpenAPI spec is at `/openapi.json` (Swagger UI at `/docs`, a copy committed 
 | Area | Endpoints |
 | - | - |
 | System | `GET /health` (public: `status`, `version`, `mode` live or offline, `adapter` paper or phoenix, `agent_model`; running figures such as model cost and the CoinGecko plan only in `details`, with header `x-admin-token` matching `ADMIN_TOKEN`) |
-| Markets | `GET /markets`, `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d`, `GET /markets/:symbol/candles?interval=1m\|5m\|15m\|1h\|4h\|1d&limit=N` |
+| Markets | `GET /markets`, `GET /markets/notable` (markets where something measurably unusual is happening, rules in code), `GET /markets/:symbol/pulse` (order book lean, trade flow, top Hyperliquid accounts' positioning), `GET /markets/:symbol`, `GET /markets/:symbol/stats` (CoinGecko context plus the venue's own funding and next funding time in `venue`), `GET /markets/:symbol/history?window=15m\|1h\|1d`, `GET /markets/:symbol/candles?interval=1m\|5m\|15m\|1h\|4h\|1d&limit=N` |
 | Auth | `POST /auth/nonce`, `POST /auth/verify`, `GET /auth/me`, `POST /auth/logout` |
-| Trading | `POST /orders/quote`, `POST /orders/build`, `POST /positions/:id/close/build`, `POST /tx/confirm` |
-| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, `plan_score`, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl`. `POST /paper/reset` starts the practice account over (5 a day) |
+| Trading | `POST /orders/quote`, `POST /orders/preview` (what the order would mean before it is placed; builds nothing), `POST /orders/build`, `POST /positions/:id/close/build`, `POST /tx/confirm` |
+| Portfolio | `GET /positions`, `GET /positions/:id`, `GET /portfolio` (with `reframed`: horizon P&L, moves against typical volatility, liquidation distance, long-term group, how many trades had a plan and kept to it, risk block). All take `?reveal=true` to show numbers hidden by `hide_pnl`. `POST /paper/reset` starts the practice account over (5 a day) |
 | Thesis | `POST /positions/:id/thesis/draft`, `PUT /positions/:id/thesis`, `GET /positions/:id/thesis` (practice ids and live Phoenix ids like `phoenix:0:SOL`) |
+| Playbooks | `GET /playbooks`, `POST /playbooks`, `PUT /playbooks/:id`, `DELETE /playbooks/:id`, `GET /playbooks/results`, `POST /positions/:id/playbook` |
+| Watches | `POST /watches/draft` (plain words to a rule), `POST /watches`, `GET /watches`, `PUT /watches/:id`, `DELETE /watches/:id` |
+| Trade record | `GET /positions/:id/debrief`, `GET /positions/:id/replay`, `POST /positions/:id/close-reason`, `GET /positions/:id/changes` and `POST /positions/:id/seen` (what changed since you last looked), `GET /agent/fingerprint` (how you trade) |
 | Settings | `GET /settings`, `PUT /settings` |
-| Agent | `GET /agent/feed`, `POST /agent/messages/:id/dismiss`, `GET /positions/:id/close/checkin`, `GET /digests`, `GET /digests/latest`, `POST /digests`, `GET /triggers` (raw trigger engine output), `GET /demo/access`, `POST /demo/scenario` (dev only, paper only) |
+| Agent | `GET /agent/chat`, `POST /agent/chat`, `DELETE /agent/chat`, `POST /agent/calc` (calculators, computed in code), `GET /agent/memory`, `POST /agent/memory`, `PUT /agent/memory/:id`, `DELETE /agent/memory/:id`, `GET /agent/overview` (what matters now, at most three items), `GET /agent/brief`, `POST /agent/brief/seen`, `GET /agent/feed`, `POST /agent/messages/:id/dismiss`, `GET /positions/:id/close/checkin`, `GET /digests`, `GET /digests/latest`, `POST /digests`, `GET /triggers` (raw trigger engine output), `GET /demo/access`, `POST /demo/scenario` (dev only, paper only) |
 | Venue | `GET /venue/account` (your wallet's real Phoenix account), `POST /venue/deposit/build`, `POST /venue/register/build`, `GET /venue/tx/:signature` |
 
 Sign-in: `POST /auth/nonce {wallet}` returns a message; the wallet signs those exact bytes (ed25519 `signMessage`, not a transaction); `POST /auth/verify {wallet, nonce, signature}` (base58 or base64) returns a session token valid for 7 days. Every authenticated query runs as a restricted database role with the user's id set, so row-level security applies.
@@ -93,23 +125,25 @@ railway logs --service backend -n 100
 
 ## Architecture
 
-There is one TypeScript service (Hono, zod-openapi) with five modules in `backend/src/`:
+There is one TypeScript service (Hono, zod-openapi) with six modules in `backend/src/`:
 
 | Module | Responsibility | State |
 | - | - | - |
 | `market` | CoinGecko client, caching, rate limiting, derived volatility, move and funding stats | Built |
-| `api` | REST endpoints, wallet sign-in and the OpenAPI spec | Markets, auth, trading, portfolio, thesis, settings, triggers |
+| `api` | REST endpoints, wallet sign-in and the OpenAPI spec | Built |
 | `jobs` | Scheduler: funding and open-interest snapshots, trigger engine tick | Built |
 | `perps` | `PerpAdapter` interface, paper adapter, Phoenix adapter | Paper built; Phoenix reads, unsigned transaction building, plans and alerts on live positions |
-| `agent` | Trigger engine (plain code), settings, thesis capture, Claude-written alerts, close check-in, reframed portfolio, recaps, each with a template fallback | Built, with agent chat (`/agent/chat`) and a first-run message |
+| `agent` | Trigger engine (plain code), plans, playbooks, watches, alerts, close check-in, the brief and overview, calculators, the chat and its memory, each with a template fallback | Built |
+| `record` | The record of every trade and its events: debrief, replay, and the figures behind "How you trade" | Built |
 
 ## How the Claude API is used
 
 The agent informs; the user makes every trade. It never blocks, delays, changes or places a trade, and it gives no advice or price predictions.
 
-- **Fast model (`claude-haiku-5-5`, effort low):** alerts for notifying triggers, thesis drafting, on-demand recaps. **Smart model (`claude-sonnet-5-5`, effort medium):** the Agent tab chat. **Strong model (`claude-opus-5-5`, effort low):** the close check-in only.
-- **Tools offered (read only, no trading):** `get_price`, `get_history_stats`, `get_funding_and_oi`, `get_news` (stub), `get_position`, `get_thesis`, `get_user_memory`, `write_user_memory`. The chat also has `list_positions`, `get_recent_alerts`, `list_markets` (every market: price, 24h change, funding, typical daily move, market cap, live or practice only), `get_market_detail` (one market in depth), `get_price_path` (change, high and low over 1h to 30d and a short price series from candles), `get_account` (practice account and plan score), `get_trade_history` (closed trades, whether each had a plan and kept to it) and `what_if` (scenario maths on an open or hypothetical position, using the same paper maths as real practice orders). Profit and loss come back empty when the trader hides them. The facts are fetched through the same tools before the call, so every message stores its evidence (trigger snapshot, tool calls and results, model, tokens).
-- **Chat replies:** up to five rounds of tool calls, then the model answers by calling a `reply` tool with the text, the markets and positions the answer is about, up to two buttons (open a market, a pre-filled order to review only when the trader asked for one, write a plan) and follow-up questions. The model only names things: the server builds the cards from live data and checks every button, so no number on a card comes from the model. The chat saves short notes when the trader states a lasting rule or goal and uses them in later answers.
+- **Fast model (`claude-haiku-5-5`, effort low):** alerts for notifying triggers, plan and watch drafting, on-demand recaps. **Smart model (`claude-sonnet-5-5`, effort medium):** the Agent tab chat. **Strong model (`claude-opus-5-5`, effort low):** the close check-in only.
+- **Tools offered (read only, no trading):** market data (`get_price`, `get_history_stats`, `get_funding_and_oi`, `list_markets`, `get_market_detail`, `get_price_path`, `get_chart_range`, `get_market_pulse`, `get_notable_markets`, `get_news` as a stub), the trader's own record (`list_positions`, `get_position`, `get_thesis`, `get_position_changes`, `get_account`, `get_trade_history`, `get_debrief`, `get_playbook_results`, `get_fingerprint`, `get_overview`, `get_recent_alerts`), maths done in code (`what_if`, `calculate`), a watch drafted for the trader to confirm (`watch_rule`), and notes (`get_user_memory`, `write_user_memory`). There is no tool that builds, signs or sends a transaction. Profit and loss come back empty when the trader hides them. The facts are fetched through the same tools before the call, so every message stores its evidence (trigger snapshot, tool calls and results, model, tokens).
+- **Code computes, the model explains:** the brief, the overview, notable markets, "How you trade", the debrief, the replay and the calculators make no model call at all.
+- **Chat replies:** up to five rounds of tool calls, then the model answers by calling a `reply` tool with the text, the markets and positions the answer is about, up to two buttons (open a market, a pre-filled order to review only when the trader asked for one, write a plan, confirm a watch) and follow-up questions. The model only names things: the server builds the cards from live data and checks every button, so no number on a card comes from the model. The chat saves short notes when the trader states a lasting rule or goal and uses them in later answers; the trader can read, edit and remove every note.
 - **Every feature has a deterministic template** used with no key, offline, on error, on timeout, past the daily budget, or when the output fails the advice guard (`src/agent/guard.ts`) or carries a P&L figure. The check-in returns within 1.8 s (template if the model is slower) and the model's text replaces it when it arrives.
 - **Cost guards:** model calls only for notifying triggers (max 10 per user per day) and user requests; scheduled recaps are template only; chat replies that call the model are capped per user per day (`AGENT_CHAT_DAILY_CAP`, default 60), with a 30 s budget each; the chat's system prompt and tool list are prompt-cached, so repeat chats read them from cache (cache reads and writes are counted in the cost); a daily dollar budget read from `llm_calls` (`LLM_DAILY_BUDGET_USD`, default 3, and `LLM_USER_DAILY_BUDGET_USD`, default 0.5), so it holds across restarts; capped `max_tokens`; `maxRetries: 0`. Usage is logged per call and stored in `llm_calls`. Tests and `npm run eval` never call the API.
 
@@ -156,7 +190,7 @@ CoinGecko's per-ticker funding figure for Phoenix is a placeholder (see `docs/VE
 
 ## Project docs
 
-- `STATUS.md`: what works, what is stubbed, what is next
+- `STATUS.md`: build notes from the first milestones (not kept up to date after 4 Dec)
 - `DECISIONS.md`: choices made while building, one line of reasoning each
 - `docs/VENUE.md`: why Phoenix, and how the live venue is wired
 - `SUBMISSION.md`: the text for the two hackathon submissions
