@@ -2,10 +2,11 @@
 
 Text for the two submissions. The Solana Foundation section is current as of 7 Dec; the Long Tail section is revised after that one is in. Fill the blanks marked TODO before sending.
 
-- Repo: TODO (public GitHub link)
+- Repo: https://github.com/sinedev1/sine
 - Video (3 minutes or less): TODO
 - Live backend: https://backend-production-2f31927d.up.railway.app (`/health`, API docs at `/docs`)
-- App: Expo, opened on a phone with Expo Go (`app/README.md`). TODO: a build link if one is made.
+- Live demo (browser, practice account, no wallet needed): https://web-demo-production-a47a05e3.up.railway.app
+- App: Expo, opened on a phone with Expo Go (`app/README.md`). Live Phoenix trading needs the phone app with Phantom.
 
 ## One line
 

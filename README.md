@@ -4,6 +4,8 @@
 
 The user makes every trade. The agent only informs: it never places, closes or changes a position, never blocks a trade, and gives no buy or sell recommendations or price predictions. Every number it shows is computed in code from market data and the trader's own record; the model only writes the sentence around it. sine does not claim to improve returns.
 
+**Try it:** https://web-demo-production-a47a05e3.up.railway.app runs the app in a browser with a practice account (best at phone width; no wallet needed). Live trading on Phoenix needs the phone app with Phantom.
+
 This repo holds the backend service (`backend/`) and the mobile app (`app/`, Expo; see `app/README.md` to open it on a phone).
 
 ## What it does
