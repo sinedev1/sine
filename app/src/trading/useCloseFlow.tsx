@@ -11,6 +11,7 @@ import { router } from "expo-router";
 import { api } from "../api/client";
 import { fetchDebrief } from "../api/debrief";
 import { useToast } from "../components/overlays";
+import type { Position } from "../api/types";
 import { CloseDialog, type CloseFlow } from "../components/TradeDialogs";
 import { haptic } from "../lib/motion";
 import { useAccount } from "../session/AccountProvider";
@@ -31,24 +32,41 @@ export function useCloseFlow() {
   const seq = useRef(0);
   const signedIn = session.status === "signedIn";
 
-  const start = (id: string) => {
-    const position = account.open.find((p) => p.id === id);
-    if (!position) {
-      toast({ text: s("trade.err.offlineClose"), icon: "info", tone: "plain" });
-      return;
-    }
+  // the position is no longer open (closed elsewhere, or liquidated): the sheet has nothing left to do
+  const gone = () => {
+    ++seq.current;
+    setFlow(null);
+    account.refresh();
+    toast({ text: s("trade.err.notOpen"), icon: "info", tone: "plain" });
+  };
+
+  const begin = (position: Position) => {
+    const id = position.id;
     const mine = ++seq.current;
     setFlow({ position, build: null, checkin: null, checkinDismissed: false, stage: null, error: null });
     api
       .buildClose(id)
       .then((b) => mine === seq.current && setFlow((f) => (f ? { ...f, build: b } : f)))
-      .catch((e) => mine === seq.current && setFlow((f) => (f ? { ...f, error: tradeMessage(e) } : f)));
+      .catch((e) => {
+        if (mine !== seq.current) return;
+        if (codeOf(e) === "position_not_open") gone();
+        else setFlow((f) => (f ? { ...f, error: tradeMessage(e) } : f));
+      });
     if (session.settings?.agent_enabled !== false && session.settings?.checkins_enabled !== false) {
       api
         .closeCheckin(id, session.revealed)
         .then((c) => mine === seq.current && c.show && setFlow((f) => (f ? { ...f, checkin: c } : f)))
         .catch(() => {});
     }
+  };
+
+  const start = (id: string) => {
+    const position = account.open.find((p) => p.id === id);
+    if (!position) {
+      toast({ text: s("trade.err.offlineClose"), icon: "info", tone: "plain" });
+      return;
+    }
+    begin(position);
   };
 
   const confirm = async () => {
@@ -72,8 +90,10 @@ export function useCloseFlow() {
         .catch(() => {});
     } catch (e) {
       if (mine !== seq.current) return;
+      if (codeOf(e) === "position_not_open") return gone();
       if (codeOf(e) === "expired") {
-        start(f.position.id);
+        // rebuilt from the position the sheet already holds: the account list may have moved on
+        begin(f.position);
         setFlow((x) => (x ? { ...x, error: s("trade.err.rebuilt") } : x));
         return;
       }
