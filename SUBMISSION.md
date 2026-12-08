@@ -4,6 +4,7 @@ Text for the two submissions. The Solana Foundation section is current as of 7 D
 
 - Repo: https://github.com/sinedev1/sine
 - Video (3 minutes or less): https://drive.google.com/file/d/1FX44o30mKQPLLpVCglOXqkIvltqmbgfJ/view?usp=sharing
+- Technical video (how the agent layer works, about 7 minutes): https://drive.google.com/file/d/1AsB9CRnC5e5oaE8mzmHxyZ_oKX26WtEJ/view?usp=sharing
 - Live backend: https://backend-production-2f31927d.up.railway.app (`/health`, API docs at `/docs`)
 - Live demo (browser, practice account, no wallet needed): https://web-demo-production-a47a05e3.up.railway.app
 - App: Expo, opened on a phone with Expo Go (`app/README.md`). Live Phoenix trading needs the phone app with Phantom.
